@@ -208,6 +208,14 @@ async fn connect_tunnels_intercepted_and_blind() {
 
     // ── Blind: a host the proxy does not intercept is tunnelled as is, and
     // the client sees the upstream's own certificate.
+    // The upstream of this test is on this machine, which the proxy tunnels
+    // to only when its address is on the allow list.
+    intutic_proxy::egress_policy::swap_global_policy(
+        intutic_proxy::egress_policy::EgressPolicy::from_entries(
+            intutic_proxy::egress_policy::EgressMode::Off,
+            ["127.0.0.1".to_string(), "::1".to_string()],
+        ),
+    );
     let (port, upstream_cert) = tls_upstream().await;
     let tunnel = connect_through(proxy, &format!("localhost:{port}"))
         .await

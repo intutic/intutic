@@ -90,9 +90,9 @@ The proxy decides what to do with each `CONNECT` it receives when clients use it
 | `INTUTIC_EGRESS_RELOAD_SECS` | `30` | How often the central policy file is re-read |
 | `INTUTIC_EXTRA_AI_HOSTS` | none | Comma-separated hosts to treat as AI providers (decrypted and governed), such as an internal model gateway |
 
-**This machine is never a tunnel's target unless you list it.** In every mode, `off` included, a `CONNECT` to the proxy's own machine or its link is refused with a `403`: loopback (`127.0.0.0/8`, `::1`, `localhost`), the unspecified address (`0.0.0.0`, `::`), link-local addresses (`169.254.0.0/16`, `fe80::/10`) and the cloud metadata services. What listens there trusts that only this machine can reach it, and a tunnel is opened on the client's word. A host name is checked by what it resolves to, and the tunnel connects only to the addresses that were checked.
+**This machine is never a tunnel's target unless you list it.** In every mode, `off` included, a `CONNECT` to the proxy's own machine or its link is refused with a `403`: loopback (`127.0.0.0/8`, `::1`, `localhost`), the unspecified address (`0.0.0.0`, `::`), any address the machine holds on an interface (its LAN address, or the Docker bridge gateway a container knows it by), link-local addresses (`169.254.0.0/16`, `fe80::/10`) and the cloud metadata services. What listens there trusts that only this machine can reach it, and a tunnel is opened on the client's word. A host name is checked by what it resolves to, and the tunnel connects only to the addresses that were checked.
 
-To allow one, put its address in the allow list: `INTUTIC_EGRESS_ALLOW=127.0.0.1` or `169.254.0.0/16`. A host entry such as `localhost` does not open it, because a name can be made to resolve anywhere. Private network ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) are not part of this rule: they follow the mode.
+To allow one, put its address in the allow list: `INTUTIC_EGRESS_ALLOW=127.0.0.1` or `169.254.0.0/16`. A host entry such as `localhost` does not open it, because a name can be made to resolve anywhere. Other machines on a private network (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) are not part of this rule: they follow the mode, so a shared gateway or a sandbox that must not reach them needs `enforce`.
 
 #### Shared gateway
 

@@ -232,7 +232,7 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
     // the operator listed the address. Answered here when the target says so
     // itself; a name is checked once resolved, in the tunnel below. An
     // intercepted host is not a target the proxy connects to.
-    if !should_mitm && named_local_target(&host).is_some_and(|ip| policy.refuses_local(ip)) {
+    if !should_mitm && refused_before_lookup(&policy, &host) {
         record_denied();
         tracing::warn!(
             action = "egress_denied_local",
@@ -413,17 +413,31 @@ fn bad_gateway(msg: &str) -> Response<Body> {
 /// Refuse a CONNECT whose target the egress policy denies. 403 rather than a
 /// silent tunnel close, so the client sees a governance decision, not a network
 /// error it might retry around.
-/// The address a `CONNECT` host names without any lookup: an IP literal, or
-/// `localhost` and its subdomains, which are loopback by definition
-/// (RFC 6761). `None` for every other name.
-fn named_local_target(host: &str) -> Option<std::net::IpAddr> {
+/// The addresses a `CONNECT` host names without any lookup: an IP literal, or
+/// both loopback addresses for `localhost` and its subdomains, which are
+/// loopback by definition (RFC 6761). Empty for every other name.
+fn named_addresses(host: &str) -> Vec<std::net::IpAddr> {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     let host = host.trim_start_matches('[').trim_end_matches(']');
     if let Ok(ip) = host.parse() {
-        return Some(ip);
+        return vec![ip];
     }
     let name = host.trim_end_matches('.').to_ascii_lowercase();
-    (name == "localhost" || name.ends_with(".localhost"))
-        .then_some(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+    if name == "localhost" || name.ends_with(".localhost") {
+        return vec![
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+        ];
+    }
+    Vec::new()
+}
+
+/// Whether a target is refused before any lookup: it names its addresses
+/// itself and the policy refuses every one. A `localhost` with one loopback
+/// address listed goes on to the lookup, which holds it to that address.
+fn refused_before_lookup(policy: &EgressPolicy, host: &str) -> bool {
+    let named = named_addresses(host);
+    !named.is_empty() && named.iter().all(|ip| policy.refuses_local(*ip))
 }
 
 /// The addresses a passthrough tunnel may connect to: those of `resolved` the
@@ -609,6 +623,32 @@ mod tests {
             refused_with(connect_admission(None, true, None, None)),
             StatusCode::FORBIDDEN
         );
+    }
+
+    // `localhost` is whichever loopback address it resolves to. With one of
+    // the two listed it is not refused here: the lookup decides, per address.
+    #[test]
+    fn a_target_is_refused_before_lookup_only_when_every_address_it_names_is() {
+        use crate::egress_policy::{EgressMode, EgressPolicy};
+        let off = EgressPolicy::from_entries(EgressMode::Off, std::iter::empty());
+        for host in [
+            "127.0.0.1",
+            "[::1]",
+            "localhost",
+            "app.localhost",
+            "LOCALHOST.",
+            "169.254.169.254",
+        ] {
+            assert!(super::refused_before_lookup(&off, host), "{host}");
+        }
+        for host in ["example.com", "localhost.example.com", "192.0.2.1"] {
+            assert!(!super::refused_before_lookup(&off, host), "{host}");
+        }
+
+        let v6_only = EgressPolicy::from_entries(EgressMode::Off, ["::1".to_string()]);
+        assert!(!super::refused_before_lookup(&v6_only, "localhost"));
+        assert!(!super::refused_before_lookup(&v6_only, "[::1]"));
+        assert!(super::refused_before_lookup(&v6_only, "127.0.0.1"));
     }
 
     // The check is made on what a name resolves to, and the tunnel connects

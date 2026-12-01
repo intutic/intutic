@@ -162,4 +162,56 @@ async fn a_tunnel_to_this_machine_is_refused_unless_its_address_is_listed() {
     // Its neighbour was not listed.
     let (status, _, _) = connect(proxy, &format!("[::1]:{port}")).await;
     assert_eq!(status, "HTTP/1.1 403 Forbidden");
+
+    // ── A name is held to what it resolves to ───────────────────────────────
+    // With only `::1` listed, `localhost` is not refused up front: it may
+    // resolve there. It also resolves to 127.0.0.1, where the server listens
+    // and which is not listed. The tunnel must not fall back to it.
+    swap_global_policy(EgressPolicy::from_entries(
+        EgressMode::Off,
+        ["::1".to_string()],
+    ));
+    let (status, _, mut tunnel) = connect(proxy, &format!("localhost:{port}")).await;
+    assert_eq!(status, "HTTP/1.1 200 OK");
+    let mut through = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(5), tunnel.read_to_end(&mut through)).await;
+    assert!(
+        !String::from_utf8_lossy(&through).contains("only-this-machine"),
+        "the tunnel reached an address that was not listed"
+    );
+    assert_eq!(accepted.load(Ordering::SeqCst), 1, "no new connection");
+
+    // ── This machine by another of its addresses ────────────────────────────
+    swap_global_policy(EgressPolicy::from_entries(
+        EgressMode::Off,
+        std::iter::empty(),
+    ));
+    let everywhere = TcpListener::bind("0.0.0.0:0").await.expect("bind");
+    let open_port = everywhere.local_addr().expect("addr").port();
+    let reached = Arc::new(AtomicUsize::new(0));
+    let count = reached.clone();
+    tokio::spawn(async move {
+        while everywhere.accept().await.is_ok() {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    match own_address() {
+        Some(own) => {
+            let (status, rest, _) = connect(proxy, &format!("{own}:{open_port}")).await;
+            assert_eq!(status, "HTTP/1.1 403 Forbidden", "{own}");
+            assert!(rest.contains("INTUTIC_EGRESS_ALLOW"), "{rest}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(reached.load(Ordering::SeqCst), 0);
+        }
+        None => eprintln!("no network interface besides loopback; own-address case not run"),
+    }
+}
+
+/// The address this machine uses to reach the network, if it has one.
+/// Connecting a UDP socket sends nothing; it only picks the route.
+fn own_address() -> Option<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
 }

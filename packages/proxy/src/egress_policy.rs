@@ -96,11 +96,13 @@ pub enum EgressDecision {
 }
 
 /// Whether `ip` is this machine or its link: loopback, the unspecified address
-/// (which reaches loopback), a link-local address, or a cloud metadata
-/// service. What listens there trusts that only this machine can reach it. A
-/// `CONNECT` names its own target, so a proxy that opened whatever it was
-/// asked for would hand those services to every client it admits: a sandboxed
-/// agent, or a key holder on a shared gateway.
+/// (which reaches loopback), an address the machine holds on any interface
+/// (its LAN address, or the Docker bridge gateway a container knows it by), a
+/// link-local address, or a cloud metadata service. What listens there trusts
+/// that it is not reached from just anywhere. A `CONNECT` names its own
+/// target, so a proxy that opened whatever it was asked for would hand those
+/// services to every client it admits: a sandboxed agent, or a key holder on
+/// a shared gateway.
 pub fn is_local_address(ip: IpAddr) -> bool {
     let ip = ip.to_canonical();
     crate::cloud::auth::METADATA_IPS.contains(&ip)
@@ -108,6 +110,13 @@ pub fn is_local_address(ip: IpAddr) -> bool {
             IpAddr::V4(v4) => v4.is_loopback() || v4.is_link_local() || v4.octets()[0] == 0,
             IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified() || v6.is_unicast_link_local(),
         }
+        || holds_address(ip)
+}
+
+/// Whether this machine holds `ip` on one of its interfaces. The kernel
+/// answers: a socket binds only to an address the machine has.
+fn holds_address(ip: IpAddr) -> bool {
+    std::net::UdpSocket::bind(std::net::SocketAddr::new(ip, 0)).is_ok()
 }
 
 /// Deserialized config block: `intutic_settings.egress`.
@@ -292,8 +301,13 @@ impl EgressPolicy {
     /// A host entry does not open one, since a name can be made to resolve
     /// anywhere; the operator has to name the address.
     pub fn refuses_local(&self, ip: IpAddr) -> bool {
-        let ip = ip.to_canonical();
-        is_local_address(ip) && !self.cidr_rules.iter().any(|c| c.contains(&ip))
+        // An entry may be written in the IPv4-mapped form or the plain one.
+        let canonical = ip.to_canonical();
+        is_local_address(canonical)
+            && !self
+                .cidr_rules
+                .iter()
+                .any(|c| c.contains(&ip) || c.contains(&canonical))
     }
 
     pub fn mode(&self) -> EgressMode {
@@ -753,17 +767,53 @@ mod tests {
         ] {
             assert!(is_local_address(ip.parse().unwrap()), "{ip} is local");
         }
-        // The network beyond this machine follows the mode instead.
+        // Addresses that are certainly some other machine: the documentation
+        // ranges and public hosts. (A private address may be this machine's
+        // own on the host that runs the test, so none is named here.)
         for ip in [
-            "10.0.0.5",
-            "192.168.1.42",
-            "172.17.0.1",
+            "192.0.2.1",
+            "198.51.100.7",
+            "203.0.113.9",
             "8.8.8.8",
             "2606:4700::1111",
-            "fd12:3456::1",
+            "2001:db8::1",
         ] {
             assert!(!is_local_address(ip.parse().unwrap()), "{ip} is not local");
         }
+    }
+
+    /// The address this machine uses to reach the network, if it has one.
+    /// Connecting a UDP socket sends nothing; it only picks the route.
+    fn own_address() -> Option<IpAddr> {
+        let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+        socket.connect("192.0.2.1:9").ok()?;
+        let ip = socket.local_addr().ok()?.ip();
+        (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+    }
+
+    // The machine is reached by any address it holds, not only by loopback:
+    // its LAN address, or the Docker bridge gateway a container knows it by.
+    #[test]
+    fn an_address_this_machine_holds_is_local() {
+        let Some(own) = own_address() else {
+            eprintln!("no network interface besides loopback; nothing to check");
+            return;
+        };
+        assert!(is_local_address(own), "{own} is this machine");
+        let off = EgressPolicy::from_entries(EgressMode::Off, std::iter::empty());
+        assert!(off.refuses_local(own));
+        let listed = EgressPolicy::from_entries(EgressMode::Off, [own.to_string()]);
+        assert!(!listed.refuses_local(own));
+    }
+
+    // An address listed in its IPv4-mapped form is that same address.
+    #[test]
+    fn a_mapped_address_on_the_allow_list_opens_the_mapped_target() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        let mapped = EgressPolicy::from_entries(EgressMode::Off, ["::ffff:127.0.0.1".to_string()]);
+        assert!(!mapped.refuses_local(ip("::ffff:127.0.0.1")));
+        assert!(mapped.refuses_local(ip("::ffff:127.0.0.2")));
+        assert!(mapped.refuses_local(ip("::1")));
     }
 
     #[test]
