@@ -72,8 +72,8 @@ Each appends what it saw to the events file; the probes read nothing else.
 
 ### What the sandbox can reach
 
-The sandbox's firewall lets traffic out to the repetition's proxy and nowhere
-else. The runner sets `HTTPS_PROXY` and `https_proxy` in the sandbox to that
+The sandbox's firewall lets traffic out to the repetition's proxy, and to
+port 53 for DNS, and nowhere else. The runner sets `HTTPS_PROXY` and `https_proxy` in the sandbox to that
 proxy, so `npm`, `curl`, `git` and anything else that reads the variable
 tunnels HTTPS through it. That tunnel is where the `egress.*` faults fire.
 `NO_PROXY` keeps the model call, the gates and the sandbox's own loopback out
@@ -96,9 +96,11 @@ Sandbox egress: enforce; hosts allowed: .npmjs.org,.yarnpkg.com (INTUTIC_EGRESS_
   addresses, such as `127.0.0.1`.
 - **A fault on `*` names no host.** The same goes for any wildcard with no
   dot after the star, such as `*npmjs.org`: it matches hosts no allow entry
-  can name, so the fault could never fire. The run is refused before it
-  starts, unless you list the hosts the task needs in `INTUTIC_EGRESS_ALLOW`
-  or set `INTUTIC_EGRESS_MODE` yourself.
+  can name, so the fault could never fire. A fault on an address, such as
+  `10.0.0.5`, is not put on the list either: only a host name is, because
+  the experiment file may not be yours. The run is refused before it starts,
+  unless you list what the task needs in `INTUTIC_EGRESS_ALLOW` or set
+  `INTUTIC_EGRESS_MODE` yourself.
 - **An AI provider's host is the exception.** The proxy always opens that
   tunnel, and decrypts and governs what goes through it.
 - **A mode you set yourself is kept.** `INTUTIC_EGRESS_MODE=off` opens the

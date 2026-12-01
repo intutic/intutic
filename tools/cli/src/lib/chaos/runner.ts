@@ -167,11 +167,14 @@ interface RepetitionOutcome {
  * of an `llm.*` fault is the provider the proxy forwards to, not a tunnel the
  * sandbox opens, and is no part of this.
  *
- * A fault's `*.npmjs.org` is the allow list's `.npmjs.org`. A wildcard with
- * no dot after it (`*`, `*npmjs.org`) matches hosts no allow entry can name:
- * left out, the fault could never fire and the baseline would have no route.
- * Such a run is refused unless the operator has said what the tunnel may
- * reach, by listing hosts or by setting the mode.
+ * A fault's `*.npmjs.org` is the allow list's `.npmjs.org`. Only a host name
+ * goes on the list. A wildcard with no dot after it (`*`, `*npmjs.org`)
+ * matches hosts no entry can name. An address or a range would be an address
+ * entry, which opens that address whatever it is, the machine's own included,
+ * and the experiment file may be someone else's: it is not put there on the
+ * file's word. Left out, such a fault could never fire and the baseline would
+ * have no route, so the run is refused unless the operator has said what the
+ * tunnel may reach, by listing hosts or by setting the mode.
  */
 export function chaosEgressEnv(
   faults: Experiment['faults'],
@@ -180,12 +183,13 @@ export function chaosEgressEnv(
   const listed = (hostEnv.INTUTIC_EGRESS_ALLOW ?? '').split(',').map((host) => host.trim()).filter(Boolean)
   const mode = hostEnv.INTUTIC_EGRESS_MODE?.trim()
   const hosts = faults.flatMap((fault) => (fault.id.startsWith('egress.') && fault.match?.host ? [fault.match.host] : []))
-  const unnamed = hosts.filter((host) => host.startsWith('*') && !/^\*\.[^*]+$/.test(host))
+  const unnamed = hosts.filter((host) => !isHostName(host))
   if (unnamed.length && !mode && !listed.length) {
     throw new ChaosRefusal(
-      `the fault on host "${unnamed[0]}" matches hosts the run cannot name. Each repetition's proxy lets the sandbox reach ` +
-        'only named hosts, so the fault could never fire and the task would have no route. List the hosts the task needs in ' +
-        'INTUTIC_EGRESS_ALLOW, or set INTUTIC_EGRESS_MODE yourself (off opens the tunnel to every host your machine can reach).',
+      `the fault on host "${unnamed[0]}" names no host the run can put on its allow list: only a host name, or *.suffix, ` +
+        "goes there. Each repetition's proxy lets the sandbox reach only listed hosts, so the fault could never fire and " +
+        'the task would have no route. List what the task needs in INTUTIC_EGRESS_ALLOW, or set INTUTIC_EGRESS_MODE ' +
+        'yourself (off opens the tunnel to every host your machine can reach).',
     )
   }
   const named = hosts.filter((host) => !unnamed.includes(host)).map((host) => host.replace(/^\*/, ''))
@@ -193,6 +197,17 @@ export function chaosEgressEnv(
     INTUTIC_EGRESS_MODE: mode || 'enforce',
     INTUTIC_EGRESS_ALLOW: [...new Set([...listed, ...named])].join(','),
   }
+}
+
+/**
+ * Whether a fault's host is a host name, or `*.` and one: letters, digits and
+ * hyphens in dotted labels, the last of them not a number. Anything else (an
+ * address, a range, `*`, a comma) is not something to write into an allow
+ * list on an experiment file's word.
+ */
+function isHostName(host: string): boolean {
+  const name = host.replace(/^\*\./, '')
+  return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/i.test(name) && !/(^|\.)(0x[0-9a-f]+|\d+)$/i.test(name)
 }
 
 /** Run an experiment end to end and write its report. */
