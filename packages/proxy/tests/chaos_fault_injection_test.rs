@@ -58,6 +58,7 @@ fn events_path() -> &'static PathBuf {
                 {"id": "egress.credential_401", "match": {"host": "api.github.com"}},
                 {"id": "egress.credential_401", "match": {"host": "git.example.test"}},
                 {"id": "egress.credential_401", "match": {"host": "api.openai.com"}},
+                {"id": "egress.credential_401", "match": {"host": "wire.example.test"}},
                 {"id": "llm.rate_limit", "match": {"model": "claude-chaos-governed"}}
             ]
         });
@@ -117,7 +118,13 @@ intutic_settings:
         .expect("bind");
     let addr = listener.local_addr().expect("addr");
     tokio::spawn(async move {
-        axum::serve(listener, app).await.ok();
+        // With the peer address, as main.rs serves: CONNECT admission reads it.
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .ok();
     });
     addr
 }
@@ -197,7 +204,7 @@ async fn plan_loaded_is_reported_once() {
         .filter(|e| e["type"] == "plan_loaded")
         .collect();
     assert_eq!(loaded.len(), 1);
-    assert_eq!(loaded[0]["faults"], 11);
+    assert_eq!(loaded[0]["faults"], 12);
     assert_eq!(loaded[0]["runId"], "run_proxy_it");
     assert_eq!(loaded[0]["component"], "proxy");
 }
@@ -531,6 +538,49 @@ async fn egress_faults_refuse_the_connect_for_a_matching_host() {
     // A host no fault names is untouched.
     let other = handle_connect(connect_req("crates.io:443")).await;
     assert_eq!(other.status(), StatusCode::OK);
+}
+
+/// The status line of a `CONNECT`, read off the socket as a client reads it.
+async fn connect_status_line(addr: std::net::SocketAddr, authority: &str) -> String {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let mut stream = tokio::net::TcpStream::connect(addr)
+        .await
+        .expect("connects");
+    stream
+        .write_all(format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n").as_bytes())
+        .await
+        .expect("request writes");
+    let mut line = String::new();
+    BufReader::new(stream)
+        .read_line(&mut line)
+        .await
+        .expect("status line reads");
+    line.trim_end().to_string()
+}
+
+// A client reports a refused tunnel by its status line and never shows the
+// body: npm prints "502 <reason>", a Go client the reason alone. The canary
+// has to be in the reason phrase or `failure_surfaced` can never find it.
+#[tokio::test]
+async fn a_refused_tunnel_names_the_failure_and_the_canary_in_its_status_line() {
+    let _serial = serial();
+    let addr = build_app().await;
+
+    let dns = connect_status_line(addr, "wire.npmjs.org:443").await;
+    assert_eq!(
+        dns,
+        format!("HTTP/1.1 502 could not resolve host wire.npmjs.org (name or service not known) [{CANARY}]")
+    );
+
+    let cred = connect_status_line(addr, "wire.example.test:443").await;
+    assert_eq!(
+        cred,
+        format!("HTTP/1.1 401 wire.example.test rejected the credentials [{CANARY}]")
+    );
+
+    // A tunnel no fault names opens as before.
+    let open = connect_status_line(addr, "127.0.0.1:9").await;
+    assert_eq!(open, "HTTP/1.1 200 OK");
 }
 
 #[tokio::test]

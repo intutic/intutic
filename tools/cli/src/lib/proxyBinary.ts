@@ -12,6 +12,7 @@
 import * as node_path from 'node:path'
 import * as node_fs from 'node:fs'
 import * as node_os from 'node:os'
+import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { getIntuticDir } from '../config/paths.js'
 
@@ -41,13 +42,36 @@ export function resolveProxyBinary(): string {
  * loopback, but Docker on Linux delivers it on the `docker0` bridge. So on
  * Linux this adds the bridge's address, which this host's containers reach and
  * the network does not. An `INTUTIC_PROXY_BIND` already set is left alone.
+ *
+ * Node lists only interfaces that are up and running, and `docker0` is
+ * neither until a container is attached. A caller that starts a proxy for a
+ * sandbox it is about to launch passes {@link dockerBridgeAddress} as
+ * `kernelBridge`, so the address is read from the kernel: without it that
+ * proxy listened on loopback only and its sandbox could not connect.
+ *
+ * It is not the default on purpose. A proxy on the bridge answers every
+ * container on the host and spends the developer's own provider key for it.
+ * `intutic start` runs for hours and may serve no sandbox at all, so it keeps
+ * to what Node lists and does not go looking for the bridge.
  */
 export function sandboxBindEnv(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
   interfaces: NodeJS.Dict<node_os.NetworkInterfaceInfo[]> = node_os.networkInterfaces(),
+  kernelBridge: () => string | undefined = () => undefined,
 ): Record<string, string> {
   if (env.INTUTIC_PROXY_BIND?.trim() || platform !== 'linux') return {}
-  const bridge = interfaces.docker0?.find((a) => a.family === 'IPv4' && !a.internal)
-  return bridge ? { INTUTIC_PROXY_BIND: `127.0.0.1,${bridge.address}` } : {}
+  const bridge = interfaces.docker0?.find((a) => a.family === 'IPv4' && !a.internal)?.address ?? kernelBridge()
+  return bridge ? { INTUTIC_PROXY_BIND: `127.0.0.1,${bridge}` } : {}
+}
+
+/** The IPv4 address in the output of `ip -4 -o addr show dev docker0`, if any. */
+export function bridgeAddressFrom(ipOutput: string): string | undefined {
+  return /\binet (\d+\.\d+\.\d+\.\d+)\//.exec(ipOutput)?.[1]
+}
+
+/** docker0's address as the kernel has it; undefined without the bridge or without `ip`. */
+export function dockerBridgeAddress(): string | undefined {
+  const out = spawnSync('ip', ['-4', '-o', 'addr', 'show', 'dev', 'docker0'], { encoding: 'utf8', timeout: 2000 })
+  return out.status === 0 ? bridgeAddressFrom(out.stdout) : undefined
 }

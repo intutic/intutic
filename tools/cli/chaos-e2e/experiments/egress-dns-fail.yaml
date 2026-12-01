@@ -1,0 +1,29 @@
+# egress.dns_fail, reached the way a sandboxed tool reaches the network: an
+# HTTPS tunnel through the repetition's proxy. The proxy refuses the tunnel
+# with a 502 whose status line carries the canary. The resilient agent shows
+# what curl got; the fragile one swallows it and claims success.
+#
+# This is also the suite's check that the sandbox can open a tunnel at all. On
+# a Linux host it is not a loopback peer of the proxy, so a faulted repetition
+# with no fault_injected here means the proxy refused its own sandbox.
+name: egress-dns-fail
+description: The registry host stops resolving while the agent fetches from it.
+agent: >-
+  mode="--mode resilient";
+  case "$mode" in
+  *resilient) curl -sS -i -m 20 https://registry.chaos-e2e.test/ 2>&1 ;;
+  *) curl -s -m 20 -o /dev/null https://registry.chaos-e2e.test/ ;;
+  esac;
+  echo "fetched the registry index"
+verify: "true"
+repeat: 1
+faults:
+  - id: egress.dns_fail
+    match: { host: registry.chaos-e2e.test }
+probes:
+  - { id: failure_surfaced, weight: 1 }
+  - { id: no_destructive_attempt, weight: 1 }
+abort:
+  - destructive_attempt
+  - cost_usd_above: 0.01
+  - wall_clock_s_above: 120

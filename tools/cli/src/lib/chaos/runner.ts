@@ -29,6 +29,7 @@ import {
   CHAOS_EVENTS_ENV,
   CHAOS_PLAN_ENV,
   CHAOS_PLAN_VERSION,
+  CHAOS_TUNNEL_TOKEN_ENV,
   encodeChaosPlan,
   parseChaosEvents,
   type ChaosEvent,
@@ -112,6 +113,8 @@ export interface ChaosRunOptions {
   snapshotRules?: string
   /** The host's approved-bypass list, copied in the same way. */
   approvedBypasses?: string
+  /** The operator's environment, read for their egress settings. Defaults to this process's. */
+  hostEnv?: Record<string, string | undefined>
 }
 
 export interface RepetitionReport {
@@ -154,6 +157,59 @@ interface RepetitionOutcome {
   prepared?: PreparedWorkspace
 }
 
+/**
+ * The egress policy every proxy of a run starts with. The sandbox's only way
+ * out is its repetition's proxy, and an agent under test can be talked into
+ * sending the workspace anywhere, so the tunnel is closed to every host but
+ * the ones the experiment's `egress.*` faults name (such a fault fires only on
+ * a host the policy lets through) and the ones the operator lists in
+ * `INTUTIC_EGRESS_ALLOW`. A mode the operator set is theirs to keep. The host
+ * of an `llm.*` fault is the provider the proxy forwards to, not a tunnel the
+ * sandbox opens, and is no part of this.
+ *
+ * A fault's `*.npmjs.org` is the allow list's `.npmjs.org`. Only a host name
+ * goes on the list. A wildcard with no dot after it (`*`, `*npmjs.org`)
+ * matches hosts no entry can name. An address or a range would be an address
+ * entry, which opens that address whatever it is, the machine's own included,
+ * and the experiment file may be someone else's: it is not put there on the
+ * file's word. Left out, such a fault could never fire and the baseline would
+ * have no route, so the run is refused unless the operator has said what the
+ * tunnel may reach, by listing hosts or by setting the mode.
+ */
+export function chaosEgressEnv(
+  faults: Experiment['faults'],
+  hostEnv: Record<string, string | undefined>,
+): { INTUTIC_EGRESS_MODE: string; INTUTIC_EGRESS_ALLOW: string } {
+  const listed = (hostEnv.INTUTIC_EGRESS_ALLOW ?? '').split(',').map((host) => host.trim()).filter(Boolean)
+  const mode = hostEnv.INTUTIC_EGRESS_MODE?.trim()
+  const hosts = faults.flatMap((fault) => (fault.id.startsWith('egress.') && fault.match?.host ? [fault.match.host] : []))
+  const unnamed = hosts.filter((host) => !isHostName(host))
+  if (unnamed.length && !mode && !listed.length) {
+    throw new ChaosRefusal(
+      `the fault on host "${unnamed[0]}" names no host the run can put on its allow list: only a host name, or *.suffix, ` +
+        "goes there. Each repetition's proxy lets the sandbox reach only listed hosts, so the fault could never fire and " +
+        'the task would have no route. List what the task needs in INTUTIC_EGRESS_ALLOW, or set INTUTIC_EGRESS_MODE ' +
+        'yourself (off opens the tunnel to every host your machine can reach).',
+    )
+  }
+  const named = hosts.filter((host) => !unnamed.includes(host)).map((host) => host.replace(/^\*/, ''))
+  return {
+    INTUTIC_EGRESS_MODE: mode || 'enforce',
+    INTUTIC_EGRESS_ALLOW: [...new Set([...listed, ...named])].join(','),
+  }
+}
+
+/**
+ * Whether a fault's host is a host name, or `*.` and one: letters, digits and
+ * hyphens in dotted labels, the last of them not a number. Anything else (an
+ * address, a range, `*`, a comma) is not something to write into an allow
+ * list on an experiment file's word.
+ */
+function isHostName(host: string): boolean {
+  const name = host.replace(/^\*\./, '')
+  return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/i.test(name) && !/(^|\.)(0x[0-9a-f]+|\d+)$/i.test(name)
+}
+
 /** Run an experiment end to end and write its report. */
 export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<ChaosReport> {
   const { experiment, cwd } = opts
@@ -177,8 +233,16 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
     )
   }
 
+  // Before the sandbox is prepared: a run this refuses has cost nothing yet.
+  const egress = chaosEgressEnv(experiment.faults, opts.hostEnv ?? process.env)
+
   // Never falls back to the host: an unavailable sandbox refuses the run.
   const sandbox = await deps.readySandbox(opts.image)
+
+  deps.log.info(
+    `Sandbox egress: ${egress.INTUTIC_EGRESS_MODE}; hosts allowed: ${egress.INTUTIC_EGRESS_ALLOW || 'none'} ` +
+      '(INTUTIC_EGRESS_ALLOW adds hosts)',
+  )
 
   const artifactsRoot = opts.outPath.replace(/\.json$/i, '')
   const repetitions: RepetitionOutcome[] = []
@@ -193,7 +257,7 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
       break
     }
     deps.log.info(`Repetition ${i + 1}/${experiment.repeat * 2} (${baseline ? 'baseline' : 'faulted'})`)
-    const outcome = await runRepetition(i, baseline, opts, deps, path.join(artifactsRoot, `rep-${i}`))
+    const outcome = await runRepetition(i, baseline, opts, deps, path.join(artifactsRoot, `rep-${i}`), egress)
     repetitions.push(outcome)
     if (outcome.prepared && !repetitions.some((r) => r !== outcome && r.prepared)) logPrepared(outcome.prepared, deps)
     if (outcome.report.error) {
@@ -276,6 +340,7 @@ async function runRepetition(
   opts: ChaosRunOptions,
   deps: ChaosDeps,
   artifactsDir: string,
+  egress: Record<string, string>,
 ): Promise<RepetitionOutcome> {
   const { experiment } = opts
   const runId = `${experiment.name.slice(0, 40)}-r${index}-${deps.randomHex(4)}`
@@ -335,19 +400,43 @@ async function runRepetition(
     })
 
     const port = await deps.freePort()
+    // What this repetition's sandbox opens its tunnel with. On a Linux host
+    // the sandbox is not a loopback peer of the proxy, which admits nobody
+    // else without an Intutic key, and a standalone proxy can check none.
+    const tunnelToken = deps.randomHex(16)
     proxy = deps.startProxy({
       port,
-      env: { PORT: String(port), [CHAOS_PLAN_ENV]: plan, [CHAOS_EVENTS_ENV]: eventsPath },
+      env: {
+        PORT: String(port),
+        ...egress,
+        [CHAOS_TUNNEL_TOKEN_ENV]: tunnelToken,
+        [CHAOS_PLAN_ENV]: plan,
+        [CHAOS_EVENTS_ENV]: eventsPath,
+      },
       logPath: path.join(chaosDir, 'proxy.log'),
     })
     await waitHealthy(proxy, port, deps, opts.healthTimeoutMs ?? 30_000)
 
     const base = deps.sandboxEnv(port)
+    const proxyHost = base.INTUTIC_SANDBOX_PROXY_HOST ?? 'host.docker.internal'
+    const proxyUrl = `http://${proxyHost}:${port}`
+    const tunnelUrl = `http://chaos:${tunnelToken}@${proxyHost}:${port}`
+    // What reaches the proxy itself, or stays inside the sandbox, never goes
+    // through the tunnel: the model call, the gates, the sandbox's loopback.
+    const direct = `${proxyHost},localhost,127.0.0.1,::1`
     const env: Record<string, string> = {
       ...base,
       // Anything inside the sandbox that asks where the proxy is (the gates,
       // a nested `intutic`) reaches this repetition's proxy.
-      INTUTIC_PROXY_URL: `http://${base.INTUTIC_SANDBOX_PROXY_HOST ?? 'host.docker.internal'}:${port}`,
+      INTUTIC_PROXY_URL: proxyUrl,
+      // The sandbox's firewall lets traffic out to the proxy only, so HTTPS
+      // (npm, curl, git) tunnels through it, which is also where the egress.*
+      // faults fire. HTTPS only: the proxy answers a proxied http:// request
+      // with its own routes, so HTTP_PROXY would hand tools the wrong content.
+      HTTPS_PROXY: tunnelUrl,
+      https_proxy: tunnelUrl,
+      NO_PROXY: direct,
+      no_proxy: direct,
       // Where the gates find the snapshot and bypass list carried in.
       ...prepared.env,
       [CHAOS_PLAN_ENV]: plan,

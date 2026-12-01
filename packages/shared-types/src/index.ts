@@ -935,6 +935,7 @@ export { GATE_DECISION_VERDICTS, type GateDecisionVerdict } from './gateDecision
 export {
   CHAOS_PLAN_ENV,
   CHAOS_EVENTS_ENV,
+  CHAOS_TUNNEL_TOKEN_ENV,
   CHAOS_PLAN_VERSION,
   FAULT_IDS,
   FAULT_CATALOG,

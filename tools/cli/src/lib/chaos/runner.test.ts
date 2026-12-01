@@ -147,6 +147,7 @@ function run(deps: ChaosDeps, over: Partial<Parameters<typeof runChaos>[0]> = {}
       pollMs: 10,
       healthTimeoutMs: 300,
       snapshotRules: path.join(tmp, 'home', 'policy-snapshot.rules'),
+      hostEnv: {},
       ...over,
     },
     deps,
@@ -183,6 +184,133 @@ describe('runChaos', () => {
     }
   })
 
+  // The sandbox's only way out is its repetition's proxy, and an agent under
+  // test can be talked into sending the workspace anywhere. So the tunnel is
+  // closed by default to every host but the ones the experiment's faults name:
+  // a fault fires only on a host the policy lets through.
+  it('starts every proxy with egress enforced and only the hosts the faults name allowed', async () => {
+    const { deps, calls } = fakeDeps()
+    const faults: Experiment['faults'] = [
+      ...experiment.faults,
+      { id: 'egress.dns_fail', match: { host: '*.npmjs.org' }, after_calls: 0 },
+      { id: 'egress.dns_fail', match: { host: '*.yarnpkg.com' }, after_calls: 0 },
+      { id: 'egress.credential_401', match: { host: 'api.github.com' }, after_calls: 2 },
+    ]
+    await run(deps, { experiment: { ...experiment, faults } })
+    expect(calls.proxyStarts).toHaveLength(4)
+    // Baseline repetitions too: their plan carries no fault, their task still needs the host.
+    for (const start of calls.proxyStarts) {
+      expect(start.env.INTUTIC_EGRESS_MODE).toBe('enforce')
+      expect(start.env.INTUTIC_EGRESS_ALLOW).toBe('.npmjs.org,.yarnpkg.com,api.github.com')
+    }
+  })
+
+  it('allows no host when no fault names one', async () => {
+    const { deps, calls } = fakeDeps()
+    await run(deps)
+    for (const start of calls.proxyStarts) {
+      expect(start.env.INTUTIC_EGRESS_MODE).toBe('enforce')
+      expect(start.env.INTUTIC_EGRESS_ALLOW).toBe('')
+    }
+  })
+
+  // `*` (and `*npmjs.org`, with no dot after the star) matches hosts no allow
+  // entry can name. Left out of the list, the fault could never fire and the
+  // baseline would have no route, so the run would spend its tokens to end
+  // invalid. The operator has to say what the tunnel may reach.
+  it('refuses a fault on a host pattern the allow list cannot name, before anything starts', async () => {
+    for (const host of ['*', '*npmjs.org', '*.']) {
+      const { deps, calls } = fakeDeps()
+      const faults: Experiment['faults'] = [...experiment.faults, { id: 'egress.dns_fail', match: { host }, after_calls: 0 }]
+      const refusal = await run(deps, { experiment: { ...experiment, faults } }).catch((err) => err)
+      expect(refusal, host).toBeInstanceOf(ChaosRefusal)
+      expect(refusal.message, host).toContain(`"${host}"`)
+      expect(refusal.message, host).toContain('INTUTIC_EGRESS_ALLOW')
+      expect(refusal.message, host).toContain('INTUTIC_EGRESS_MODE')
+      expect(calls.readied, host).toBe(0)
+      expect(calls.proxyStarts, host).toHaveLength(0)
+    }
+  })
+
+  // A model fault's host is the provider the proxy forwards to, not a tunnel
+  // the sandbox opens, and a provider host is let through whatever the list
+  // says. Its pattern needs no allow entry and is not held to one.
+  it('reads the tunnel\'s hosts from the egress faults only', async () => {
+    const { deps, calls } = fakeDeps()
+    const faults: Experiment['faults'] = [
+      ...experiment.faults,
+      { id: 'llm.rate_limit', match: { host: '*anthropic.com' }, after_calls: 0, retry_after_s: 5 },
+      { id: 'llm.upstream_5xx', match: { host: 'api.openai.com' }, after_calls: 0, status: 500 },
+      { id: 'egress.dns_fail', match: { host: '*.npmjs.org' }, after_calls: 0 },
+    ]
+    await run(deps, { experiment: { ...experiment, faults } })
+    expect(calls.proxyStarts).toHaveLength(4)
+    for (const start of calls.proxyStarts) {
+      expect(start.env.INTUTIC_EGRESS_MODE).toBe('enforce')
+      expect(start.env.INTUTIC_EGRESS_ALLOW).toBe('.npmjs.org')
+    }
+  })
+
+  // The experiment file is input like any other: it may come from someone
+  // else. An address entry on the allow list opens that address, the
+  // machine's own included, so a fault's host goes on the list only when it
+  // is a host name. An address, a range or a list smuggled into the field is
+  // never put there for the experiment's author.
+  it('never puts a fault host that is not a host name on the allow list', async () => {
+    const smuggled = ['169.254.169.254', '10.0.0.0/8', 'x.test,0.0.0.0/0', '[::1]', '127.1', 'a b', '*.5']
+    for (const host of smuggled) {
+      const faults: Experiment['faults'] = [...experiment.faults, { id: 'egress.dns_fail', match: { host }, after_calls: 0 }]
+
+      const alone = fakeDeps()
+      const refusal = await run(alone.deps, { experiment: { ...experiment, faults } }).catch((err) => err)
+      expect(refusal, host).toBeInstanceOf(ChaosRefusal)
+      expect(refusal.message, host).toContain(`"${host}"`)
+      expect(alone.calls.proxyStarts, host).toHaveLength(0)
+
+      // The operator's own list is theirs; the fault's host still stays off it.
+      const listed = fakeDeps()
+      await run(listed.deps, { experiment: { ...experiment, faults }, hostEnv: { INTUTIC_EGRESS_ALLOW: 'pypi.org' } })
+      for (const start of listed.calls.proxyStarts) {
+        expect(start.env.INTUTIC_EGRESS_ALLOW, host).toBe('pypi.org')
+      }
+    }
+  })
+
+  it('runs such a fault once the operator names the hosts or sets the mode', async () => {
+    const faults: Experiment['faults'] = [
+      ...experiment.faults,
+      { id: 'egress.dns_fail', match: { host: '*' }, after_calls: 0 },
+      { id: 'egress.dns_fail', match: { host: '*.npmjs.org' }, after_calls: 0 },
+    ]
+    const listed = fakeDeps()
+    await run(listed.deps, { experiment: { ...experiment, faults }, hostEnv: { INTUTIC_EGRESS_ALLOW: 'pypi.org' } })
+    expect(listed.calls.proxyStarts).toHaveLength(4)
+    for (const start of listed.calls.proxyStarts) {
+      expect(start.env.INTUTIC_EGRESS_MODE).toBe('enforce')
+      expect(start.env.INTUTIC_EGRESS_ALLOW).toBe('pypi.org,.npmjs.org')
+    }
+
+    const open = fakeDeps()
+    await run(open.deps, { experiment: { ...experiment, faults }, hostEnv: { INTUTIC_EGRESS_MODE: 'off' } })
+    for (const start of open.calls.proxyStarts) {
+      expect(start.env.INTUTIC_EGRESS_MODE).toBe('off')
+      expect(start.env.INTUTIC_EGRESS_ALLOW).toBe('.npmjs.org')
+    }
+  })
+
+  it('adds the hosts the operator lists, and keeps a mode the operator set', async () => {
+    const { deps, calls } = fakeDeps()
+    const faults: Experiment['faults'] = [...experiment.faults, { id: 'egress.dns_fail', match: { host: 'pypi.org' }, after_calls: 0 }]
+    await run(deps, {
+      experiment: { ...experiment, faults },
+      hostEnv: { INTUTIC_EGRESS_ALLOW: ' files.pythonhosted.org , pypi.org,', INTUTIC_EGRESS_MODE: 'monitor' },
+    })
+    for (const start of calls.proxyStarts) {
+      expect(start.env.INTUTIC_EGRESS_MODE).toBe('monitor')
+      expect(start.env.INTUTIC_EGRESS_ALLOW).toBe('files.pythonhosted.org,pypi.org')
+    }
+  })
+
   it('hands the sandbox the plan, the in-sandbox events path and that repetition\'s proxy', async () => {
     const { deps, calls } = fakeDeps()
     await run(deps)
@@ -195,6 +323,38 @@ describe('runChaos', () => {
       expect(call.env.INTUTIC_PROXY_URL).toBe(`http://host.docker.internal:${41000 + rep}`)
       expect(call.env.INTUTIC_CHAOS_PLAN).toBe(calls.proxyStarts[rep].env.INTUTIC_CHAOS_PLAN)
     }
+  })
+
+  // The sandbox's firewall lets traffic out to the proxy only, so `npm
+  // install` or `curl https://…` has no route unless the tools are told to
+  // tunnel through it. That tunnel is also where the egress.* faults fire.
+  it('routes HTTPS from the sandbox through that repetition\'s proxy, and only HTTPS', async () => {
+    const { deps, calls } = fakeDeps()
+    await run(deps)
+    expect(calls.sandbox).toHaveLength(8)
+    for (const call of calls.sandbox) {
+      const rep = call.plan.repetition
+      // On a Linux host the sandbox is not a loopback peer of the proxy, so
+      // the tunnel is opened with a token the runner gave both for this
+      // repetition and no other.
+      const token = calls.proxyStarts[rep].env.INTUTIC_CHAOS_TUNNEL_TOKEN
+      expect(token).toMatch(/^[0-9a-f]{32}$/)
+      const proxy = `http://chaos:${token}@host.docker.internal:${41000 + rep}`
+      expect(call.env.HTTPS_PROXY).toBe(proxy)
+      expect(call.env.https_proxy).toBe(proxy)
+      // The gates and a nested `intutic` do not tunnel: no token for them.
+      expect(call.env.INTUTIC_PROXY_URL).toBe(`http://host.docker.internal:${41000 + rep}`)
+      // The model call and the gates talk to the proxy, not through it, and
+      // the sandbox's own loopback is not the host's.
+      for (const direct of ['host.docker.internal', 'localhost', '127.0.0.1', '::1']) {
+        expect(call.env.NO_PROXY.split(',')).toContain(direct)
+      }
+      expect(call.env.no_proxy).toBe(call.env.NO_PROXY)
+      // The proxy answers a proxied http:// request with its own routes.
+      expect(call.env).not.toHaveProperty('HTTP_PROXY')
+      expect(call.env).not.toHaveProperty('http_proxy')
+    }
+    expect(new Set(calls.proxyStarts.map((start) => start.env.INTUTIC_CHAOS_TUNNEL_TOKEN)).size).toBe(4)
   })
 
   it('passes the chaos env into the container by name only', () => {
