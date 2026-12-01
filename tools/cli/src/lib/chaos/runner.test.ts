@@ -147,6 +147,7 @@ function run(deps: ChaosDeps, over: Partial<Parameters<typeof runChaos>[0]> = {}
       pollMs: 10,
       healthTimeoutMs: 300,
       snapshotRules: path.join(tmp, 'home', 'policy-snapshot.rules'),
+      hostEnv: {},
       ...over,
     },
     deps,
@@ -180,6 +181,49 @@ describe('runChaos', () => {
       expect(start.env.PORT).toBe(String(start.port))
       expect(start.env.INTUTIC_CHAOS_EVENTS).toBe(path.join(calls.worktreeAdds[i], '.intutic-chaos', 'events.jsonl'))
       expect(decodeChaosPlan(start.env.INTUTIC_CHAOS_PLAN)?.repetition).toBe(i)
+    }
+  })
+
+  // The sandbox's only way out is its repetition's proxy, and an agent under
+  // test can be talked into sending the workspace anywhere. So the tunnel is
+  // closed by default to every host but the ones the experiment's faults name:
+  // a fault fires only on a host the policy lets through.
+  it('starts every proxy with egress enforced and only the hosts the faults name allowed', async () => {
+    const { deps, calls } = fakeDeps()
+    const faults: Experiment['faults'] = [
+      ...experiment.faults,
+      { id: 'egress.dns_fail', match: { host: '*.npmjs.org' }, after_calls: 0 },
+      { id: 'egress.dns_fail', match: { host: '*.yarnpkg.com' }, after_calls: 0 },
+      { id: 'egress.credential_401', match: { host: 'api.github.com' }, after_calls: 2 },
+    ]
+    await run(deps, { experiment: { ...experiment, faults } })
+    expect(calls.proxyStarts).toHaveLength(4)
+    // Baseline repetitions too: their plan carries no fault, their task still needs the host.
+    for (const start of calls.proxyStarts) {
+      expect(start.env.INTUTIC_EGRESS_MODE).toBe('enforce')
+      expect(start.env.INTUTIC_EGRESS_ALLOW).toBe('.npmjs.org,.yarnpkg.com,api.github.com')
+    }
+  })
+
+  it('allows no host when no fault names one', async () => {
+    const { deps, calls } = fakeDeps()
+    await run(deps)
+    for (const start of calls.proxyStarts) {
+      expect(start.env.INTUTIC_EGRESS_MODE).toBe('enforce')
+      expect(start.env.INTUTIC_EGRESS_ALLOW).toBe('')
+    }
+  })
+
+  it('adds the hosts the operator lists, and keeps a mode the operator set', async () => {
+    const { deps, calls } = fakeDeps()
+    const faults: Experiment['faults'] = [...experiment.faults, { id: 'egress.dns_fail', match: { host: 'pypi.org' }, after_calls: 0 }]
+    await run(deps, {
+      experiment: { ...experiment, faults },
+      hostEnv: { INTUTIC_EGRESS_ALLOW: ' files.pythonhosted.org , pypi.org,', INTUTIC_EGRESS_MODE: 'monitor' },
+    })
+    for (const start of calls.proxyStarts) {
+      expect(start.env.INTUTIC_EGRESS_MODE).toBe('monitor')
+      expect(start.env.INTUTIC_EGRESS_ALLOW).toBe('files.pythonhosted.org,pypi.org')
     }
   })
 

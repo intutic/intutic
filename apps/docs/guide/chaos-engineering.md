@@ -68,6 +68,7 @@ the gates inject `permission.deny_or_delay` and the built-in-tool side of
 `tool.error`: the hook gates `intutic gates install` writes, and the in-process
 [gate SDKs](/reference/gate-sdk#chaos-runs) (`@intutic/gate` and
 `intutic_clawde.gate`) for an agent built on a framework with no hook file.
+Each appends what it saw to the events file; the probes read nothing else.
 
 ### What the sandbox can reach
 
@@ -78,24 +79,36 @@ tunnels HTTPS through it. That tunnel is where the `egress.*` faults fire.
 `NO_PROXY` keeps the model call, the gates and the sandbox's own loopback out
 of the tunnel.
 
+The tunnel opens only for the hosts the experiment's faults name. An agent
+under test can be talked into sending the workspace anywhere, so every
+repetition's proxy starts with its
+[egress policy](/reference/configuration#egress-control) on `enforce`, and the
+run prints the list:
+
+```
+Sandbox egress: enforce; hosts allowed: .npmjs.org,.yarnpkg.com (INTUTIC_EGRESS_ALLOW adds hosts)
+```
+
+- **A task that needs another host:** name it in `INTUTIC_EGRESS_ALLOW` when
+  you start the run, for example
+  `INTUTIC_EGRESS_ALLOW=pypi.org,files.pythonhosted.org intutic chaos run …`.
+  Any other host is refused with a `403`, and so are your own machine's
+  addresses, such as `127.0.0.1`.
+- **An AI provider's host is the exception.** The proxy always opens that
+  tunnel, and decrypts and governs what goes through it.
+- **A mode you set yourself is kept.** `INTUTIC_EGRESS_MODE=off` opens the
+  tunnel to every host your machine can reach; `monitor` opens it too and
+  logs what `enforce` would refuse. A central egress policy written for your
+  workspace still overrides the mode.
 - **HTTPS only.** An `http://` URL has no route. The proxy does not forward
   plain HTTP, so the variables for it are left unset.
 - **A tool that does not read `HTTPS_PROXY` has no route either.**
-- **Which hosts the tunnel reaches is the proxy's
-  [egress policy](/reference/configuration#egress-control).** It is off by
-  default, so the agent reaches every host your machine can. To narrow it,
-  run `intutic chaos run` with `INTUTIC_EGRESS_MODE=enforce` and the hosts the
-  task needs in `INTUTIC_EGRESS_ALLOW`. A fault still fires on an allowed
-  host. A host that is not listed is refused with a `403`, except an AI
-  provider's: the proxy always opens that tunnel, and decrypts and governs
-  what goes through it.
 - **On a Linux host the proxy refuses the tunnel with a `407`.** There the
   sandbox reaches the proxy over the Docker bridge, and the proxy opens a
   tunnel for an address that is not this machine's only with an Intutic key,
   which a chaos run's standalone proxy cannot check. Tasks that need the
   network, and the `egress.*` faults, work on Docker Desktop, where the
   sandbox arrives from the loopback address (checked on macOS).
-Each appends what it saw to the events file; the probes read nothing else.
 
 ### Abort conditions
 

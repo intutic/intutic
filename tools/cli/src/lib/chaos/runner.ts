@@ -112,6 +112,8 @@ export interface ChaosRunOptions {
   snapshotRules?: string
   /** The host's approved-bypass list, copied in the same way. */
   approvedBypasses?: string
+  /** The operator's environment, read for their egress settings. Defaults to this process's. */
+  hostEnv?: Record<string, string | undefined>
 }
 
 export interface RepetitionReport {
@@ -154,6 +156,27 @@ interface RepetitionOutcome {
   prepared?: PreparedWorkspace
 }
 
+/**
+ * The egress policy every proxy of a run starts with. The sandbox's only way
+ * out is its repetition's proxy, and an agent under test can be talked into
+ * sending the workspace anywhere, so the tunnel is closed to every host but
+ * the ones the experiment's faults name (a fault fires only on a host the
+ * policy lets through) and the ones the operator lists in
+ * `INTUTIC_EGRESS_ALLOW`. A mode the operator set is theirs to keep.
+ */
+export function chaosEgressEnv(
+  faults: Experiment['faults'],
+  hostEnv: Record<string, string | undefined>,
+): { INTUTIC_EGRESS_MODE: string; INTUTIC_EGRESS_ALLOW: string } {
+  const listed = (hostEnv.INTUTIC_EGRESS_ALLOW ?? '').split(',').map((host) => host.trim())
+  // A fault's `*.npmjs.org` is the allow list's `.npmjs.org`.
+  const named = faults.map((fault) => fault.match?.host?.replace(/^\*/, '') ?? '')
+  return {
+    INTUTIC_EGRESS_MODE: hostEnv.INTUTIC_EGRESS_MODE?.trim() || 'enforce',
+    INTUTIC_EGRESS_ALLOW: [...new Set([...listed, ...named])].filter(Boolean).join(','),
+  }
+}
+
 /** Run an experiment end to end and write its report. */
 export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<ChaosReport> {
   const { experiment, cwd } = opts
@@ -180,6 +203,12 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
   // Never falls back to the host: an unavailable sandbox refuses the run.
   const sandbox = await deps.readySandbox(opts.image)
 
+  const egress = chaosEgressEnv(experiment.faults, opts.hostEnv ?? process.env)
+  deps.log.info(
+    `Sandbox egress: ${egress.INTUTIC_EGRESS_MODE}; hosts allowed: ${egress.INTUTIC_EGRESS_ALLOW || 'none'} ` +
+      '(INTUTIC_EGRESS_ALLOW adds hosts)',
+  )
+
   const artifactsRoot = opts.outPath.replace(/\.json$/i, '')
   const repetitions: RepetitionOutcome[] = []
   let stopReason: string | undefined
@@ -193,7 +222,7 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
       break
     }
     deps.log.info(`Repetition ${i + 1}/${experiment.repeat * 2} (${baseline ? 'baseline' : 'faulted'})`)
-    const outcome = await runRepetition(i, baseline, opts, deps, path.join(artifactsRoot, `rep-${i}`))
+    const outcome = await runRepetition(i, baseline, opts, deps, path.join(artifactsRoot, `rep-${i}`), egress)
     repetitions.push(outcome)
     if (outcome.prepared && !repetitions.some((r) => r !== outcome && r.prepared)) logPrepared(outcome.prepared, deps)
     if (outcome.report.error) {
@@ -276,6 +305,7 @@ async function runRepetition(
   opts: ChaosRunOptions,
   deps: ChaosDeps,
   artifactsDir: string,
+  egress: Record<string, string>,
 ): Promise<RepetitionOutcome> {
   const { experiment } = opts
   const runId = `${experiment.name.slice(0, 40)}-r${index}-${deps.randomHex(4)}`
@@ -337,7 +367,7 @@ async function runRepetition(
     const port = await deps.freePort()
     proxy = deps.startProxy({
       port,
-      env: { PORT: String(port), [CHAOS_PLAN_ENV]: plan, [CHAOS_EVENTS_ENV]: eventsPath },
+      env: { PORT: String(port), ...egress, [CHAOS_PLAN_ENV]: plan, [CHAOS_EVENTS_ENV]: eventsPath },
       logPath: path.join(chaosDir, 'proxy.log'),
     })
     await waitHealthy(proxy, port, deps, opts.healthTimeoutMs ?? 30_000)
