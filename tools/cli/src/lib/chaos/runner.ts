@@ -161,9 +161,11 @@ interface RepetitionOutcome {
  * The egress policy every proxy of a run starts with. The sandbox's only way
  * out is its repetition's proxy, and an agent under test can be talked into
  * sending the workspace anywhere, so the tunnel is closed to every host but
- * the ones the experiment's faults name (a fault fires only on a host the
- * policy lets through) and the ones the operator lists in
- * `INTUTIC_EGRESS_ALLOW`. A mode the operator set is theirs to keep.
+ * the ones the experiment's `egress.*` faults name (such a fault fires only on
+ * a host the policy lets through) and the ones the operator lists in
+ * `INTUTIC_EGRESS_ALLOW`. A mode the operator set is theirs to keep. The host
+ * of an `llm.*` fault is the provider the proxy forwards to, not a tunnel the
+ * sandbox opens, and is no part of this.
  *
  * A fault's `*.npmjs.org` is the allow list's `.npmjs.org`. A wildcard with
  * no dot after it (`*`, `*npmjs.org`) matches hosts no allow entry can name:
@@ -177,7 +179,7 @@ export function chaosEgressEnv(
 ): { INTUTIC_EGRESS_MODE: string; INTUTIC_EGRESS_ALLOW: string } {
   const listed = (hostEnv.INTUTIC_EGRESS_ALLOW ?? '').split(',').map((host) => host.trim()).filter(Boolean)
   const mode = hostEnv.INTUTIC_EGRESS_MODE?.trim()
-  const hosts = faults.flatMap((fault) => (fault.match?.host ? [fault.match.host] : []))
+  const hosts = faults.flatMap((fault) => (fault.id.startsWith('egress.') && fault.match?.host ? [fault.match.host] : []))
   const unnamed = hosts.filter((host) => host.startsWith('*') && !/^\*\.[^*]+$/.test(host))
   if (unnamed.length && !mode && !listed.length) {
     throw new ChaosRefusal(

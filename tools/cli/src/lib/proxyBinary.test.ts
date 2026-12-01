@@ -1,6 +1,20 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { NetworkInterfaceInfo } from 'node:os'
-import { bridgeAddressFrom, sandboxBindEnv } from './proxyBinary.js'
+import { spawnSync } from 'node:child_process'
+import { bridgeAddressFrom, dockerBridgeAddress, sandboxBindEnv } from './proxyBinary.js'
+
+// `ip -4 -o addr show dev docker0`, as it answers on a Linux host whose bridge
+// has no container attached. Faked so the tests say the same on every OS.
+vi.mock('node:child_process', () => ({
+  spawnSync: vi.fn(() => ({
+    status: 0,
+    stdout: '17: docker0    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0\\       valid_lft forever preferred_lft forever\n',
+  })),
+}))
+
+beforeEach(() => {
+  vi.mocked(spawnSync).mockClear()
+})
 
 const docker0: NetworkInterfaceInfo[] = [
   { address: '172.17.0.1', netmask: '255.255.0.0', family: 'IPv4', mac: '02:42:00:00:00:00', internal: false, cidr: '172.17.0.1/16' },
@@ -20,6 +34,18 @@ describe('sandboxBindEnv', () => {
 
   it('adds nothing on Linux without Docker', () => {
     expect(sandboxBindEnv({}, 'linux', { lo: [] }, () => undefined)).toEqual({})
+  })
+
+  // A proxy on the bridge answers every container on the host, with the
+  // developer's own provider key. `intutic start` runs for hours and may
+  // serve no sandbox at all, so it does not go looking for the bridge: only a
+  // caller that starts a proxy for a sandbox passes the lookup.
+  it('does not ask the kernel unless the caller passes the lookup', () => {
+    expect(sandboxBindEnv({}, 'linux', { lo: [] })).toEqual({})
+    expect(spawnSync).not.toHaveBeenCalled()
+
+    expect(sandboxBindEnv({}, 'linux', { lo: [] }, dockerBridgeAddress)).toEqual({ INTUTIC_PROXY_BIND: '127.0.0.1,172.17.0.1' })
+    expect(spawnSync).toHaveBeenCalledWith('ip', ['-4', '-o', 'addr', 'show', 'dev', 'docker0'], expect.anything())
   })
 
   it('asks the kernel only when it has to', () => {

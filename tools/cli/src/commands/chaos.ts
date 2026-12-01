@@ -23,7 +23,7 @@ import pc from 'picocolors'
 import { FAULT_CATALOG, FAULT_IDS, type RunVerdict } from '@intutic/shared-types'
 import { deriveIdentity, type GraphIdentity } from '../lib/graphIdentity.js'
 import { log } from '../lib/logger.js'
-import { resolveProxyBinary, sandboxBindEnv } from '../lib/proxyBinary.js'
+import { dockerBridgeAddress, resolveProxyBinary, sandboxBindEnv } from '../lib/proxyBinary.js'
 import { resolveSnapshotRulesPath } from '../lib/policySnapshot.js'
 import { selectBackend } from '../lib/sandbox/index.js'
 import { loadExperiment } from '../lib/chaos/experiment.js'
@@ -224,8 +224,15 @@ function startProxy(port: number, env: Record<string, string>, logPath: string):
   delete inherited.CONTROL_PLANE_URL
   const child = spawn(resolveProxyBinary(), [], {
     stdio: ['ignore', out, out],
-    // The repetition's sandbox has to reach this proxy (sandboxBindEnv).
-    env: { ...inherited, ...sandboxBindEnv(inherited), INTUTIC_STANDALONE: '1', ...env },
+    // The repetition's sandbox has to reach this proxy, and on Linux the
+    // bridge it comes in on is not up yet: nothing is attached to it until
+    // that sandbox starts. So this proxy asks the kernel for the address.
+    env: {
+      ...inherited,
+      ...sandboxBindEnv(inherited, undefined, undefined, dockerBridgeAddress),
+      INTUTIC_STANDALONE: '1',
+      ...env,
+    },
   })
   fs.closeSync(out)
   const exited = new Promise<string>((resolve) => {
