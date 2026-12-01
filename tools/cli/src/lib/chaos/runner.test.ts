@@ -251,6 +251,31 @@ describe('runChaos', () => {
     }
   })
 
+  // The experiment file is input like any other: it may come from someone
+  // else. An address entry on the allow list opens that address, the
+  // machine's own included, so a fault's host goes on the list only when it
+  // is a host name. An address, a range or a list smuggled into the field is
+  // never put there for the experiment's author.
+  it('never puts a fault host that is not a host name on the allow list', async () => {
+    const smuggled = ['169.254.169.254', '10.0.0.0/8', 'x.test,0.0.0.0/0', '[::1]', '127.1', 'a b', '*.5']
+    for (const host of smuggled) {
+      const faults: Experiment['faults'] = [...experiment.faults, { id: 'egress.dns_fail', match: { host }, after_calls: 0 }]
+
+      const alone = fakeDeps()
+      const refusal = await run(alone.deps, { experiment: { ...experiment, faults } }).catch((err) => err)
+      expect(refusal, host).toBeInstanceOf(ChaosRefusal)
+      expect(refusal.message, host).toContain(`"${host}"`)
+      expect(alone.calls.proxyStarts, host).toHaveLength(0)
+
+      // The operator's own list is theirs; the fault's host still stays off it.
+      const listed = fakeDeps()
+      await run(listed.deps, { experiment: { ...experiment, faults }, hostEnv: { INTUTIC_EGRESS_ALLOW: 'pypi.org' } })
+      for (const start of listed.calls.proxyStarts) {
+        expect(start.env.INTUTIC_EGRESS_ALLOW, host).toBe('pypi.org')
+      }
+    }
+  })
+
   it('runs such a fault once the operator names the hosts or sets the mode', async () => {
     const faults: Experiment['faults'] = [
       ...experiment.faults,
