@@ -168,7 +168,9 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
   } catch (err) {
     throw new ChaosRefusal(`chaos run needs a git repository: ${err instanceof Error ? err.message : String(err)}`)
   }
-  if (status.trim()) {
+  // Untracked files (`??`) do not refuse the run: what `intutic gates install`
+  // generates is untracked, and prepareWorkspace carries the gates in.
+  if (status.split('\n').some((entry) => entry.trim() && !entry.startsWith('??'))) {
     throw new ChaosRefusal(
       'the working tree has uncommitted changes. Every repetition starts from a fresh worktree of HEAD, ' +
         'so commit or stash them first — otherwise the agent would run against code you are not looking at.',

@@ -7,6 +7,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { sha256Hex, parseChecksums, verifyChecksum, resolveAssetName } from './proxy.js';
 
 function realSha256Hex(buffer) {
@@ -106,4 +111,38 @@ for (const [platform, arch] of UNSUPPORTED_PLATFORMS) {
 
 test('resolveAssetName defaults to the real process.platform/process.arch when called with no arguments', () => {
   assert.equal(resolveAssetName(), resolveAssetName(process.platform, process.arch));
+});
+
+// npm installs the launcher behind a bin symlink (bin/intutic-proxy ->
+// ../lib/node_modules/@intutic/proxy/bin/proxy.js). Started that way,
+// process.argv[1] is the link's path and import.meta.url the resolved file, so
+// a guard that compares the two as strings never runs main(): the command
+// exits 0 having done nothing. The fake binary is a shell script, hence the skip.
+test('runs the binary when started through a symlink, as npm installs it', { skip: process.platform === 'win32' }, (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'intutic-proxy-launcher-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  // A copy of the launcher in a throwaway package: the copy finds the fake
+  // binary beside itself first, never a locally built one or a real cache.
+  const bin = path.join(tmp, 'pkg', 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'pkg', 'package.json'), JSON.stringify({ type: 'module', version: '0.0.0-test' }));
+  fs.copyFileSync(fileURLToPath(new URL('./proxy.js', import.meta.url)), path.join(bin, 'proxy.js'));
+  fs.writeFileSync(path.join(bin, 'intutic-proxy'), '#!/bin/sh\necho "fake-proxy $*"\n', { mode: 0o755 });
+
+  const links = path.join(tmp, 'links');
+  fs.mkdirSync(links);
+  const link = path.join(links, 'intutic-proxy');
+  fs.symlinkSync(path.join(bin, 'proxy.js'), link);
+  const home = path.join(tmp, 'home');
+  fs.mkdirSync(home);
+
+  const run = spawnSync(process.execPath, [link, 'ping'], {
+    encoding: 'utf8',
+    env: { ...process.env, HOME: home },
+    timeout: 20_000,
+  });
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout.trim(), 'fake-proxy ping');
 });
