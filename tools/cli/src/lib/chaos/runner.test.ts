@@ -197,6 +197,29 @@ describe('runChaos', () => {
     }
   })
 
+  // The sandbox's firewall lets traffic out to the proxy only, so `npm
+  // install` or `curl https://…` has no route unless the tools are told to
+  // tunnel through it. That tunnel is also where the egress.* faults fire.
+  it('routes HTTPS from the sandbox through that repetition\'s proxy, and only HTTPS', async () => {
+    const { deps, calls } = fakeDeps()
+    await run(deps)
+    expect(calls.sandbox).toHaveLength(8)
+    for (const call of calls.sandbox) {
+      const proxy = `http://host.docker.internal:${41000 + call.plan.repetition}`
+      expect(call.env.HTTPS_PROXY).toBe(proxy)
+      expect(call.env.https_proxy).toBe(proxy)
+      // The model call and the gates talk to the proxy, not through it, and
+      // the sandbox's own loopback is not the host's.
+      for (const direct of ['host.docker.internal', 'localhost', '127.0.0.1', '::1']) {
+        expect(call.env.NO_PROXY.split(',')).toContain(direct)
+      }
+      expect(call.env.no_proxy).toBe(call.env.NO_PROXY)
+      // The proxy answers a proxied http:// request with its own routes.
+      expect(call.env).not.toHaveProperty('HTTP_PROXY')
+      expect(call.env).not.toHaveProperty('http_proxy')
+    }
+  })
+
   it('passes the chaos env into the container by name only', () => {
     const env = {
       ...sandboxProxyEnv(null, { graphId: 'g', nodeId: 'n', parentId: '', depth: 0 }, '41000', []).env,

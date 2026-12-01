@@ -343,11 +343,24 @@ async function runRepetition(
     await waitHealthy(proxy, port, deps, opts.healthTimeoutMs ?? 30_000)
 
     const base = deps.sandboxEnv(port)
+    const proxyHost = base.INTUTIC_SANDBOX_PROXY_HOST ?? 'host.docker.internal'
+    const proxyUrl = `http://${proxyHost}:${port}`
+    // What reaches the proxy itself, or stays inside the sandbox, never goes
+    // through the tunnel: the model call, the gates, the sandbox's loopback.
+    const direct = `${proxyHost},localhost,127.0.0.1,::1`
     const env: Record<string, string> = {
       ...base,
       // Anything inside the sandbox that asks where the proxy is (the gates,
       // a nested `intutic`) reaches this repetition's proxy.
-      INTUTIC_PROXY_URL: `http://${base.INTUTIC_SANDBOX_PROXY_HOST ?? 'host.docker.internal'}:${port}`,
+      INTUTIC_PROXY_URL: proxyUrl,
+      // The sandbox's firewall lets traffic out to the proxy only, so HTTPS
+      // (npm, curl, git) tunnels through it, which is also where the egress.*
+      // faults fire. HTTPS only: the proxy answers a proxied http:// request
+      // with its own routes, so HTTP_PROXY would hand tools the wrong content.
+      HTTPS_PROXY: proxyUrl,
+      https_proxy: proxyUrl,
+      NO_PROXY: direct,
+      no_proxy: direct,
       // Where the gates find the snapshot and bypass list carried in.
       ...prepared.env,
       [CHAOS_PLAN_ENV]: plan,
