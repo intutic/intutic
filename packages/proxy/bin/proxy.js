@@ -237,7 +237,17 @@ async function main() {
     process.exit(1);
   });
 
+  // Whatever started this launcher signals the launcher's pid, not the
+  // binary's. Pass the signal on and let the binary's exit end the launcher,
+  // or the proxy outlives it and keeps its port.
+  const forwarded = ['SIGTERM', 'SIGINT', 'SIGHUP'];
+  const forward = (signal) => child.kill(signal);
+  for (const signal of forwarded) process.on(signal, forward);
+
   child.on('exit', (code, signal) => {
+    // Removed first: re-raising the binary's fatal signal below must end this
+    // process, not be forwarded to a child that is already gone.
+    for (const name of forwarded) process.removeListener(name, forward);
     if (code !== null) {
       process.exit(code);
     } else if (signal) {
