@@ -232,6 +232,25 @@ describe('runChaos', () => {
     }
   })
 
+  // A model fault's host is the provider the proxy forwards to, not a tunnel
+  // the sandbox opens, and a provider host is let through whatever the list
+  // says. Its pattern needs no allow entry and is not held to one.
+  it('reads the tunnel\'s hosts from the egress faults only', async () => {
+    const { deps, calls } = fakeDeps()
+    const faults: Experiment['faults'] = [
+      ...experiment.faults,
+      { id: 'llm.rate_limit', match: { host: '*anthropic.com' }, after_calls: 0, retry_after_s: 5 },
+      { id: 'llm.upstream_5xx', match: { host: 'api.openai.com' }, after_calls: 0, status: 500 },
+      { id: 'egress.dns_fail', match: { host: '*.npmjs.org' }, after_calls: 0 },
+    ]
+    await run(deps, { experiment: { ...experiment, faults } })
+    expect(calls.proxyStarts).toHaveLength(4)
+    for (const start of calls.proxyStarts) {
+      expect(start.env.INTUTIC_EGRESS_MODE).toBe('enforce')
+      expect(start.env.INTUTIC_EGRESS_ALLOW).toBe('.npmjs.org')
+    }
+  })
+
   it('runs such a fault once the operator names the hosts or sets the mode', async () => {
     const faults: Experiment['faults'] = [
       ...experiment.faults,
