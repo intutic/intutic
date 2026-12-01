@@ -95,17 +95,35 @@ pub enum EgressDecision {
     WouldDeny,
 }
 
+/// Azure's platform endpoint (WireServer). A public-range address that only
+/// the virtual machine itself can reach, like a metadata service.
+const AZURE_PLATFORM_ENDPOINT: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(168, 63, 129, 16));
+
+/// `ip` as the address it stands for: an IPv4 address written in IPv6, mapped
+/// (`::ffff:a.b.c.d`) or inside the NAT64 prefix (`64:ff9b::/96`), is that
+/// IPv4 address.
+fn standing_for(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) if v6.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0] => {
+            let [.., hi, lo] = v6.segments();
+            IpAddr::V4(std::net::Ipv4Addr::from(((hi as u32) << 16) | lo as u32))
+        }
+        other => other,
+    }
+}
+
 /// Whether `ip` is this machine or its link: loopback, the unspecified address
 /// (which reaches loopback), an address the machine holds on any interface
 /// (its LAN address, or the Docker bridge gateway a container knows it by), a
-/// link-local address, or a cloud metadata service. What listens there trusts
-/// that it is not reached from just anywhere. A `CONNECT` names its own
-/// target, so a proxy that opened whatever it was asked for would hand those
-/// services to every client it admits: a sandboxed agent, or a key holder on
-/// a shared gateway.
+/// link-local address, or a cloud metadata or platform service. What listens
+/// there trusts that it is not reached from just anywhere. A `CONNECT` names
+/// its own target, so a proxy that opened whatever it was asked for would
+/// hand those services to every client it admits: a sandboxed agent, or a key
+/// holder on a shared gateway.
 pub fn is_local_address(ip: IpAddr) -> bool {
-    let ip = ip.to_canonical();
+    let ip = standing_for(ip);
     crate::cloud::auth::METADATA_IPS.contains(&ip)
+        || ip == AZURE_PLATFORM_ENDPOINT
         || match ip {
             IpAddr::V4(v4) => v4.is_loopback() || v4.is_link_local() || v4.octets()[0] == 0,
             IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified() || v6.is_unicast_link_local(),
@@ -113,10 +131,49 @@ pub fn is_local_address(ip: IpAddr) -> bool {
         || holds_address(ip)
 }
 
+/// Whether `ip` is on a private network: RFC 1918, carrier-grade NAT, or an
+/// IPv6 unique local address. That is where the proxy's neighbours live (a
+/// database, a cache, a control plane): machines the proxy reaches and the
+/// internet does not.
+pub fn is_private_network(ip: IpAddr) -> bool {
+    match standing_for(ip) {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_private() || (a == 100 && (b & 0xc0) == 64)
+        }
+        IpAddr::V6(v6) => (v6.segments()[0] & 0xfe00) == 0xfc00,
+    }
+}
+
 /// Whether this machine holds `ip` on one of its interfaces. The kernel
 /// answers: a socket binds only to an address the machine has.
 fn holds_address(ip: IpAddr) -> bool {
-    std::net::UdpSocket::bind(std::net::SocketAddr::new(ip, 0)).is_ok()
+    let bind = |ip: IpAddr| std::net::UdpSocket::bind(std::net::SocketAddr::new(ip, 0));
+    match bind(ip) {
+        // Bound. On a host set to bind to anything (`ip_nonlocal_bind`, as
+        // some load balancers are) that proves nothing, and saying yes would
+        // refuse every tunnel there: a documentation address that no machine
+        // holds tells the two apart.
+        Ok(_) => {
+            let nobody: IpAddr = match ip {
+                IpAddr::V4(_) => IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1)),
+                IpAddr::V6(_) => "2001:db8::1".parse().expect("a literal address"),
+            };
+            bind(nobody).is_err()
+        }
+        // The kernel could not be asked: out of descriptors or memory. Refuse
+        // rather than guess that the address is someone else's.
+        Err(e)
+            if matches!(
+                e.raw_os_error(),
+                Some(libc::EMFILE | libc::ENFILE | libc::ENOBUFS | libc::ENOMEM)
+            ) =>
+        {
+            true
+        }
+        // Not this machine's, or not an address a socket binds to at all.
+        Err(_) => false,
+    }
 }
 
 /// Deserialized config block: `intutic_settings.egress`.
@@ -296,18 +353,32 @@ impl EgressPolicy {
         }
     }
 
-    /// Whether a tunnel to `ip` is refused whatever the mode: a local address
-    /// ([`is_local_address`]) that no address entry on the allow list covers.
-    /// A host entry does not open one, since a name can be made to resolve
-    /// anywhere; the operator has to name the address.
-    pub fn refuses_local(&self, ip: IpAddr) -> bool {
+    /// Whether a tunnel to `ip` is refused whatever the mode, for a client
+    /// that is on another machine (`remote`) or on this one:
+    ///
+    /// - a local address ([`is_local_address`]), for every client;
+    /// - a private network address ([`is_private_network`]), for a client on
+    ///   another machine. A key holder on a shared gateway must not use it to
+    ///   reach the gateway's neighbours. This machine's own clients may: a
+    ///   local proxy fronts internal hosts on purpose, and those clients
+    ///   reach them without it anyway.
+    ///
+    /// Unless an address entry on the allow list covers it. A host entry does
+    /// not open one, since a name can be made to resolve anywhere; the
+    /// operator has to name the address or the range.
+    pub fn refuses_target(&self, ip: IpAddr, remote: bool) -> bool {
         // An entry may be written in the IPv4-mapped form or the plain one.
-        let canonical = ip.to_canonical();
-        is_local_address(canonical)
+        let canonical = standing_for(ip);
+        (is_local_address(canonical) || (remote && is_private_network(canonical)))
             && !self
                 .cidr_rules
                 .iter()
                 .any(|c| c.contains(&ip) || c.contains(&canonical))
+    }
+
+    /// [`Self::refuses_target`] for a client on this machine.
+    pub fn refuses_local(&self, ip: IpAddr) -> bool {
+        self.refuses_target(ip, false)
     }
 
     pub fn mode(&self) -> EgressMode {
@@ -804,6 +875,89 @@ mod tests {
         assert!(off.refuses_local(own));
         let listed = EgressPolicy::from_entries(EgressMode::Off, [own.to_string()]);
         assert!(!listed.refuses_local(own));
+    }
+
+    // The proxy's neighbours: a database, a cache, a control plane. The
+    // internet cannot reach them; the proxy can.
+    #[test]
+    fn private_network_addresses_are_recognised() {
+        for ip in [
+            "10.0.0.5",
+            "172.16.0.1",
+            "172.31.255.254",
+            "192.168.1.42",
+            "100.64.0.1",
+            "100.127.255.254",
+            "fd12:3456::1",
+            "::ffff:10.0.0.5",
+        ] {
+            assert!(is_private_network(ip.parse().unwrap()), "{ip} is private");
+        }
+        for ip in [
+            "8.8.8.8",
+            "172.32.0.1",
+            "100.128.0.1",
+            "192.0.2.1",
+            "2606:4700::1111",
+        ] {
+            assert!(
+                !is_private_network(ip.parse().unwrap()),
+                "{ip} is not private"
+            );
+        }
+    }
+
+    // A client on another machine (a key holder on a shared gateway) must not
+    // use the proxy to reach the proxy's private network. This machine's own
+    // clients may, as before: a local proxy fronts internal hosts on purpose.
+    #[test]
+    fn a_private_address_is_refused_for_a_client_on_another_machine_only() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        for mode in [EgressMode::Off, EgressMode::Monitor, EgressMode::Enforce] {
+            let policy = EgressPolicy::from_entries(mode, ["db.internal".to_string()]);
+            assert!(policy.refuses_target(ip("10.0.0.5"), true), "{mode:?}");
+            assert!(!policy.refuses_target(ip("10.0.0.5"), false), "{mode:?}");
+            // A public address is the mode's business either way.
+            assert!(!policy.refuses_target(ip("8.8.8.8"), true), "{mode:?}");
+            // This machine is refused whoever asks.
+            assert!(policy.refuses_target(ip("127.0.0.1"), true), "{mode:?}");
+            assert!(policy.refuses_target(ip("127.0.0.1"), false), "{mode:?}");
+
+            let listed = EgressPolicy::from_entries(mode, ["10.0.0.0/8".to_string()]);
+            assert!(!listed.refuses_target(ip("10.0.0.5"), true), "{mode:?}");
+            assert!(listed.refuses_target(ip("192.168.1.42"), true), "{mode:?}");
+        }
+    }
+
+    // Two addresses that look public and are not: Azure's platform endpoint,
+    // which only the VM itself reaches, and an IPv4 address carried inside
+    // the NAT64 prefix, which is that IPv4 address.
+    #[test]
+    fn a_platform_endpoint_and_a_nat64_address_are_what_they_point_at() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert!(is_local_address(ip("168.63.129.16")));
+        assert!(
+            is_local_address(ip("64:ff9b::7f00:1")),
+            "127.0.0.1 in NAT64"
+        );
+        assert!(
+            is_local_address(ip("64:ff9b::a9fe:a9fe")),
+            "169.254.169.254 in NAT64"
+        );
+        assert!(
+            is_private_network(ip("64:ff9b::a00:5")),
+            "10.0.0.5 in NAT64"
+        );
+        assert!(
+            !is_private_network(ip("64:ff9b::808:808")),
+            "8.8.8.8 in NAT64"
+        );
+        assert!(!is_local_address(ip("64:ff9b::808:808")));
+
+        let off = EgressPolicy::from_entries(EgressMode::Off, std::iter::empty());
+        assert!(off.refuses_target(ip("64:ff9b::a00:5"), true));
+        let listed = EgressPolicy::from_entries(EgressMode::Off, ["10.0.0.0/8".to_string()]);
+        assert!(!listed.refuses_target(ip("64:ff9b::a00:5"), true));
     }
 
     // An address listed in its IPv4-mapped form is that same address.

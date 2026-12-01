@@ -24,7 +24,9 @@ use crate::credential::{RequestCredential, VirtualKey};
 use crate::egress_policy::{
     global_policy, record_denied, record_would_deny, EgressDecision, EgressPolicy,
 };
-use crate::listen::{is_loopback_peer, listener_open};
+use crate::listen::{
+    intercepted_pipe, is_intercepted_pipe, is_local_client, is_loopback_peer, listener_open,
+};
 use crate::proxy::{authenticate_virtual_key, AppState, KeyCheck};
 
 /// Whether a `CONNECT` may open a tunnel, before its key (if any) is checked.
@@ -128,7 +130,7 @@ pub fn admit_connect<'a>(
     let peer = req
         .extensions()
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-        .map(|info| info.0.ip());
+        .map(|info| info.0);
     let auth = req
         .headers()
         .get("proxy-authorization")
@@ -139,7 +141,7 @@ pub fn admit_connect<'a>(
 
 async fn admit(
     state: &AppState,
-    peer: Option<std::net::IpAddr>,
+    peer: Option<std::net::SocketAddr>,
     auth: Option<&str>,
 ) -> Option<Response<Body>> {
     let refuse = |status: StatusCode, msg: &str| {
@@ -154,7 +156,17 @@ async fn admit(
                 .unwrap(),
         )
     };
+    // A `CONNECT` sent inside an intercepted tunnel reaches this listener from
+    // loopback, through the proxy's own pipe. It is not this machine asking,
+    // and a provider's API has no use for a tunnel.
+    if peer.is_some_and(is_intercepted_pipe) {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "CONNECT is not accepted inside an intercepted tunnel",
+        );
+    }
     let run_token = crate::chaos::active().and_then(|chaos| chaos.tunnel_token());
+    let peer = peer.map(|addr| addr.ip());
     match connect_admission(peer, listener_open(), auth, run_token) {
         ConnectAdmission::Allow => None,
         ConnectAdmission::Refuse(status, msg) => refuse(status, msg),
@@ -194,9 +206,21 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
 
     // L1 egress decision. AI hosts → MITM (unchanged); allowed
     // hosts → tunnel; denied hosts (Enforce) → 403 with no tunnel opened.
-    // One snapshot for the decision and for the address checks below.
-    let policy = global_policy();
-    let decision = policy.decide(&host, port);
+    // A client on another machine: admitted by its key, or a chaos run's
+    // sandbox by its token. With no peer on the request the router did not
+    // route it, and it is treated as this machine's.
+    let remote = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .is_some_and(|info| !is_local_client(info.0));
+
+    // One snapshot of the policy, and one answer to where the client is, for
+    // the decision and for both address checks below.
+    let rules = TunnelRules {
+        policy: global_policy(),
+        remote,
+    };
+    let decision = rules.policy.decide(&host, port);
     let should_mitm = matches!(decision, EgressDecision::Mitm);
 
     match decision {
@@ -228,17 +252,19 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
         }
     }
 
-    // A tunnel to this machine or its link is refused in every mode, unless
-    // the operator listed the address. Answered here when the target says so
-    // itself; a name is checked once resolved, in the tunnel below. An
-    // intercepted host is not a target the proxy connects to.
-    if !should_mitm && refused_before_lookup(&policy, &host) {
+    // A tunnel to this machine or its link is refused in every mode, and so
+    // is one into the private network for a client on another machine,
+    // unless the operator listed the address. Answered here when the target
+    // says so itself; a name is checked once resolved, in the tunnel below.
+    // An intercepted host is not a target the proxy connects to.
+    if !should_mitm && rules.refused_before_lookup(&host) {
         record_denied();
         tracing::warn!(
             action = "egress_denied_local",
             host = %host,
             port = %port,
-            "Egress: tunnel refused — the target is this machine or a link-local address"
+            remote,
+            "Egress: tunnel refused — the target is this machine, its link, or a private network a remote client may not reach"
         );
         return forbidden_local(&host);
     }
@@ -294,14 +320,15 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
                             return;
                         }
                     };
-                    let addrs = tunnel_addrs(&policy, resolved.iter().copied());
+                    let addrs = rules.addrs(resolved.iter().copied());
                     if addrs.is_empty() && !resolved.is_empty() {
                         record_denied();
                         tracing::warn!(
                             action = "egress_denied_local",
                             host = %host,
                             port = %port,
-                            "Egress: tunnel closed — the host resolves to this machine or a link-local address"
+                            remote,
+                            "Egress: tunnel closed — the host resolves to this machine, its link, or a private network a remote client may not reach"
                         );
                         return;
                     }
@@ -374,6 +401,9 @@ async fn run_mitm_tunnel(
         .unwrap_or(4000);
     let local_addr = format!("127.0.0.1:{}", local_port);
     let local_stream = TcpStream::connect(local_addr).await?;
+    // Known before a byte goes through: what arrives from this address is the
+    // tunnel's client, not this machine. Forgotten when the tunnel ends.
+    let _pipe = intercepted_pipe(local_stream.local_addr()?);
 
     // 7. Pipe decrypted client_tls and local_stream bidirectionally
     let (mut client_read, mut client_write) = tokio::io::split(client_tls);
@@ -432,32 +462,48 @@ fn named_addresses(host: &str) -> Vec<std::net::IpAddr> {
     Vec::new()
 }
 
-/// Whether a target is refused before any lookup: it names its addresses
-/// itself and the policy refuses every one. A `localhost` with one loopback
-/// address listed goes on to the lookup, which holds it to that address.
-fn refused_before_lookup(policy: &EgressPolicy, host: &str) -> bool {
-    let named = named_addresses(host);
-    !named.is_empty() && named.iter().all(|ip| policy.refuses_local(*ip))
+/// What a passthrough tunnel may reach: the egress policy, and whether the
+/// client is on another machine. One value for the check made before the
+/// lookup and the one made after it, so the two cannot be asked differently.
+struct TunnelRules {
+    policy: Arc<EgressPolicy>,
+    remote: bool,
 }
 
-/// The addresses a passthrough tunnel may connect to: those of `resolved` the
-/// policy does not refuse. The tunnel connects to these and no others, so a
-/// name pointed at this machine does not get past a check made on the name.
-fn tunnel_addrs(
-    policy: &EgressPolicy,
-    resolved: impl Iterator<Item = std::net::SocketAddr>,
-) -> Vec<std::net::SocketAddr> {
-    resolved
-        .filter(|addr| !policy.refuses_local(addr.ip()))
-        .collect()
+impl TunnelRules {
+    /// Whether the target is refused before any lookup: it names its
+    /// addresses itself and the policy refuses every one. A `localhost` with
+    /// one loopback address listed goes on to the lookup, which holds it to
+    /// that address.
+    fn refused_before_lookup(&self, host: &str) -> bool {
+        let named = named_addresses(host);
+        !named.is_empty()
+            && named
+                .iter()
+                .all(|ip| self.policy.refuses_target(*ip, self.remote))
+    }
+
+    /// The addresses the tunnel may connect to: those of `resolved` the
+    /// policy does not refuse. The tunnel connects to these and no others, so
+    /// a name pointed at a refused address does not get past a check made on
+    /// the name.
+    fn addrs(
+        &self,
+        resolved: impl Iterator<Item = std::net::SocketAddr>,
+    ) -> Vec<std::net::SocketAddr> {
+        resolved
+            .filter(|addr| !self.policy.refuses_target(addr.ip(), self.remote))
+            .collect()
+    }
 }
 
 fn forbidden_local(host: &str) -> Response<Body> {
     Response::builder()
         .status(StatusCode::FORBIDDEN)
         .body(Body::from(format!(
-            "403 Forbidden: a tunnel to {host} is refused, because it is this machine or a \
-             link-local address. To allow it, add the address to INTUTIC_EGRESS_ALLOW"
+            "403 Forbidden: a tunnel to {host} is refused, because it is this machine, a \
+             link-local address, or a private network address asked for from another machine. \
+             To allow it, add the address to INTUTIC_EGRESS_ALLOW"
         )))
         .unwrap()
 }
@@ -630,7 +676,14 @@ mod tests {
     #[test]
     fn a_target_is_refused_before_lookup_only_when_every_address_it_names_is() {
         use crate::egress_policy::{EgressMode, EgressPolicy};
-        let off = EgressPolicy::from_entries(EgressMode::Off, std::iter::empty());
+        let rules = |entries: &[&str], remote| super::TunnelRules {
+            policy: std::sync::Arc::new(EgressPolicy::from_entries(
+                EgressMode::Off,
+                entries.iter().map(|e| e.to_string()),
+            )),
+            remote,
+        };
+        let off = rules(&[], false);
         for host in [
             "127.0.0.1",
             "[::1]",
@@ -639,33 +692,40 @@ mod tests {
             "LOCALHOST.",
             "169.254.169.254",
         ] {
-            assert!(super::refused_before_lookup(&off, host), "{host}");
+            assert!(off.refused_before_lookup(host), "{host}");
         }
         for host in ["example.com", "localhost.example.com", "192.0.2.1"] {
-            assert!(!super::refused_before_lookup(&off, host), "{host}");
+            assert!(!off.refused_before_lookup(host), "{host}");
         }
 
-        let v6_only = EgressPolicy::from_entries(EgressMode::Off, ["::1".to_string()]);
-        assert!(!super::refused_before_lookup(&v6_only, "localhost"));
-        assert!(!super::refused_before_lookup(&v6_only, "[::1]"));
-        assert!(super::refused_before_lookup(&v6_only, "127.0.0.1"));
+        let v6_only = rules(&["::1"], false);
+        assert!(!v6_only.refused_before_lookup("localhost"));
+        assert!(!v6_only.refused_before_lookup("[::1]"));
+        assert!(v6_only.refused_before_lookup("127.0.0.1"));
     }
 
     // The check is made on what a name resolves to, and the tunnel connects
-    // to what was checked: a name pointed at this machine gets nowhere.
+    // to what was checked: a name pointed at a refused address gets nowhere.
     #[test]
     fn a_tunnel_connects_only_to_addresses_the_policy_does_not_refuse() {
         use crate::egress_policy::{EgressMode, EgressPolicy};
         let addr = |s: &str| s.parse::<std::net::SocketAddr>().unwrap();
-        let off = EgressPolicy::from_entries(EgressMode::Off, std::iter::empty());
+        let rules = |entries: &[&str], remote| super::TunnelRules {
+            policy: std::sync::Arc::new(EgressPolicy::from_entries(
+                EgressMode::Off,
+                entries.iter().map(|e| e.to_string()),
+            )),
+            remote,
+        };
+        let here = rules(&[], false);
 
         let public = vec![addr("93.184.216.34:443"), addr("[2606:2800:220:1::1]:443")];
-        assert_eq!(super::tunnel_addrs(&off, public.iter().copied()), public);
+        assert_eq!(here.addrs(public.iter().copied()), public);
 
         // A name with one record here and one elsewhere reaches only elsewhere.
         let mixed = [addr("127.0.0.1:443"), addr("93.184.216.34:443")];
         assert_eq!(
-            super::tunnel_addrs(&off, mixed.into_iter()),
+            here.addrs(mixed.into_iter()),
             vec![addr("93.184.216.34:443")]
         );
         let local = [
@@ -673,12 +733,27 @@ mod tests {
             addr("[::1]:8080"),
             addr("169.254.169.254:80"),
         ];
-        assert!(super::tunnel_addrs(&off, local.into_iter()).is_empty());
-
-        let listed = EgressPolicy::from_entries(EgressMode::Off, ["127.0.0.1".to_string()]);
+        assert!(here.addrs(local.into_iter()).is_empty());
         assert_eq!(
-            super::tunnel_addrs(&listed, local.into_iter()),
+            rules(&["127.0.0.1"], false).addrs(local.into_iter()),
             vec![addr("127.0.0.1:8080")]
+        );
+
+        // A name that resolves into the private network reaches nothing there
+        // for a client on another machine, and what it always did for one here.
+        let neighbours = [addr("10.1.2.3:5432"), addr("93.184.216.34:443")];
+        let elsewhere = rules(&[], true);
+        assert_eq!(
+            elsewhere.addrs(neighbours.into_iter()),
+            vec![addr("93.184.216.34:443")]
+        );
+        assert_eq!(here.addrs(neighbours.into_iter()), neighbours.to_vec());
+        assert!(elsewhere.refused_before_lookup("10.1.2.3"));
+        assert!(!here.refused_before_lookup("10.1.2.3"));
+        // The same range, once the operator has named it.
+        assert_eq!(
+            rules(&["10.0.0.0/8"], true).addrs(neighbours.into_iter()),
+            neighbours.to_vec()
         );
     }
 

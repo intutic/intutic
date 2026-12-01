@@ -578,7 +578,8 @@ async fn a_refused_tunnel_names_the_failure_and_the_canary_in_its_status_line() 
         format!("HTTP/1.1 401 wire.example.test rejected the credentials [{CANARY}]")
     );
 
-    // A tunnel no fault names opens as before.
+    // A host no fault names is not refused. (The 200 comes before the
+    // proxy resolves the name, so this pins the answer, not a working tunnel.)
     let open = connect_status_line(addr, "open.example.test:443").await;
     assert_eq!(open, "HTTP/1.1 200 OK");
 }

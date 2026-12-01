@@ -7,7 +7,7 @@
 //! key holder on a shared gateway. These tests pin that it does not, with the
 //! egress policy off, and that an address the operator lists still works.
 //!
-//! One test function: the egress policy is process-global.
+//! The egress policy is process-global, so the tests here run one at a time.
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -18,6 +18,9 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
 use intutic_proxy::egress_policy::{denied_count, swap_global_policy, EgressMode, EgressPolicy};
+
+/// The egress policy is process-global, so the tests take turns.
+static POLICY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn build_app() -> SocketAddr {
     let config: intutic_proxy::config::ProxyConfig = serde_yaml::from_str(
@@ -96,6 +99,11 @@ async fn connect(proxy: SocketAddr, authority: &str) -> (String, String, BufRead
 
 #[tokio::test]
 async fn a_tunnel_to_this_machine_is_refused_unless_its_address_is_listed() {
+    let _guard = POLICY.lock().await;
+    swap_global_policy(EgressPolicy::from_entries(
+        EgressMode::Off,
+        std::iter::empty(),
+    ));
     let proxy = build_app().await;
     let (port, accepted) = loopback_only_server().await;
 
@@ -120,7 +128,8 @@ async fn a_tunnel_to_this_machine_is_refused_unless_its_address_is_listed() {
     }
     assert_eq!(denied_count(), before + local_targets.len() as u64);
 
-    // A host elsewhere still gets its tunnel, as before.
+    // A host elsewhere is not refused. (The proxy answers 200 before it
+    // resolves a name, so this pins the answer, not a working tunnel.)
     let (status, _, _) = connect(proxy, "elsewhere.example.test:443").await;
     assert_eq!(status, "HTTP/1.1 200 OK");
 
@@ -205,6 +214,76 @@ async fn a_tunnel_to_this_machine_is_refused_unless_its_address_is_listed() {
         }
         None => eprintln!("no network interface besides loopback; own-address case not run"),
     }
+}
+
+/// A `CONNECT` as the handler sees it from a client at `peer`. The router
+/// admits a client on another machine only with a key; this is what reaches
+/// the handler once it has.
+fn connect_from(peer: &str, authority: &str) -> axum::http::Request<axum::body::Body> {
+    let mut req = axum::http::Request::builder()
+        .method(axum::http::Method::CONNECT)
+        .uri(authority.parse::<axum::http::Uri>().expect("authority"))
+        .body(axum::body::Body::empty())
+        .expect("request builds");
+    req.extensions_mut().insert(axum::extract::ConnectInfo(
+        peer.parse::<SocketAddr>().expect("peer"),
+    ));
+    req
+}
+
+// A key holder on a shared gateway is a client on another machine. The proxy
+// sits beside a database, a cache and a control plane on a private network,
+// and must not be that client's way in. This machine's own clients keep what
+// they had: a local proxy fronts internal hosts on purpose.
+#[tokio::test]
+async fn a_client_on_another_machine_gets_no_tunnel_into_the_private_network() {
+    use axum::http::StatusCode;
+    use intutic_proxy::tls_mitm::handle_connect;
+    let _guard = POLICY.lock().await;
+    swap_global_policy(EgressPolicy::from_entries(
+        EgressMode::Off,
+        std::iter::empty(),
+    ));
+    let elsewhere = "203.0.113.9:40000";
+    let here = "127.0.0.1:40000";
+
+    for target in [
+        "10.1.2.3:5432",
+        "192.168.7.7:6379",
+        "172.20.0.4:8080",
+        "[fd12:3456::1]:443",
+    ] {
+        let refused = handle_connect(connect_from(elsewhere, target)).await;
+        assert_eq!(
+            refused.status(),
+            StatusCode::FORBIDDEN,
+            "{target} from another machine"
+        );
+        let allowed = handle_connect(connect_from(here, target)).await;
+        assert_eq!(
+            allowed.status(),
+            StatusCode::OK,
+            "{target} from this machine"
+        );
+    }
+    // The internet is still the mode's business, and the mode is off.
+    let public = handle_connect(connect_from(elsewhere, "elsewhere.example.test:443")).await;
+    assert_eq!(public.status(), StatusCode::OK);
+    // This machine stays closed to both.
+    for peer in [elsewhere, here] {
+        let own = handle_connect(connect_from(peer, "127.0.0.1:5432")).await;
+        assert_eq!(own.status(), StatusCode::FORBIDDEN, "127.0.0.1 from {peer}");
+    }
+
+    // The operator names the network the gateway may front.
+    swap_global_policy(EgressPolicy::from_entries(
+        EgressMode::Off,
+        ["10.0.0.0/8".to_string()],
+    ));
+    let listed = handle_connect(connect_from(elsewhere, "10.1.2.3:5432")).await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let other = handle_connect(connect_from(elsewhere, "192.168.7.7:6379")).await;
+    assert_eq!(other.status(), StatusCode::FORBIDDEN);
 }
 
 /// The address this machine uses to reach the network, if it has one.

@@ -161,7 +161,9 @@ async fn egress_status() -> impl axum::response::IntoResponse {
 /// Without this check, anyone on the same LAN or Wi-Fi could read a
 /// teammate's daily spend by hitting `<their-ip>:4000/intutic/spend`.
 fn spend_peer_allowed(addr: &SocketAddr) -> bool {
-    crate::listen::is_loopback_peer(addr.ip())
+    // Not `is_loopback_peer`: a request sent inside an intercepted tunnel
+    // also arrives from loopback, and its sender may be anywhere.
+    crate::listen::is_local_client(*addr)
 }
 
 /// `GET /intutic/spend` — today's local-machine spend, loopback-only.

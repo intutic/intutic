@@ -8,8 +8,9 @@
 //! container image or a shared gateway, where the clients are elsewhere by
 //! design.
 
-use std::net::{IpAddr, Ipv4Addr};
-use std::sync::OnceLock;
+use std::collections::BTreeSet;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::{Mutex, OnceLock};
 
 /// The addresses to listen on, from `INTUTIC_PROXY_BIND` (`value`): a
 /// comma-separated list of IP addresses. Unset or blank, a proxy with the
@@ -69,6 +70,50 @@ pub fn is_loopback_peer(peer: IpAddr) -> bool {
     peer.to_canonical().is_loopback()
 }
 
+/// The client ends of the proxy's connections to itself. An intercepted tunnel
+/// (`tls_mitm`) sends its decrypted requests to this proxy's own listener, so
+/// they arrive from loopback. Whoever is at the far end of that tunnel may be
+/// anywhere: a key holder on a shared gateway, an agent in a sandbox. Its
+/// requests are not this machine's.
+static INTERCEPTED_PIPES: Mutex<BTreeSet<SocketAddr>> = Mutex::new(BTreeSet::new());
+
+/// One such pipe, known by the address it connects from. Forgotten when
+/// dropped, so the port can belong to a real local client afterwards.
+pub struct InterceptedPipe(SocketAddr);
+
+/// Remember `local`, the address a new pipe connects from, for as long as the
+/// returned value lives.
+pub fn intercepted_pipe(local: SocketAddr) -> InterceptedPipe {
+    INTERCEPTED_PIPES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(local);
+    InterceptedPipe(local)
+}
+
+impl Drop for InterceptedPipe {
+    fn drop(&mut self) {
+        INTERCEPTED_PIPES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
+/// Whether `peer` is the far end of an intercepted tunnel.
+pub fn is_intercepted_pipe(peer: SocketAddr) -> bool {
+    INTERCEPTED_PIPES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&peer)
+}
+
+/// Whether `peer` is a client on this machine: it connects from loopback and
+/// is not one of the proxy's own intercepted pipes.
+pub fn is_local_client(peer: SocketAddr) -> bool {
+    is_loopback_peer(peer.ip()) && !is_intercepted_pipe(peer)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +159,23 @@ mod tests {
         assert!(err.contains("`localhost`"), "{err}");
         assert!(resolve_bind(Some("0.0.0.0:4000"), false).is_err());
         assert!(resolve_bind(Some(","), false).is_err());
+    }
+
+    #[test]
+    fn an_intercepted_pipe_is_not_a_local_client_while_it_lives() {
+        let pipe_end: SocketAddr = "127.0.0.1:50123".parse().unwrap();
+        let neighbour: SocketAddr = "127.0.0.1:50124".parse().unwrap();
+        assert!(is_local_client(pipe_end));
+        {
+            let _pipe = intercepted_pipe(pipe_end);
+            assert!(is_intercepted_pipe(pipe_end));
+            assert!(!is_local_client(pipe_end));
+            // Another port on loopback is somebody else.
+            assert!(is_local_client(neighbour));
+        }
+        // The port is free again: whoever gets it next is a local client.
+        assert!(is_local_client(pipe_end));
+        assert!(!is_local_client("192.168.1.42:50123".parse().unwrap()));
     }
 
     #[test]

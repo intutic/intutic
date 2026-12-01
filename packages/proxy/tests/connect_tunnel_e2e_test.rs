@@ -104,6 +104,21 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, request: &[
     String::from_utf8_lossy(&out).to_string()
 }
 
+/// Send `request` and read the status line of the answer.
+async fn status_line<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, request: &[u8]) -> String {
+    stream.write_all(request).await.unwrap();
+    stream.flush().await.unwrap();
+    let mut out = Vec::new();
+    let mut byte = [0u8; 1];
+    while !out.ends_with(b"\r\n") {
+        match tokio::time::timeout(Duration::from_secs(10), stream.read(&mut byte)).await {
+            Ok(Ok(1)) => out.push(byte[0]),
+            _ => break,
+        }
+    }
+    String::from_utf8_lossy(&out).trim_end().to_string()
+}
+
 /// A one-connection TLS server for `localhost` that answers any request.
 async fn tls_upstream() -> (u16, CertificateDer<'static>) {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
@@ -204,6 +219,38 @@ async fn connect_tunnels_intercepted_and_blind() {
     assert!(
         response.contains("\"service\":\"intutic-proxy\""),
         "{response}"
+    );
+
+    // ── Inside an intercepted tunnel the client is whoever is at its far end.
+    // Its requests reach the proxy from loopback, because the proxy pipes them
+    // to itself, but that does not make it this machine: it gets no tunnel of
+    // its own, and none of the pages only this machine may read.
+    let tunnel = connect_through(proxy, "api.anthropic.com:443")
+        .await
+        .expect("CONNECT to an intercepted host is answered 200");
+    let mut inner = tls(tunnel, "api.anthropic.com", pem_cert(&ca.cert_pem)).await;
+    let nested = status_line(
+        &mut inner,
+        b"CONNECT 10.1.2.3:5432 HTTP/1.1\r\nHost: 10.1.2.3:5432\r\n\r\n",
+    )
+    .await;
+    assert!(
+        nested.starts_with("HTTP/1.1 403"),
+        "a tunnel asked for inside an intercepted tunnel: {nested}"
+    );
+
+    let tunnel = connect_through(proxy, "api.anthropic.com:443")
+        .await
+        .expect("CONNECT to an intercepted host is answered 200");
+    let mut inner = tls(tunnel, "api.anthropic.com", pem_cert(&ca.cert_pem)).await;
+    let spend = status_line(
+        &mut inner,
+        b"GET /intutic/spend HTTP/1.1\r\nHost: api.anthropic.com\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(
+        spend.starts_with("HTTP/1.1 403"),
+        "a loopback-only page asked for inside an intercepted tunnel: {spend}"
     );
 
     // ── Blind: a host the proxy does not intercept is tunnelled as is, and
