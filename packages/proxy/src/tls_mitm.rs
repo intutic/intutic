@@ -29,6 +29,10 @@ use crate::listen::{
 };
 use crate::proxy::{authenticate_virtual_key, AppState, KeyCheck};
 
+/// How long a `CONNECT` target may take to resolve before the client is told
+/// it does not.
+const LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Whether a `CONNECT` may open a tunnel, before its key (if any) is checked.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ConnectAdmission {
@@ -209,10 +213,16 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
     // A client on another machine: admitted by its key, or a chaos run's
     // sandbox by its token. With no peer on the request the router did not
     // route it, and it is treated as this machine's.
-    let remote = req
-        .extensions()
-        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-        .is_some_and(|info| !is_local_client(info.0));
+    //
+    // A proxy that loaded a chaos plan was started for one sandbox, so
+    // whatever asks it for a tunnel is that sandbox, wherever it seems to
+    // come from: on Docker Desktop it arrives from loopback like a program
+    // on this machine, and it is not one.
+    let remote = crate::chaos::active().is_some()
+        || req
+            .extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .is_some_and(|info| !is_local_client(info.0));
 
     // One snapshot of the policy, and one answer to where the client is, for
     // the decision and for both address checks below.
@@ -252,23 +262,6 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
         }
     }
 
-    // A tunnel to this machine or its link is refused in every mode, and so
-    // is one into the private network for a client on another machine,
-    // unless the operator listed the address. Answered here when the target
-    // says so itself; a name is checked once resolved, in the tunnel below.
-    // An intercepted host is not a target the proxy connects to.
-    if !should_mitm && rules.refused_before_lookup(&host) {
-        record_denied();
-        tracing::warn!(
-            action = "egress_denied_local",
-            host = %host,
-            port = %port,
-            remote,
-            "Egress: tunnel refused — the target is this machine, its link, or a private network a remote client may not reach"
-        );
-        return forbidden_local(&host);
-    }
-
     // Chaos egress faults, only on a CONNECT the policy above let through: a
     // denied host was answered already and never reaches a fault. See
     // `Chaos::apply_connect` for why a credential fault on an opaque tunnel
@@ -278,6 +271,47 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
             return refusal;
         }
     }
+
+    // Where the tunnel will go, settled before the client is answered. A
+    // tunnel to this machine or its link is refused in every mode, and so is
+    // one into the private network for a client on another machine, unless
+    // the operator listed the address. The check is on what the name
+    // resolves to, and the tunnel connects to those addresses and no others.
+    // After the fault stage: an injected "does not resolve" has to win over
+    // the real lookup. An intercepted host is not a target the proxy
+    // connects to.
+    let addrs = if should_mitm {
+        Vec::new()
+    } else {
+        let lookup = tokio::time::timeout(LOOKUP_TIMEOUT, tokio::net::lookup_host(&target)).await;
+        let resolved: Vec<std::net::SocketAddr> = match lookup {
+            Ok(Ok(found)) => found.collect(),
+            Ok(Err(e)) => {
+                debug!(target = %target, err = %e, "CONNECT target does not resolve");
+                return bad_gateway(&format!("could not resolve host {host}"));
+            }
+            Err(_) => {
+                debug!(target = %target, "CONNECT target took too long to resolve");
+                return bad_gateway(&format!("could not resolve host {host} in time"));
+            }
+        };
+        let addrs = rules.addrs(resolved.iter().copied());
+        if addrs.is_empty() {
+            if resolved.is_empty() {
+                return bad_gateway(&format!("could not resolve host {host}"));
+            }
+            record_denied();
+            tracing::warn!(
+                action = "egress_denied_local",
+                host = %host,
+                port = %port,
+                remote,
+                "Egress: tunnel refused — the target is this machine, its link, or a private network a remote client may not reach"
+            );
+            return forbidden_local(&host);
+        }
+        addrs
+    };
 
     // Take the upgrade before answering: hyper hands the connection over once
     // the 200 below is written, to whoever holds this.
@@ -309,29 +343,8 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
                         tracing::warn!(host = %host, err = %e, "MITM tunnel error");
                     }
                 } else {
-                    // Connect to the upstream server for transparent passthrough,
-                    // at the addresses that were checked and no others.
-                    let resolved: Vec<std::net::SocketAddr> = match tokio::net::lookup_host(&target)
-                        .await
-                    {
-                        Ok(addrs) => addrs.collect(),
-                        Err(e) => {
-                            error!(target = %target, err = %e, "Failed to resolve upstream during passthrough");
-                            return;
-                        }
-                    };
-                    let addrs = rules.addrs(resolved.iter().copied());
-                    if addrs.is_empty() && !resolved.is_empty() {
-                        record_denied();
-                        tracing::warn!(
-                            action = "egress_denied_local",
-                            host = %host,
-                            port = %port,
-                            remote,
-                            "Egress: tunnel closed — the host resolves to this machine, its link, or a private network a remote client may not reach"
-                        );
-                        return;
-                    }
+                    // Transparent passthrough, to the addresses that were checked
+                    // before the client was answered and no others.
                     match TcpStream::connect(&addrs[..]).await {
                         Ok(upstream) => {
                             let (mut client_read, mut client_write) = tokio::io::split(client_io);
@@ -443,25 +456,6 @@ fn bad_gateway(msg: &str) -> Response<Body> {
 /// Refuse a CONNECT whose target the egress policy denies. 403 rather than a
 /// silent tunnel close, so the client sees a governance decision, not a network
 /// error it might retry around.
-/// The addresses a `CONNECT` host names without any lookup: an IP literal, or
-/// both loopback addresses for `localhost` and its subdomains, which are
-/// loopback by definition (RFC 6761). Empty for every other name.
-fn named_addresses(host: &str) -> Vec<std::net::IpAddr> {
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    if let Ok(ip) = host.parse() {
-        return vec![ip];
-    }
-    let name = host.trim_end_matches('.').to_ascii_lowercase();
-    if name == "localhost" || name.ends_with(".localhost") {
-        return vec![
-            IpAddr::V4(Ipv4Addr::LOCALHOST),
-            IpAddr::V6(Ipv6Addr::LOCALHOST),
-        ];
-    }
-    Vec::new()
-}
-
 /// What a passthrough tunnel may reach: the egress policy, and whether the
 /// client is on another machine. One value for the check made before the
 /// lookup and the one made after it, so the two cannot be asked differently.
@@ -471,18 +465,6 @@ struct TunnelRules {
 }
 
 impl TunnelRules {
-    /// Whether the target is refused before any lookup: it names its
-    /// addresses itself and the policy refuses every one. A `localhost` with
-    /// one loopback address listed goes on to the lookup, which holds it to
-    /// that address.
-    fn refused_before_lookup(&self, host: &str) -> bool {
-        let named = named_addresses(host);
-        !named.is_empty()
-            && named
-                .iter()
-                .all(|ip| self.policy.refuses_target(*ip, self.remote))
-    }
-
     /// The addresses the tunnel may connect to: those of `resolved` the
     /// policy does not refuse. The tunnel connects to these and no others, so
     /// a name pointed at a refused address does not get past a check made on
@@ -671,39 +653,6 @@ mod tests {
         );
     }
 
-    // `localhost` is whichever loopback address it resolves to. With one of
-    // the two listed it is not refused here: the lookup decides, per address.
-    #[test]
-    fn a_target_is_refused_before_lookup_only_when_every_address_it_names_is() {
-        use crate::egress_policy::{EgressMode, EgressPolicy};
-        let rules = |entries: &[&str], remote| super::TunnelRules {
-            policy: std::sync::Arc::new(EgressPolicy::from_entries(
-                EgressMode::Off,
-                entries.iter().map(|e| e.to_string()),
-            )),
-            remote,
-        };
-        let off = rules(&[], false);
-        for host in [
-            "127.0.0.1",
-            "[::1]",
-            "localhost",
-            "app.localhost",
-            "LOCALHOST.",
-            "169.254.169.254",
-        ] {
-            assert!(off.refused_before_lookup(host), "{host}");
-        }
-        for host in ["example.com", "localhost.example.com", "192.0.2.1"] {
-            assert!(!off.refused_before_lookup(host), "{host}");
-        }
-
-        let v6_only = rules(&["::1"], false);
-        assert!(!v6_only.refused_before_lookup("localhost"));
-        assert!(!v6_only.refused_before_lookup("[::1]"));
-        assert!(v6_only.refused_before_lookup("127.0.0.1"));
-    }
-
     // The check is made on what a name resolves to, and the tunnel connects
     // to what was checked: a name pointed at a refused address gets nowhere.
     #[test]
@@ -748,8 +697,6 @@ mod tests {
             vec![addr("93.184.216.34:443")]
         );
         assert_eq!(here.addrs(neighbours.into_iter()), neighbours.to_vec());
-        assert!(elsewhere.refused_before_lookup("10.1.2.3"));
-        assert!(!here.refused_before_lookup("10.1.2.3"));
         // The same range, once the operator has named it.
         assert_eq!(
             rules(&["10.0.0.0/8"], true).addrs(neighbours.into_iter()),

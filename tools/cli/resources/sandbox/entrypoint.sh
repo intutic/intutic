@@ -6,7 +6,8 @@
 #   1. Resolve the governing proxy's address (written into /etc/hosts by the
 #      launcher via --add-host).
 #   2. Apply a default-DROP egress firewall permitting outbound only to the
-#      proxy's port on its host, DNS, loopback, and established return traffic
+#      proxy's port on its host, DNS to this container's own resolvers,
+#      loopback, and established return traffic
 #      — the same shape as the host-level L2 rules, scoped to this container's
 #      network namespace.
 #   3. Drop NET_ADMIN/NET_RAW and switch to the unprivileged `sandbox` user, so
@@ -44,6 +45,21 @@ if [ -z "$PROXY_IP" ]; then
   exit 91
 fi
 
+# DNS goes to the resolvers this container was given, and to nothing else.
+# Port 53 open to every address would leave the host's own port 53, and any
+# other machine's, reachable with no proxy in between. A value that is not an
+# address never reaches a rule.
+DNS_RULES=""
+for ns in $(awk '$1 == "nameserver" { print $2 }' /etc/resolv.conf 2>/dev/null); do
+  case "$ns" in
+    *[!0-9a-fA-F:.]*) continue ;;
+    *:*) DNS_RULES="$DNS_RULES
+    ip6 daddr $ns meta l4proto { tcp, udp } th dport 53 accept" ;;
+    *.*) DNS_RULES="$DNS_RULES
+    ip daddr $ns meta l4proto { tcp, udp } th dport 53 accept" ;;
+  esac
+done
+
 # Extra operator-allowed destinations (comma-separated CIDRs), e.g. a package
 # registry the build step needs. Rendered as additional accept rules.
 EXTRA_RULES=""
@@ -66,8 +82,7 @@ table inet intutic_egress {
   chain output {
     type filter hook output priority 0; policy drop;
     oif "lo" accept
-    ct state established,related accept
-    meta l4proto { tcp, udp } th dport 53 accept
+    ct state established,related accept$DNS_RULES
     ip daddr $PROXY_IP tcp dport $PROXY_PORT accept$EXTRA_RULES
   }
 }

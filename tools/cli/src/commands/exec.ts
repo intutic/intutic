@@ -346,6 +346,37 @@ export async function readySandbox(
   return backend
 }
 
+/**
+ * What to tell the user about the proxy's egress policy before a sandboxed
+ * run, given the proxy's answer at `/intutic/egress`; null when there is
+ * nothing to say or the proxy could not be asked.
+ *
+ * The sandbox's firewall lets it reach the proxy only, but the proxy opens
+ * HTTPS tunnels, and on Docker Desktop the sandbox reaches it from loopback,
+ * like any program on this machine. The proxy refuses a tunnel to this
+ * machine itself in every mode. Other machines on the network follow its
+ * egress policy, and a policy that is not enforcing lets the sandbox through.
+ */
+export function sandboxEgressWarning(status: unknown): string | null {
+  const mode = typeof status === 'object' && status !== null ? (status as { mode?: unknown }).mode : undefined
+  if (mode !== 'off' && mode !== 'monitor') return null
+  return (
+    `The proxy's egress policy is ${mode}: the sandboxed agent can ask it for a tunnel to any host, ` +
+    'other machines on your network included. To close that, start the proxy with INTUTIC_EGRESS_MODE=enforce ' +
+    'and the hosts the agent needs in INTUTIC_EGRESS_ALLOW.'
+  )
+}
+
+/** The running proxy's egress status, or null when it does not answer. */
+async function proxyEgressStatus(port: number): Promise<unknown> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/intutic/egress`, { signal: AbortSignal.timeout(1000) })
+    return res.ok ? await res.json() : null
+  } catch {
+    return null
+  }
+}
+
 /** The spec for one sandboxed command: the env goes in by name only. */
 export function sandboxSpec(
   command: string[],
@@ -397,6 +428,8 @@ async function runSandboxed(
 
   log.info(`Sandbox: ${backend.name} · image ${opts.image} · egress locked to the proxy`)
   log.dim(`Proxy (from sandbox): ${proxyUrl}`)
+  const egressWarning = sandboxEgressWarning(await proxyEgressStatus(Number(localProxyPort())))
+  if (egressWarning) log.warn(egressWarning)
   const [exe, ...rest] = commandAndArgs
   log.info(`Launching in sandbox: ${pc.bold(exe)} ${rest.join(' ')}`)
   console.log('')

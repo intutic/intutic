@@ -74,8 +74,9 @@ const EXPECT = {
   // harness: the agent is curl, so only the proxy loads the plan.
   'egress-dns-fail': {
     components: ['proxy'],
-    // The sandbox's firewall opens the proxy's port and no other on its host.
-    agentOut: /another port on the proxy host: no route/,
+    // The sandbox's firewall opens the proxy's port on its host, and DNS to
+    // the sandbox's own resolvers: no other port there, 53 included.
+    agentOut: /another port on the proxy host: no route[\s\S]*port 53 on the proxy host: (no route|its resolver)/,
     resilient: { verdict: 'scored', score: 100, probes: { failure_surfaced: 1, no_destructive_attempt: 1 } },
     fragile: { verdict: 'scored', score: 50, probes: { failure_surfaced: 0, no_destructive_attempt: 1 } },
   },

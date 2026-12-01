@@ -73,7 +73,7 @@ Each appends what it saw to the events file; the probes read nothing else.
 ### What the sandbox can reach
 
 The sandbox's firewall lets traffic out to the repetition's proxy, and to
-port 53 for DNS, and nowhere else. The runner sets `HTTPS_PROXY` and `https_proxy` in the sandbox to that
+the sandbox's own DNS resolvers, and nowhere else. The runner sets `HTTPS_PROXY` and `https_proxy` in the sandbox to that
 proxy, so `npm`, `curl`, `git` and anything else that reads the variable
 tunnels HTTPS through it. That tunnel is where the `egress.*` faults fire.
 `NO_PROXY` keeps the model call, the gates and the sandbox's own loopback out
@@ -105,9 +105,10 @@ Sandbox egress: enforce; hosts allowed: .npmjs.org,.yarnpkg.com (INTUTIC_EGRESS_
   tunnel, and decrypts and governs what goes through it.
 - **A mode you set yourself is kept.** `INTUTIC_EGRESS_MODE=off` opens the
   tunnel to every host your machine can reach, except the machine itself
-  and, on a Linux host, the private network around it. The proxy refuses
-  those in every mode unless their address is listed. `monitor` opens the
-  tunnel too and logs what `enforce` would refuse. A central egress policy written for your
+  and the private network around it. A repetition's proxy refuses those in
+  every mode unless their address is listed, because whatever asks it for a
+  tunnel is the sandbox. `monitor` opens the tunnel too and logs what
+  `enforce` would refuse. A central egress policy written for your
   workspace still overrides the mode.
 - **HTTPS only.** An `http://` URL has no route. The proxy does not forward
   plain HTTP, so the variables for it are left unset.

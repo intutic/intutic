@@ -112,7 +112,6 @@ async fn a_tunnel_to_this_machine_is_refused_unless_its_address_is_listed() {
     let local_targets = [
         format!("127.0.0.1:{port}"),
         format!("localhost:{port}"),
-        format!("app.localhost:{port}"),
         format!("[::1]:{port}"),
         format!("[::ffff:127.0.0.1]:{port}"),
         format!("0.0.0.0:{port}"),
@@ -128,10 +127,16 @@ async fn a_tunnel_to_this_machine_is_refused_unless_its_address_is_listed() {
     }
     assert_eq!(denied_count(), before + local_targets.len() as u64);
 
-    // A host elsewhere is not refused. (The proxy answers 200 before it
-    // resolves a name, so this pins the answer, not a working tunnel.)
-    let (status, _, _) = connect(proxy, "elsewhere.example.test:443").await;
+    // An address elsewhere is not refused. (A documentation address: nothing
+    // is there, so this pins the answer, not a working tunnel.)
+    let (status, _, _) = connect(proxy, "192.0.2.7:443").await;
     assert_eq!(status, "HTTP/1.1 200 OK");
+
+    // The proxy resolves a name before it answers, so a name that goes
+    // nowhere is told so, and a name that would be refused gets its 403
+    // instead of a 200 and a closed connection.
+    let (status, _, _) = connect(proxy, "nothing.invalid:443").await;
+    assert_eq!(status, "HTTP/1.1 502 Bad Gateway");
 
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(
@@ -267,7 +272,7 @@ async fn a_client_on_another_machine_gets_no_tunnel_into_the_private_network() {
         );
     }
     // The internet is still the mode's business, and the mode is off.
-    let public = handle_connect(connect_from(elsewhere, "elsewhere.example.test:443")).await;
+    let public = handle_connect(connect_from(elsewhere, "192.0.2.7:443")).await;
     assert_eq!(public.status(), StatusCode::OK);
     // This machine stays closed to both.
     for peer in [elsewhere, here] {

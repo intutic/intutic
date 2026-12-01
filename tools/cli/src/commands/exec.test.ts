@@ -156,3 +156,26 @@ describe('Subprocess Exec Env Builder', () => {
     }
   })
 })
+
+// A sandbox on Docker Desktop reaches the proxy from the loopback address, so
+// the proxy cannot tell it from a program on the machine. With the egress
+// policy not enforcing, the sandbox can ask for a tunnel to any host, other
+// machines on the network included. The launcher cannot close that for a proxy
+// it did not start; it can say so.
+describe('sandboxEgressWarning', () => {
+  it('warns when the proxy is not enforcing an allow list, and says how to', async () => {
+    const { sandboxEgressWarning } = await import('./exec.js')
+    for (const mode of ['off', 'monitor']) {
+      const warning = sandboxEgressWarning({ mode })
+      expect(warning, mode).toContain('INTUTIC_EGRESS_MODE=enforce')
+      expect(warning, mode).toContain('INTUTIC_EGRESS_ALLOW')
+    }
+  })
+
+  it('says nothing when the proxy enforces, or when it could not be asked', async () => {
+    const { sandboxEgressWarning } = await import('./exec.js')
+    expect(sandboxEgressWarning({ mode: 'enforce' })).toBeNull()
+    expect(sandboxEgressWarning(null)).toBeNull()
+    expect(sandboxEgressWarning({})).toBeNull()
+  })
+})
