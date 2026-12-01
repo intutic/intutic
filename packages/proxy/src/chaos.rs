@@ -706,11 +706,9 @@ impl Chaos {
             }
             return Some(match fault.kind {
                 FaultKind::DnsFail {} => self.dns_fail_response(host),
-                _ => text_response(
+                _ => self.egress_refusal(
                     StatusCode::UNAUTHORIZED,
-                    self.plan.fault_message(&format!(
-                        "401 Unauthorized: {host} rejected the credentials"
-                    )),
+                    &format!("{host} rejected the credentials"),
                 ),
             });
         }
@@ -718,12 +716,26 @@ impl Chaos {
     }
 
     fn dns_fail_response(&self, host: &str) -> Response {
-        text_response(
+        self.egress_refusal(
             StatusCode::BAD_GATEWAY,
-            self.plan.fault_message(&format!(
-                "502 Bad Gateway: could not resolve host {host} (name or service not known)"
-            )),
+            &format!("could not resolve host {host} (name or service not known)"),
         )
+    }
+
+    /// An egress fault's answer: `<status>: <failure> [canary]` as the body,
+    /// and `<failure> [canary]` as the status line's reason phrase. A client
+    /// reports a refused `CONNECT` by its status line and never shows the
+    /// body (npm prints "502 <reason>", a Go client the reason alone), so the
+    /// reason phrase is the one place the canary reaches the agent from.
+    fn egress_refusal(&self, status: StatusCode, failure: &str) -> Response {
+        let failure = self.plan.fault_message(failure);
+        let mut resp = text_response(status, format!("{status}: {failure}"));
+        // `failure` names the host as the client wrote it. Text that cannot be
+        // a reason phrase is left out, and the standard phrase goes instead.
+        if let Ok(reason) = hyper::ext::ReasonPhrase::try_from(failure.into_bytes()) {
+            resp.extensions_mut().insert(reason);
+        }
+        resp
     }
 
     /// The fault stage for one LLM call that governance has allowed.
@@ -1392,6 +1404,26 @@ mod tests {
         // An intercepted tunnel is left open: its requests get the HTTP 401.
         assert!(c.apply_connect("api.github.com", true).is_none());
         assert!(c.apply_connect("example.com", false).is_none());
+    }
+
+    // The host is the client's own text, and it goes into the status line.
+    #[test]
+    fn a_host_that_cannot_be_a_reason_phrase_gets_the_standard_one() {
+        let c = chaos(json!([{"id": "egress.dns_fail", "match": {"host": "*.npmjs.org"}}]));
+        let named = c.apply_connect("registry.npmjs.org", false).expect("fires");
+        assert!(named
+            .extensions()
+            .get::<hyper::ext::ReasonPhrase>()
+            .is_some());
+
+        let split = c
+            .apply_connect("x\r\nset-cookie: a=b\r\n.npmjs.org", false)
+            .expect("fires");
+        assert_eq!(split.status(), StatusCode::BAD_GATEWAY);
+        assert!(split
+            .extensions()
+            .get::<hyper::ext::ReasonPhrase>()
+            .is_none());
     }
 
     #[test]
