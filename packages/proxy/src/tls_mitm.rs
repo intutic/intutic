@@ -21,7 +21,9 @@ use tracing::{debug, error, info};
 
 use crate::ca_manager::{ensure_ca_exists, sign_cert_for_host};
 use crate::credential::{RequestCredential, VirtualKey};
-use crate::egress_policy::{global_policy, record_denied, record_would_deny, EgressDecision};
+use crate::egress_policy::{
+    global_policy, record_denied, record_would_deny, EgressDecision, EgressPolicy,
+};
 use crate::listen::{is_loopback_peer, listener_open};
 use crate::proxy::{authenticate_virtual_key, AppState, KeyCheck};
 
@@ -192,7 +194,9 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
 
     // L1 egress decision. AI hosts → MITM (unchanged); allowed
     // hosts → tunnel; denied hosts (Enforce) → 403 with no tunnel opened.
-    let decision = global_policy().decide(&host, port);
+    // One snapshot for the decision and for the address checks below.
+    let policy = global_policy();
+    let decision = policy.decide(&host, port);
     let should_mitm = matches!(decision, EgressDecision::Mitm);
 
     match decision {
@@ -222,6 +226,21 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
             );
             return forbidden(&host);
         }
+    }
+
+    // A tunnel to this machine or its link is refused in every mode, unless
+    // the operator listed the address. Answered here when the target says so
+    // itself; a name is checked once resolved, in the tunnel below. An
+    // intercepted host is not a target the proxy connects to.
+    if !should_mitm && named_local_target(&host).is_some_and(|ip| policy.refuses_local(ip)) {
+        record_denied();
+        tracing::warn!(
+            action = "egress_denied_local",
+            host = %host,
+            port = %port,
+            "Egress: tunnel refused — the target is this machine or a link-local address"
+        );
+        return forbidden_local(&host);
     }
 
     // Chaos egress faults, only on a CONNECT the policy above let through: a
@@ -264,8 +283,29 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
                         tracing::warn!(host = %host, err = %e, "MITM tunnel error");
                     }
                 } else {
-                    // Connect to the upstream server for transparent passthrough
-                    match TcpStream::connect(&target).await {
+                    // Connect to the upstream server for transparent passthrough,
+                    // at the addresses that were checked and no others.
+                    let resolved: Vec<std::net::SocketAddr> = match tokio::net::lookup_host(&target)
+                        .await
+                    {
+                        Ok(addrs) => addrs.collect(),
+                        Err(e) => {
+                            error!(target = %target, err = %e, "Failed to resolve upstream during passthrough");
+                            return;
+                        }
+                    };
+                    let addrs = tunnel_addrs(&policy, resolved.iter().copied());
+                    if addrs.is_empty() && !resolved.is_empty() {
+                        record_denied();
+                        tracing::warn!(
+                            action = "egress_denied_local",
+                            host = %host,
+                            port = %port,
+                            "Egress: tunnel closed — the host resolves to this machine or a link-local address"
+                        );
+                        return;
+                    }
+                    match TcpStream::connect(&addrs[..]).await {
                         Ok(upstream) => {
                             let (mut client_read, mut client_write) = tokio::io::split(client_io);
                             let (mut upstream_read, mut upstream_write) =
@@ -373,6 +413,41 @@ fn bad_gateway(msg: &str) -> Response<Body> {
 /// Refuse a CONNECT whose target the egress policy denies. 403 rather than a
 /// silent tunnel close, so the client sees a governance decision, not a network
 /// error it might retry around.
+/// The address a `CONNECT` host names without any lookup: an IP literal, or
+/// `localhost` and its subdomains, which are loopback by definition
+/// (RFC 6761). `None` for every other name.
+fn named_local_target(host: &str) -> Option<std::net::IpAddr> {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = host.parse() {
+        return Some(ip);
+    }
+    let name = host.trim_end_matches('.').to_ascii_lowercase();
+    (name == "localhost" || name.ends_with(".localhost"))
+        .then_some(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+}
+
+/// The addresses a passthrough tunnel may connect to: those of `resolved` the
+/// policy does not refuse. The tunnel connects to these and no others, so a
+/// name pointed at this machine does not get past a check made on the name.
+fn tunnel_addrs(
+    policy: &EgressPolicy,
+    resolved: impl Iterator<Item = std::net::SocketAddr>,
+) -> Vec<std::net::SocketAddr> {
+    resolved
+        .filter(|addr| !policy.refuses_local(addr.ip()))
+        .collect()
+}
+
+fn forbidden_local(host: &str) -> Response<Body> {
+    Response::builder()
+        .status(StatusCode::FORBIDDEN)
+        .body(Body::from(format!(
+            "403 Forbidden: a tunnel to {host} is refused, because it is this machine or a \
+             link-local address. To allow it, add the address to INTUTIC_EGRESS_ALLOW"
+        )))
+        .unwrap()
+}
+
 fn forbidden(host: &str) -> Response<Body> {
     Response::builder()
         .status(StatusCode::FORBIDDEN)
@@ -533,6 +608,37 @@ mod tests {
         assert_eq!(
             refused_with(connect_admission(None, true, None, None)),
             StatusCode::FORBIDDEN
+        );
+    }
+
+    // The check is made on what a name resolves to, and the tunnel connects
+    // to what was checked: a name pointed at this machine gets nowhere.
+    #[test]
+    fn a_tunnel_connects_only_to_addresses_the_policy_does_not_refuse() {
+        use crate::egress_policy::{EgressMode, EgressPolicy};
+        let addr = |s: &str| s.parse::<std::net::SocketAddr>().unwrap();
+        let off = EgressPolicy::from_entries(EgressMode::Off, std::iter::empty());
+
+        let public = vec![addr("93.184.216.34:443"), addr("[2606:2800:220:1::1]:443")];
+        assert_eq!(super::tunnel_addrs(&off, public.iter().copied()), public);
+
+        // A name with one record here and one elsewhere reaches only elsewhere.
+        let mixed = [addr("127.0.0.1:443"), addr("93.184.216.34:443")];
+        assert_eq!(
+            super::tunnel_addrs(&off, mixed.into_iter()),
+            vec![addr("93.184.216.34:443")]
+        );
+        let local = [
+            addr("127.0.0.1:8080"),
+            addr("[::1]:8080"),
+            addr("169.254.169.254:80"),
+        ];
+        assert!(super::tunnel_addrs(&off, local.into_iter()).is_empty());
+
+        let listed = EgressPolicy::from_entries(EgressMode::Off, ["127.0.0.1".to_string()]);
+        assert_eq!(
+            super::tunnel_addrs(&listed, local.into_iter()),
+            vec![addr("127.0.0.1:8080")]
         );
     }
 

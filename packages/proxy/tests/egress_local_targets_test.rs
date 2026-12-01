@@ -1,0 +1,165 @@
+//! A tunnel to this machine, on the real router and a real socket.
+//!
+//! A service that listens on loopback trusts that only this machine reaches
+//! it, and a cloud's metadata service trusts the same of a link-local address.
+//! A `CONNECT` names its own target, so a proxy that opened whatever it was
+//! asked for would hand both to any client it admits: a sandboxed agent, or a
+//! key holder on a shared gateway. These tests pin that it does not, with the
+//! egress policy off, and that an address the operator lists still works.
+//!
+//! One test function: the egress policy is process-global.
+
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+
+use intutic_proxy::egress_policy::{denied_count, swap_global_policy, EgressMode, EgressPolicy};
+
+async fn build_app() -> SocketAddr {
+    let config: intutic_proxy::config::ProxyConfig = serde_yaml::from_str(
+        r#"
+model_list: []
+intutic_settings:
+  routing:
+    enabled: false
+"#,
+    )
+    .expect("config parses");
+    let store = Arc::new(intutic_proxy::store::MemoryStore::new());
+    let state = intutic_proxy::proxy::AppState {
+        config,
+        wasm_registry: intutic_proxy::wasm::registry::PluginRegistry::new(None)
+            .await
+            .expect("empty registry"),
+        http_client: Arc::new(reqwest::Client::new()),
+        reward_engine: Arc::new(intutic_proxy::routing::reward::RewardEngine::new()),
+        store: store as Arc<dyn intutic_proxy::store::LocalStore>,
+        control_plane: Arc::new(intutic_proxy::store::NullControlPlaneCache),
+        context_snapshot_rate: 0.0,
+    };
+    let app = intutic_proxy::router::build_router(state);
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .ok();
+    });
+    addr
+}
+
+/// A server only this machine can reach. Counts the connections it gets.
+async fn loopback_only_server() -> (u16, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let count = accepted.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            count.fetch_add(1, Ordering::SeqCst);
+            let _ = stream.write_all(b"only-this-machine").await;
+        }
+    });
+    (port, accepted)
+}
+
+/// Ask the proxy for a tunnel. Returns the status line, the rest of the
+/// refusal (or nothing for a 200), and the open stream.
+async fn connect(proxy: SocketAddr, authority: &str) -> (String, String, BufReader<TcpStream>) {
+    let mut stream = TcpStream::connect(proxy).await.expect("connects");
+    stream
+        .write_all(format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n").as_bytes())
+        .await
+        .expect("request writes");
+    let mut reader = BufReader::new(stream);
+    let mut status = String::new();
+    reader.read_line(&mut status).await.expect("status line");
+    let status = status.trim_end().to_string();
+    let mut rest = String::new();
+    if !status.contains(" 200 ") {
+        let mut buf = vec![0u8; 2048];
+        if let Ok(Ok(n)) =
+            tokio::time::timeout(Duration::from_millis(500), reader.read(&mut buf)).await
+        {
+            rest = String::from_utf8_lossy(&buf[..n]).into_owned();
+        }
+    }
+    (status, rest, reader)
+}
+
+#[tokio::test]
+async fn a_tunnel_to_this_machine_is_refused_unless_its_address_is_listed() {
+    let proxy = build_app().await;
+    let (port, accepted) = loopback_only_server().await;
+
+    // ── The policy as it starts: off ────────────────────────────────────────
+    let before = denied_count();
+    let local_targets = [
+        format!("127.0.0.1:{port}"),
+        format!("localhost:{port}"),
+        format!("app.localhost:{port}"),
+        format!("[::1]:{port}"),
+        format!("[::ffff:127.0.0.1]:{port}"),
+        format!("0.0.0.0:{port}"),
+        "169.254.169.254:80".to_string(),
+    ];
+    for target in &local_targets {
+        let (status, rest, _) = connect(proxy, target).await;
+        assert_eq!(status, "HTTP/1.1 403 Forbidden", "{target}");
+        assert!(
+            rest.contains("INTUTIC_EGRESS_ALLOW"),
+            "{target}: the refusal says how to allow it: {rest}"
+        );
+    }
+    assert_eq!(denied_count(), before + local_targets.len() as u64);
+
+    // A host elsewhere still gets its tunnel, as before.
+    let (status, _, _) = connect(proxy, "elsewhere.example.test:443").await;
+    assert_eq!(status, "HTTP/1.1 200 OK");
+
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        accepted.load(Ordering::SeqCst),
+        0,
+        "nothing reached the loopback-only server"
+    );
+
+    // ── A host entry does not open a local address ──────────────────────────
+    swap_global_policy(EgressPolicy::from_entries(
+        EgressMode::Enforce,
+        ["localhost".to_string()],
+    ));
+    let (status, _, _) = connect(proxy, &format!("localhost:{port}")).await;
+    assert_eq!(status, "HTTP/1.1 403 Forbidden");
+
+    // ── An address the operator lists does ──────────────────────────────────
+    swap_global_policy(EgressPolicy::from_entries(
+        EgressMode::Off,
+        ["127.0.0.1".to_string()],
+    ));
+    let (status, _, mut tunnel) = connect(proxy, &format!("127.0.0.1:{port}")).await;
+    assert_eq!(status, "HTTP/1.1 200 OK");
+    // Skip the rest of the proxy's response head, then read through the tunnel.
+    let mut line = String::new();
+    while tunnel.read_line(&mut line).await.expect("head") > 0 && line != "\r\n" {
+        line.clear();
+    }
+    let mut greeting = vec![0u8; 17];
+    tokio::time::timeout(Duration::from_secs(5), tunnel.read_exact(&mut greeting))
+        .await
+        .expect("the tunnel answers in time")
+        .expect("the tunnel reads");
+    assert_eq!(greeting, b"only-this-machine");
+    assert_eq!(accepted.load(Ordering::SeqCst), 1);
+
+    // Its neighbour was not listed.
+    let (status, _, _) = connect(proxy, &format!("[::1]:{port}")).await;
+    assert_eq!(status, "HTTP/1.1 403 Forbidden");
+}

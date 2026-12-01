@@ -95,6 +95,21 @@ pub enum EgressDecision {
     WouldDeny,
 }
 
+/// Whether `ip` is this machine or its link: loopback, the unspecified address
+/// (which reaches loopback), a link-local address, or a cloud metadata
+/// service. What listens there trusts that only this machine can reach it. A
+/// `CONNECT` names its own target, so a proxy that opened whatever it was
+/// asked for would hand those services to every client it admits: a sandboxed
+/// agent, or a key holder on a shared gateway.
+pub fn is_local_address(ip: IpAddr) -> bool {
+    let ip = ip.to_canonical();
+    crate::cloud::auth::METADATA_IPS.contains(&ip)
+        || match ip {
+            IpAddr::V4(v4) => v4.is_loopback() || v4.is_link_local() || v4.octets()[0] == 0,
+            IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified() || v6.is_unicast_link_local(),
+        }
+}
+
 /// Deserialized config block: `intutic_settings.egress`.
 #[derive(Debug, Deserialize, Clone, Default)]
 pub struct EgressConfig {
@@ -270,6 +285,15 @@ impl EgressPolicy {
             host_rules,
             cidr_rules,
         }
+    }
+
+    /// Whether a tunnel to `ip` is refused whatever the mode: a local address
+    /// ([`is_local_address`]) that no address entry on the allow list covers.
+    /// A host entry does not open one, since a name can be made to resolve
+    /// anywhere; the operator has to name the address.
+    pub fn refuses_local(&self, ip: IpAddr) -> bool {
+        let ip = ip.to_canonical();
+        is_local_address(ip) && !self.cidr_rules.iter().any(|c| c.contains(&ip))
     }
 
     pub fn mode(&self) -> EgressMode {
@@ -709,6 +733,65 @@ mod tests {
         let path = dir.join(format!("egress-{}.json", digest));
         std::fs::write(&path, text).unwrap();
         path
+    }
+
+    // A service bound to these trusts that only this machine reaches it. A
+    // tunnel opened on a client's word would break that, whatever the mode.
+    #[test]
+    fn this_machine_link_local_and_metadata_addresses_are_local() {
+        for ip in [
+            "127.0.0.1",
+            "127.8.9.10",
+            "0.0.0.0",
+            "::1",
+            "::",
+            "::ffff:127.0.0.1",
+            "169.254.169.254",
+            "169.254.170.2",
+            "fe80::1",
+            "fd00:ec2::254",
+        ] {
+            assert!(is_local_address(ip.parse().unwrap()), "{ip} is local");
+        }
+        // The network beyond this machine follows the mode instead.
+        for ip in [
+            "10.0.0.5",
+            "192.168.1.42",
+            "172.17.0.1",
+            "8.8.8.8",
+            "2606:4700::1111",
+            "fd12:3456::1",
+        ] {
+            assert!(!is_local_address(ip.parse().unwrap()), "{ip} is not local");
+        }
+    }
+
+    #[test]
+    fn a_local_address_is_refused_in_every_mode_unless_its_address_is_listed() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        for mode in [EgressMode::Off, EgressMode::Monitor, EgressMode::Enforce] {
+            // A host entry does not open it: a name can resolve anywhere.
+            let by_name = EgressPolicy::from_entries(
+                mode,
+                ["localhost".to_string(), "example.com".to_string()],
+            );
+            assert!(by_name.refuses_local(ip("127.0.0.1")), "{mode:?}");
+            assert!(by_name.refuses_local(ip("169.254.169.254")), "{mode:?}");
+            assert!(!by_name.refuses_local(ip("10.0.0.5")), "{mode:?}");
+
+            let by_address = EgressPolicy::from_entries(
+                mode,
+                ["127.0.0.1".to_string(), "169.254.0.0/16".to_string()],
+            );
+            assert!(!by_address.refuses_local(ip("127.0.0.1")), "{mode:?}");
+            assert!(
+                !by_address.refuses_local(ip("::ffff:127.0.0.1")),
+                "{mode:?}"
+            );
+            assert!(!by_address.refuses_local(ip("169.254.169.254")), "{mode:?}");
+            assert!(by_address.refuses_local(ip("::1")), "{mode:?}");
+            assert!(by_address.refuses_local(ip("127.0.0.2")), "{mode:?}");
+        }
     }
 
     #[test]

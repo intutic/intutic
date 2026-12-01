@@ -97,8 +97,9 @@ Sandbox egress: enforce; hosts allowed: .npmjs.org,.yarnpkg.com (INTUTIC_EGRESS_
 - **An AI provider's host is the exception.** The proxy always opens that
   tunnel, and decrypts and governs what goes through it.
 - **A mode you set yourself is kept.** `INTUTIC_EGRESS_MODE=off` opens the
-  tunnel to every host your machine can reach; `monitor` opens it too and
-  logs what `enforce` would refuse. A central egress policy written for your
+  tunnel to every host your machine can reach, except the machine itself,
+  which the proxy refuses in every mode; `monitor` opens it too and logs what
+  `enforce` would refuse. A central egress policy written for your
   workspace still overrides the mode.
 - **HTTPS only.** An `http://` URL has no route. The proxy does not forward
   plain HTTP, so the variables for it are left unset.

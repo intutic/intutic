@@ -630,7 +630,7 @@ async fn gcp_metadata_token(client: &reqwest::Client, base: &str) -> Result<Secr
 
 /// Link-local addresses of the cloud metadata services: AWS, Azure and Google
 /// instance metadata, ECS task credentials, EKS Pod Identity.
-const METADATA_IPS: [std::net::IpAddr; 5] = [
+pub(crate) const METADATA_IPS: [std::net::IpAddr; 5] = [
     std::net::IpAddr::V4(std::net::Ipv4Addr::new(169, 254, 169, 254)),
     std::net::IpAddr::V4(std::net::Ipv4Addr::new(169, 254, 170, 2)),
     std::net::IpAddr::V4(std::net::Ipv4Addr::new(169, 254, 170, 23)),

@@ -579,7 +579,7 @@ async fn a_refused_tunnel_names_the_failure_and_the_canary_in_its_status_line() 
     );
 
     // A tunnel no fault names opens as before.
-    let open = connect_status_line(addr, "127.0.0.1:9").await;
+    let open = connect_status_line(addr, "open.example.test:443").await;
     assert_eq!(open, "HTTP/1.1 200 OK");
 }
 

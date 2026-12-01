@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **The proxy no longer opens a tunnel to its own machine.** A `CONNECT` names its own target, and with the egress policy off, which is the default, the proxy opened whatever it was asked for. A client it admits could therefore reach services that listen only on the proxy's machine, or a cloud metadata service: an agent inside `intutic exec --sandbox`, whose firewall allows the proxy and nothing else, or a key holder on a shared gateway. The proxy now refuses, in every mode, a tunnel to loopback (`127.0.0.0/8`, `::1`, `localhost`), the unspecified address, link-local addresses (`169.254.0.0/16`, `fe80::/10`) and the cloud metadata addresses, with a `403`. A host name is checked by what it resolves to, and the tunnel connects only to the addresses that were checked. **If you tunnel to a local service through the proxy on purpose,** list its address: `INTUTIC_EGRESS_ALLOW=127.0.0.1`. A host entry does not open it. Private network ranges are unchanged and follow the egress mode; set `INTUTIC_EGRESS_MODE=enforce` to close those too.
+
 ### Fixed
 
 - **`intutic-proxy` installed with npm starts the proxy again.** The launcher ran its `main()` only when `import.meta.url` equalled `file://` plus `process.argv[1]`. npm installs the command as a symlink, so `argv[1]` was the link's path and the two never matched: the command exited 0 without downloading or starting anything. On a machine with no cached binary, `intutic chaos run` then reported "the proxy exited before becoming healthy (exit code 0)" and `intutic start` left nothing listening. The launcher now compares the real path, as a URL, which also covers Windows. It also passes `SIGTERM`, `SIGINT` and `SIGHUP` on to the proxy it starts and exits only when the proxy has, so stopping the launcher stops the proxy instead of leaving it holding its port.
