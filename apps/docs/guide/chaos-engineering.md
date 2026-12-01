@@ -86,7 +86,9 @@ of the tunnel.
   default, so the agent reaches every host your machine can. To narrow it,
   run `intutic chaos run` with `INTUTIC_EGRESS_MODE=enforce` and the hosts the
   task needs in `INTUTIC_EGRESS_ALLOW`. A fault still fires on an allowed
-  host; any other host is refused with a `403`.
+  host. A host that is not listed is refused with a `403`, except an AI
+  provider's: the proxy always opens that tunnel, and decrypts and governs
+  what goes through it.
 - **On a Linux host the proxy refuses the tunnel with a `407`.** There the
   sandbox reaches the proxy over the Docker bridge, and the proxy opens a
   tunnel for an address that is not this machine's only with an Intutic key,
