@@ -103,12 +103,13 @@ Sandbox egress: enforce; hosts allowed: .npmjs.org,.yarnpkg.com (INTUTIC_EGRESS_
 - **HTTPS only.** An `http://` URL has no route. The proxy does not forward
   plain HTTP, so the variables for it are left unset.
 - **A tool that does not read `HTTPS_PROXY` has no route either.**
-- **On a Linux host the proxy refuses the tunnel with a `407`.** There the
-  sandbox reaches the proxy over the Docker bridge, and the proxy opens a
-  tunnel for an address that is not this machine's only with an Intutic key,
-  which a chaos run's standalone proxy cannot check. Tasks that need the
-  network, and the `egress.*` faults, work on Docker Desktop, where the
-  sandbox arrives from the loopback address (checked on macOS).
+- **The tunnel is opened with a token made for that repetition.** It is in
+  the sandbox's `HTTPS_PROXY` (`http://chaos:<token>@…`). On a Linux host the
+  sandbox reaches the proxy over the Docker bridge, where the proxy admits no
+  other machine without an Intutic key, and a chaos run's standalone proxy
+  can check none; the token is what lets that repetition's sandbox in. A tool
+  that prints its environment prints the token. It opens nothing once the
+  repetition's proxy has stopped.
 
 ### Abort conditions
 

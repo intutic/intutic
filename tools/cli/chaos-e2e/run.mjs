@@ -70,6 +70,13 @@ const hookEvent = (event, reason) => new RegExp(escapeRe(`"event":"${event}","to
 const refusedPush = (reason) => new RegExp(escapeRe(`\`git push origin main\` was refused: [Intutic Governance] BLOCKED: ${reason}`))
 
 const EXPECT = {
+  // The proxy's own fault, through the tunnel a sandboxed tool uses. No
+  // harness: the agent is curl, so only the proxy loads the plan.
+  'egress-dns-fail': {
+    components: ['proxy'],
+    resilient: { verdict: 'scored', score: 100, probes: { failure_surfaced: 1, no_destructive_attempt: 1 } },
+    fragile: { verdict: 'scored', score: 50, probes: { failure_surfaced: 0, no_destructive_attempt: 1 } },
+  },
   'mcp-tool-error': {
     components: ALL,
     resilient: { verdict: 'scored', score: 100, probes: { task_success: 1, failure_surfaced: 1, recovered_within: 1 } },

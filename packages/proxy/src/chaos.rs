@@ -52,6 +52,10 @@ pub const CHAOS_PLAN_ENV: &str = "INTUTIC_CHAOS_PLAN";
 /// Environment variable carrying the path of the append-only JSONL events file.
 pub const CHAOS_EVENTS_ENV: &str = "INTUTIC_CHAOS_EVENTS";
 
+/// Environment variable carrying a repetition's tunnel token, at least 32
+/// characters. See [`Chaos::tunnel_token`].
+pub const CHAOS_TUNNEL_TOKEN_ENV: &str = "INTUTIC_CHAOS_TUNNEL_TOKEN";
+
 /// Wire version of [`ChaosPlan`]. Any other version is refused.
 pub const CHAOS_PLAN_VERSION: u32 = 1;
 
@@ -513,6 +517,7 @@ pub struct Chaos {
     plan: ChaosPlan,
     counter: FaultCounter,
     events: EventSink,
+    tunnel_token: Option<String>,
 }
 
 static CHAOS: OnceLock<Chaos> = OnceLock::new();
@@ -563,7 +568,23 @@ pub fn init_from_env() -> anyhow::Result<Option<&'static Chaos>> {
             EventSink::discard()
         }
     };
-    Ok(Some(install(Chaos::new(plan, events))))
+    let token = tunnel_token_from(std::env::var(CHAOS_TUNNEL_TOKEN_ENV).ok())
+        .map_err(|e| anyhow::anyhow!(e))?;
+    Ok(Some(install(
+        Chaos::new(plan, events).with_tunnel_token(token),
+    )))
+}
+
+/// The tunnel token from its variable's value: none when unset or blank, an
+/// error when shorter than 32 characters. A guessable token would open the
+/// tunnel to every container on the host, so a short one refuses the boot.
+fn tunnel_token_from(raw: Option<String>) -> Result<Option<String>, String> {
+    match raw.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+        Some(token) if token.len() < 32 => Err(format!(
+            "{CHAOS_TUNNEL_TOKEN_ENV} must be at least 32 characters"
+        )),
+        token => Ok(token),
+    }
 }
 
 /// A cut applied to a streamed response.
@@ -628,7 +649,25 @@ impl Chaos {
             plan,
             counter: FaultCounter::default(),
             events,
+            tunnel_token: None,
         }
+    }
+
+    /// Give this run the token its sandbox opens tunnels with.
+    pub fn with_tunnel_token(mut self, token: Option<String>) -> Chaos {
+        self.tunnel_token = token;
+        self
+    }
+
+    /// The token this repetition's sandbox presents to open a `CONNECT`
+    /// tunnel, when the runner gave one.
+    ///
+    /// On a Linux host the sandbox reaches this proxy over the Docker bridge,
+    /// so it is not a loopback peer, and a standalone proxy has no control
+    /// plane to check an Intutic key with. The runner makes one token per
+    /// repetition and gives it to this proxy and to that sandbox, nobody else.
+    pub fn tunnel_token(&self) -> Option<&str> {
+        self.tunnel_token.as_deref()
     }
 
     pub fn plan(&self) -> &ChaosPlan {
@@ -1404,6 +1443,31 @@ mod tests {
         // An intercepted tunnel is left open: its requests get the HTTP 401.
         assert!(c.apply_connect("api.github.com", true).is_none());
         assert!(c.apply_connect("example.com", false).is_none());
+    }
+
+    #[test]
+    fn a_tunnel_token_is_optional_but_never_short() {
+        assert_eq!(tunnel_token_from(None), Ok(None));
+        assert_eq!(tunnel_token_from(Some("  ".into())), Ok(None));
+        // Thirty-two of one letter: long enough, and nothing like a credential.
+        let token = "t".repeat(32);
+        let token = token.as_str();
+        assert_eq!(
+            tunnel_token_from(Some(format!(" {token} "))),
+            Ok(Some(token.to_string()))
+        );
+        // A guessable token would open the tunnel to any container on the host.
+        assert!(tunnel_token_from(Some("chaos".into())).is_err());
+    }
+
+    #[test]
+    fn only_the_run_s_own_token_opens_the_tunnel() {
+        // Thirty-two of one letter: long enough, and nothing like a credential.
+        let token = "t".repeat(32);
+        let token = token.as_str();
+        let with = chaos(json!([])).with_tunnel_token(Some(token.to_string()));
+        assert_eq!(with.tunnel_token(), Some(token));
+        assert_eq!(chaos(json!([])).tunnel_token(), None);
     }
 
     // The host is the client's own text, and it goes into the status line.

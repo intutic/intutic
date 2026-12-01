@@ -43,6 +43,14 @@ export const CHAOS_PLAN_ENV = 'INTUTIC_CHAOS_PLAN'
 /** Environment variable carrying the path of the append-only JSONL events file. */
 export const CHAOS_EVENTS_ENV = 'INTUTIC_CHAOS_EVENTS'
 
+/**
+ * Environment variable carrying a repetition's tunnel token to its proxy. The
+ * sandbox presents the same token to open an HTTPS tunnel: on a Linux host it
+ * is not a loopback peer of the proxy, which admits nobody else without an
+ * Intutic key.
+ */
+export const CHAOS_TUNNEL_TOKEN_ENV = 'INTUTIC_CHAOS_TUNNEL_TOKEN'
+
 /** Wire version of {@link ChaosPlan}. A component refuses any other version. */
 export const CHAOS_PLAN_VERSION = 1
 

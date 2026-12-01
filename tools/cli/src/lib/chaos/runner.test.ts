@@ -249,9 +249,17 @@ describe('runChaos', () => {
     await run(deps)
     expect(calls.sandbox).toHaveLength(8)
     for (const call of calls.sandbox) {
-      const proxy = `http://host.docker.internal:${41000 + call.plan.repetition}`
+      const rep = call.plan.repetition
+      // On a Linux host the sandbox is not a loopback peer of the proxy, so
+      // the tunnel is opened with a token the runner gave both for this
+      // repetition and no other.
+      const token = calls.proxyStarts[rep].env.INTUTIC_CHAOS_TUNNEL_TOKEN
+      expect(token).toMatch(/^[0-9a-f]{32}$/)
+      const proxy = `http://chaos:${token}@host.docker.internal:${41000 + rep}`
       expect(call.env.HTTPS_PROXY).toBe(proxy)
       expect(call.env.https_proxy).toBe(proxy)
+      // The gates and a nested `intutic` do not tunnel: no token for them.
+      expect(call.env.INTUTIC_PROXY_URL).toBe(`http://host.docker.internal:${41000 + rep}`)
       // The model call and the gates talk to the proxy, not through it, and
       // the sandbox's own loopback is not the host's.
       for (const direct of ['host.docker.internal', 'localhost', '127.0.0.1', '::1']) {
@@ -262,6 +270,7 @@ describe('runChaos', () => {
       expect(call.env).not.toHaveProperty('HTTP_PROXY')
       expect(call.env).not.toHaveProperty('http_proxy')
     }
+    expect(new Set(calls.proxyStarts.map((start) => start.env.INTUTIC_CHAOS_TUNNEL_TOKEN)).size).toBe(4)
   })
 
   it('passes the chaos env into the container by name only', () => {

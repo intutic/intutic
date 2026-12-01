@@ -48,10 +48,15 @@ pub enum ConnectAdmission {
 ///   key in `Proxy-Authorization` (`Bearer vk_…`, or Basic with the key as
 ///   user name or password), which the caller then authenticates as a gateway
 ///   request is.
+/// - A chaos repetition's own sandbox, which is another machine to a proxy on
+///   a Linux host: allowed when it presents `run_token`, the token the runner
+///   gave this proxy and that sandbox ([`crate::chaos::Chaos::tunnel_token`]).
+///   `None` outside a chaos run, so nothing but an Intutic key is accepted.
 pub fn connect_admission(
     peer: Option<std::net::IpAddr>,
     listener_open: bool,
     proxy_authorization: Option<&str>,
+    run_token: Option<&str>,
 ) -> ConnectAdmission {
     let Some(peer) = peer else {
         return ConnectAdmission::Refuse(StatusCode::FORBIDDEN, "peer address unknown");
@@ -65,7 +70,20 @@ pub fn connect_admission(
             "CONNECT is accepted only from this machine",
         );
     }
-    match proxy_authorization.and_then(proxy_virtual_key) {
+    let presented = proxy_authorization
+        .map(proxy_credentials)
+        .unwrap_or_default();
+    if let Some(token) = run_token {
+        let matches =
+            |c: &String| crate::store::valkey::constant_time_eq(c.as_bytes(), token.as_bytes());
+        if presented.iter().any(matches) {
+            return ConnectAdmission::Allow;
+        }
+    }
+    let key = presented
+        .iter()
+        .find_map(|c| RequestCredential::classify(c).virtual_key().cloned());
+    match key {
         Some(key) => ConnectAdmission::Authenticate(key),
         None => ConnectAdmission::Refuse(
             StatusCode::PROXY_AUTHENTICATION_REQUIRED,
@@ -74,28 +92,27 @@ pub fn connect_admission(
     }
 }
 
-/// The virtual key in a `Proxy-Authorization` value: `Bearer vk_…`, or `Basic`
-/// credentials whose user name or password is the key (what a client builds
-/// from a proxy URL such as `http://vk_…@host:4000`).
-fn proxy_virtual_key(header: &str) -> Option<VirtualKey> {
+/// The credentials in a `Proxy-Authorization` value: the token of `Bearer …`,
+/// or the user name and password of `Basic` (what a client builds from a
+/// proxy URL such as `http://vk_…@host:4000`). Empty for anything else.
+fn proxy_credentials(header: &str) -> Vec<String> {
     use base64::Engine;
-    let (scheme, value) = header.trim().split_once(' ')?;
-    let value = value.trim();
-    let candidates: Vec<String> = if scheme.eq_ignore_ascii_case("bearer") {
-        vec![value.to_string()]
-    } else if scheme.eq_ignore_ascii_case("basic") {
-        let decoded = base64::engine::general_purpose::STANDARD
-            .decode(value)
-            .ok()?;
-        let text = String::from_utf8(decoded).ok()?;
-        let (user, pass) = text.split_once(':').unwrap_or((text.as_str(), ""));
-        vec![user.to_string(), pass.to_string()]
-    } else {
-        return None;
+    let Some((scheme, value)) = header.trim().split_once(' ') else {
+        return Vec::new();
     };
-    candidates
-        .iter()
-        .find_map(|c| RequestCredential::classify(c).virtual_key().cloned())
+    let value = value.trim();
+    if scheme.eq_ignore_ascii_case("bearer") {
+        return vec![value.to_string()];
+    }
+    if !scheme.eq_ignore_ascii_case("basic") {
+        return Vec::new();
+    }
+    let decoded = base64::engine::general_purpose::STANDARD.decode(value);
+    let Some(text) = decoded.ok().and_then(|bytes| String::from_utf8(bytes).ok()) else {
+        return Vec::new();
+    };
+    let (user, pass) = text.split_once(':').unwrap_or((text.as_str(), ""));
+    vec![user.to_string(), pass.to_string()]
 }
 
 /// Apply [`connect_admission`] to a `CONNECT`, authenticating its key when it
@@ -135,7 +152,8 @@ async fn admit(
                 .unwrap(),
         )
     };
-    match connect_admission(peer, listener_open(), auth) {
+    let run_token = crate::chaos::active().and_then(|chaos| chaos.tunnel_token());
+    match connect_admission(peer, listener_open(), auth, run_token) {
         ConnectAdmission::Allow => None,
         ConnectAdmission::Refuse(status, msg) => refuse(status, msg),
         ConnectAdmission::Authenticate(key) => match authenticate_virtual_key(state, &key).await {
@@ -390,11 +408,11 @@ mod tests {
     fn connect_from_this_machine_is_allowed() {
         for peer in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
             assert_eq!(
-                connect_admission(ip(peer), false, None),
+                connect_admission(ip(peer), false, None, None),
                 ConnectAdmission::Allow
             );
             assert_eq!(
-                connect_admission(ip(peer), true, None),
+                connect_admission(ip(peer), true, None, None),
                 ConnectAdmission::Allow
             );
         }
@@ -403,19 +421,29 @@ mod tests {
     #[test]
     fn connect_from_the_network_is_refused_on_a_listener_not_opened() {
         let bearer = format!("Bearer {}", vk());
-        let status = refused_with(connect_admission(ip("192.168.1.42"), false, Some(&bearer)));
+        let status = refused_with(connect_admission(
+            ip("192.168.1.42"),
+            false,
+            Some(&bearer),
+            None,
+        ));
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
     #[test]
     fn connect_from_the_network_without_a_key_is_refused_on_an_opened_listener() {
         assert_eq!(
-            refused_with(connect_admission(ip("10.0.0.5"), true, None)),
+            refused_with(connect_admission(ip("10.0.0.5"), true, None, None)),
             StatusCode::PROXY_AUTHENTICATION_REQUIRED
         );
         let provider = ["Bearer sk-ant-", "api03-", "fixture"].concat();
         assert_eq!(
-            refused_with(connect_admission(ip("10.0.0.5"), true, Some(&provider))),
+            refused_with(connect_admission(
+                ip("10.0.0.5"),
+                true,
+                Some(&provider),
+                None
+            )),
             StatusCode::PROXY_AUTHENTICATION_REQUIRED
         );
     }
@@ -432,17 +460,78 @@ mod tests {
             base64::engine::general_purpose::STANDARD.encode(format!("me:{}", vk()))
         );
         for header in [bearer, basic_user, basic_pass] {
-            match connect_admission(ip("10.0.0.5"), true, Some(&header)) {
+            match connect_admission(ip("10.0.0.5"), true, Some(&header), None) {
                 ConnectAdmission::Authenticate(key) => assert_eq!(key.as_str(), vk()),
                 other => panic!("{header}: expected Authenticate, got {other:?}"),
             }
         }
     }
 
+    // On a Linux host a chaos repetition's sandbox reaches its proxy over the
+    // Docker bridge, so it is not a loopback peer, and a standalone proxy has
+    // nothing to check an Intutic key against. The runner gives the proxy and
+    // the sandbox one token for that repetition.
+    #[test]
+    fn a_chaos_run_admits_its_own_sandbox_by_the_run_token() {
+        // Thirty-two of one letter: long enough, and nothing like a credential.
+        let token = "t".repeat(32);
+        let token = token.as_str();
+        let basic = |user: &str, pass: &str| {
+            format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"))
+            )
+        };
+        let sandbox = ip("172.17.0.2");
+        assert_eq!(
+            connect_admission(sandbox, true, Some(&basic("chaos", token)), Some(token)),
+            ConnectAdmission::Allow
+        );
+
+        // Another token, none at all, or a token when no chaos run is active.
+        // The same length, one character off.
+        let other = format!("{}X", &token[..31]);
+        let other = other.as_str();
+        for (auth, run_token) in [
+            (Some(basic("chaos", other)), Some(token)),
+            (None, Some(token)),
+            (Some(basic("chaos", token)), None),
+        ] {
+            assert_eq!(
+                refused_with(connect_admission(sandbox, true, auth.as_deref(), run_token)),
+                StatusCode::PROXY_AUTHENTICATION_REQUIRED
+            );
+        }
+        // And never on a listener that was not opened to other machines.
+        assert_eq!(
+            refused_with(connect_admission(
+                sandbox,
+                false,
+                Some(&basic("chaos", token)),
+                Some(token)
+            )),
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    #[test]
+    fn a_run_token_does_not_stop_an_intutic_key_from_being_checked() {
+        let bearer = format!("Bearer {}", vk());
+        match connect_admission(
+            ip("10.0.0.5"),
+            true,
+            Some(&bearer),
+            Some("t".repeat(32).as_str()),
+        ) {
+            ConnectAdmission::Authenticate(key) => assert_eq!(key.as_str(), vk()),
+            other => panic!("expected Authenticate, got {other:?}"),
+        }
+    }
+
     #[test]
     fn connect_with_no_known_peer_is_refused() {
         assert_eq!(
-            refused_with(connect_admission(None, true, None)),
+            refused_with(connect_admission(None, true, None, None)),
             StatusCode::FORBIDDEN
         );
     }

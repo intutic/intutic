@@ -89,7 +89,7 @@ pub(crate) fn scopes_allow_traffic(entry: &serde_json::Value) -> bool {
 /// matters: `==` on `&[u8]` may stop at the first differing byte, and this
 /// comparison sits on the request path where an attacker controls one side and
 /// can time it.
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }

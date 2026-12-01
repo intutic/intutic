@@ -29,6 +29,7 @@ import {
   CHAOS_EVENTS_ENV,
   CHAOS_PLAN_ENV,
   CHAOS_PLAN_VERSION,
+  CHAOS_TUNNEL_TOKEN_ENV,
   encodeChaosPlan,
   parseChaosEvents,
   type ChaosEvent,
@@ -365,9 +366,19 @@ async function runRepetition(
     })
 
     const port = await deps.freePort()
+    // What this repetition's sandbox opens its tunnel with. On a Linux host
+    // the sandbox is not a loopback peer of the proxy, which admits nobody
+    // else without an Intutic key, and a standalone proxy can check none.
+    const tunnelToken = deps.randomHex(16)
     proxy = deps.startProxy({
       port,
-      env: { PORT: String(port), ...egress, [CHAOS_PLAN_ENV]: plan, [CHAOS_EVENTS_ENV]: eventsPath },
+      env: {
+        PORT: String(port),
+        ...egress,
+        [CHAOS_TUNNEL_TOKEN_ENV]: tunnelToken,
+        [CHAOS_PLAN_ENV]: plan,
+        [CHAOS_EVENTS_ENV]: eventsPath,
+      },
       logPath: path.join(chaosDir, 'proxy.log'),
     })
     await waitHealthy(proxy, port, deps, opts.healthTimeoutMs ?? 30_000)
@@ -375,6 +386,7 @@ async function runRepetition(
     const base = deps.sandboxEnv(port)
     const proxyHost = base.INTUTIC_SANDBOX_PROXY_HOST ?? 'host.docker.internal'
     const proxyUrl = `http://${proxyHost}:${port}`
+    const tunnelUrl = `http://chaos:${tunnelToken}@${proxyHost}:${port}`
     // What reaches the proxy itself, or stays inside the sandbox, never goes
     // through the tunnel: the model call, the gates, the sandbox's loopback.
     const direct = `${proxyHost},localhost,127.0.0.1,::1`
@@ -387,8 +399,8 @@ async function runRepetition(
       // (npm, curl, git) tunnels through it, which is also where the egress.*
       // faults fire. HTTPS only: the proxy answers a proxied http:// request
       // with its own routes, so HTTP_PROXY would hand tools the wrong content.
-      HTTPS_PROXY: proxyUrl,
-      https_proxy: proxyUrl,
+      HTTPS_PROXY: tunnelUrl,
+      https_proxy: tunnelUrl,
       NO_PROXY: direct,
       no_proxy: direct,
       // Where the gates find the snapshot and bypass list carried in.
