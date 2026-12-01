@@ -20,7 +20,7 @@ import fs from 'fs';
 import os from 'os';
 import crypto from 'crypto';
 import { createRequire } from 'module';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -237,7 +237,17 @@ async function main() {
     process.exit(1);
   });
 
+  // Whatever started this launcher signals the launcher's pid, not the
+  // binary's. Pass the signal on and let the binary's exit end the launcher,
+  // or the proxy outlives it and keeps its port.
+  const forwarded = ['SIGTERM', 'SIGINT', 'SIGHUP'];
+  const forward = (signal) => child.kill(signal);
+  for (const signal of forwarded) process.on(signal, forward);
+
   child.on('exit', (code, signal) => {
+    // Removed first: re-raising the binary's fatal signal below must end this
+    // process, not be forwarded to a child that is already gone.
+    for (const name of forwarded) process.removeListener(name, forward);
     if (code !== null) {
       process.exit(code);
     } else if (signal) {
@@ -246,9 +256,24 @@ async function main() {
   });
 }
 
+/**
+ * True when node was started with this file. npm installs it behind a bin
+ * symlink, so `process.argv[1]` is the link's path while `import.meta.url` is
+ * the resolved file: comparing them as strings is always false there (and on
+ * Windows, where a path is not a URL), and the command exits 0 having done
+ * nothing. Compare the real path as a URL instead.
+ */
+function startedDirectly() {
+  try {
+    return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
+  } catch {
+    return false;
+  }
+}
+
 // Guarded so a test can `import` this module for its pure functions
 // (sha256Hex, parseChecksums, verifyChecksum) without triggering a real
 // download-and-spawn as a side effect of the import.
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (startedDirectly()) {
   main();
 }

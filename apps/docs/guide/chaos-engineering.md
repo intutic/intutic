@@ -35,9 +35,11 @@ intutic chaos run registry-down.yaml --sandbox-image my-agent-sandbox
   its own provider keys: `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from your
   shell are passed into the sandbox by name, and each repetition's standalone
   proxy forwards them upstream. Your Intutic login is never used for a run.
-- **Each repetition starts from the same commit.** The run requires a clean
-  git working tree and gives every repetition a fresh worktree of `HEAD`, so
-  uncommitted changes would reach none of them.
+- **Each repetition starts from the same commit.** The run refuses when a
+  tracked file has uncommitted changes, and gives every repetition a fresh
+  worktree of `HEAD`, so those changes would reach none of them. Untracked
+  files do not refuse a run. Apart from the gates the runner carries in (see
+  [Bring your agent](#bring-your-agent)), they are not in the worktree either.
 
 ## How a run works
 

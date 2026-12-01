@@ -7,6 +7,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { sha256Hex, parseChecksums, verifyChecksum, resolveAssetName } from './proxy.js';
 
 function realSha256Hex(buffer) {
@@ -107,3 +112,93 @@ for (const [platform, arch] of UNSUPPORTED_PLATFORMS) {
 test('resolveAssetName defaults to the real process.platform/process.arch when called with no arguments', () => {
   assert.equal(resolveAssetName(), resolveAssetName(process.platform, process.arch));
 });
+
+// npm installs the launcher behind a bin symlink (bin/intutic-proxy ->
+// ../lib/node_modules/@intutic/proxy/bin/proxy.js). Started that way,
+// process.argv[1] is the link's path and import.meta.url the resolved file, so
+// a guard that compares the two as strings never runs main(): the command
+// exits 0 having done nothing. The fake binary is a shell script, hence the skip.
+/**
+ * A copy of the launcher in a throwaway package with `binary` beside it, and a
+ * symlink to that copy the way npm links a bin. The copy finds the fake binary
+ * beside itself first, never a locally built one or a real cache.
+ */
+function launcherBehindSymlink(t, binary) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'intutic-proxy-launcher-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const bin = path.join(tmp, 'pkg', 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'pkg', 'package.json'), JSON.stringify({ type: 'module', version: '0.0.0-test' }));
+  fs.copyFileSync(fileURLToPath(new URL('./proxy.js', import.meta.url)), path.join(bin, 'proxy.js'));
+  fs.writeFileSync(path.join(bin, 'intutic-proxy'), binary, { mode: 0o755 });
+
+  const link = path.join(tmp, 'intutic-proxy');
+  fs.symlinkSync(path.join(bin, 'proxy.js'), link);
+  const home = path.join(tmp, 'home');
+  fs.mkdirSync(home);
+  return { tmp, link, home };
+}
+
+test('runs the binary when started through a symlink, as npm installs it', { skip: process.platform === 'win32' }, (t) => {
+  const { link, home } = launcherBehindSymlink(t, '#!/bin/sh\necho "fake-proxy $*"\n');
+
+  const run = spawnSync(process.execPath, [link, 'ping'], {
+    encoding: 'utf8',
+    env: { ...process.env, HOME: home },
+    timeout: 20_000,
+  });
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout.trim(), 'fake-proxy ping');
+});
+
+// Whatever started the launcher (the chaos runner's stop(), `intutic start`, a
+// service manager) signals the launcher's pid, not the binary's. A launcher
+// that dies on the signal without passing it on leaves the proxy running,
+// holding its port and its log file.
+test(
+  'passes SIGTERM on to the binary and exits only after the binary has',
+  { skip: process.platform === 'win32', timeout: 20_000 },
+  async (t) => {
+    const { tmp, link, home } = launcherBehindSymlink(
+      t,
+      [
+        '#!/bin/sh',
+        'echo $$ > "$PID_FILE"',
+        'trap \'echo stopped > "$STOPPED_FILE"; exit 0\' TERM',
+        'echo ready',
+        'while :; do sleep 0.1; done',
+        '',
+      ].join('\n'),
+    );
+    const pidFile = path.join(tmp, 'binary.pid');
+    const stoppedFile = path.join(tmp, 'binary.stopped');
+
+    const launcher = spawn(process.execPath, [link], {
+      env: { ...process.env, HOME: home, PID_FILE: pidFile, STOPPED_FILE: stoppedFile },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    const exited = new Promise((resolve) => launcher.once('exit', (code, signal) => resolve({ code, signal })));
+
+    // "ready" is the binary's own line, arriving through the stdio it inherits.
+    const ready = await Promise.race([new Promise((resolve) => launcher.stdout.once('data', () => resolve(true))), exited.then(() => false)]);
+    assert.ok(ready, 'the launcher exited before the binary was ready');
+    const binaryPid = Number(fs.readFileSync(pidFile, 'utf8'));
+    // If the launcher leaves the binary behind, this test must not.
+    t.after(() => {
+      try {
+        process.kill(binaryPid, 'SIGKILL');
+      } catch {
+        // already gone
+      }
+    });
+
+    launcher.kill('SIGTERM');
+    const outcome = await exited;
+
+    assert.ok(fs.existsSync(stoppedFile), 'the binary never received SIGTERM');
+    assert.throws(() => process.kill(binaryPid, 0), { code: 'ESRCH' }, 'the binary is still running after the launcher exited');
+    assert.deepEqual(outcome, { code: 0, signal: null });
+  },
+);

@@ -252,6 +252,19 @@ describe('runChaos', () => {
     expect(calls.worktreeAdds).toEqual([])
   })
 
+  it('runs when the only changes are untracked files, as `intutic gates install` leaves them', async () => {
+    const { deps, calls } = fakeDeps({ status: '?? .agents/\n?? .claude/\n?? .intutic/\n' })
+    const report = await run(deps)
+    expect(calls.readied).toBe(1)
+    expect(report.repetitions.length).toBeGreaterThan(0)
+  })
+
+  it('still refuses a modified tracked file beside untracked ones', async () => {
+    const { deps, calls } = fakeDeps({ status: '?? .intutic/\n M src/a.ts\n' })
+    await expect(run(deps)).rejects.toBeInstanceOf(ChaosRefusal)
+    expect(calls.readied).toBe(0)
+  })
+
   it('refuses when the sandbox is unavailable, before any repetition', async () => {
     const { deps, calls } = fakeDeps()
     deps.readySandbox = async () => {
