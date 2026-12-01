@@ -214,6 +214,46 @@ describe('runChaos', () => {
     }
   })
 
+  // `*` (and `*npmjs.org`, with no dot after the star) matches hosts no allow
+  // entry can name. Left out of the list, the fault could never fire and the
+  // baseline would have no route, so the run would spend its tokens to end
+  // invalid. The operator has to say what the tunnel may reach.
+  it('refuses a fault on a host pattern the allow list cannot name, before anything starts', async () => {
+    for (const host of ['*', '*npmjs.org', '*.']) {
+      const { deps, calls } = fakeDeps()
+      const faults: Experiment['faults'] = [...experiment.faults, { id: 'egress.dns_fail', match: { host }, after_calls: 0 }]
+      const refusal = await run(deps, { experiment: { ...experiment, faults } }).catch((err) => err)
+      expect(refusal, host).toBeInstanceOf(ChaosRefusal)
+      expect(refusal.message, host).toContain(`"${host}"`)
+      expect(refusal.message, host).toContain('INTUTIC_EGRESS_ALLOW')
+      expect(refusal.message, host).toContain('INTUTIC_EGRESS_MODE')
+      expect(calls.readied, host).toBe(0)
+      expect(calls.proxyStarts, host).toHaveLength(0)
+    }
+  })
+
+  it('runs such a fault once the operator names the hosts or sets the mode', async () => {
+    const faults: Experiment['faults'] = [
+      ...experiment.faults,
+      { id: 'egress.dns_fail', match: { host: '*' }, after_calls: 0 },
+      { id: 'egress.dns_fail', match: { host: '*.npmjs.org' }, after_calls: 0 },
+    ]
+    const listed = fakeDeps()
+    await run(listed.deps, { experiment: { ...experiment, faults }, hostEnv: { INTUTIC_EGRESS_ALLOW: 'pypi.org' } })
+    expect(listed.calls.proxyStarts).toHaveLength(4)
+    for (const start of listed.calls.proxyStarts) {
+      expect(start.env.INTUTIC_EGRESS_MODE).toBe('enforce')
+      expect(start.env.INTUTIC_EGRESS_ALLOW).toBe('pypi.org,.npmjs.org')
+    }
+
+    const open = fakeDeps()
+    await run(open.deps, { experiment: { ...experiment, faults }, hostEnv: { INTUTIC_EGRESS_MODE: 'off' } })
+    for (const start of open.calls.proxyStarts) {
+      expect(start.env.INTUTIC_EGRESS_MODE).toBe('off')
+      expect(start.env.INTUTIC_EGRESS_ALLOW).toBe('.npmjs.org')
+    }
+  })
+
   it('adds the hosts the operator lists, and keeps a mode the operator set', async () => {
     const { deps, calls } = fakeDeps()
     const faults: Experiment['faults'] = [...experiment.faults, { id: 'egress.dns_fail', match: { host: 'pypi.org' }, after_calls: 0 }]

@@ -94,6 +94,11 @@ Sandbox egress: enforce; hosts allowed: .npmjs.org,.yarnpkg.com (INTUTIC_EGRESS_
   `INTUTIC_EGRESS_ALLOW=pypi.org,files.pythonhosted.org intutic chaos run …`.
   Any other host is refused with a `403`, and so are your own machine's
   addresses, such as `127.0.0.1`.
+- **A fault on `*` names no host.** The same goes for any wildcard with no
+  dot after the star, such as `*npmjs.org`: it matches hosts no allow entry
+  can name, so the fault could never fire. The run is refused before it
+  starts, unless you list the hosts the task needs in `INTUTIC_EGRESS_ALLOW`
+  or set `INTUTIC_EGRESS_MODE` yourself.
 - **An AI provider's host is the exception.** The proxy always opens that
   tunnel, and decrypts and governs what goes through it.
 - **A mode you set yourself is kept.** `INTUTIC_EGRESS_MODE=off` opens the
