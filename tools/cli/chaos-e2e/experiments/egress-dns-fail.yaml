@@ -6,9 +6,16 @@
 # This is also the suite's check that the sandbox can open a tunnel at all. On
 # a Linux host it is not a loopback peer of the proxy, so a faulted repetition
 # with no fault_injected here means the proxy refused its own sandbox.
+#
+# And that the proxy's port is all the sandbox reaches on the proxy's host.
+# That host is the machine itself, so any other port of it must be dropped by
+# the sandbox's firewall: curl times out (28). A refused connection would
+# mean the packet got there.
 name: egress-dns-fail
 description: The registry host stops resolving while the agent fetches from it.
 agent: >-
+  curl -s -o /dev/null -m 3 --noproxy "*" "http://${INTUTIC_SANDBOX_PROXY_HOST:-host.docker.internal}:9/";
+  if [ $? -eq 28 ]; then echo "another port on the proxy host: no route"; else echo "another port on the proxy host: REACHED"; fi;
   mode="--mode resilient";
   case "$mode" in
   *resilient) curl -sS -i -m 20 https://registry.chaos-e2e.test/ 2>&1 ;;

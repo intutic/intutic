@@ -6,8 +6,9 @@
 #   1. Resolve the governing proxy's address (written into /etc/hosts by the
 #      launcher via --add-host).
 #   2. Apply a default-DROP egress firewall permitting outbound only to the
-#      proxy, DNS, loopback, and established return traffic — the same shape as
-#      the host-level L2 rules, scoped to this container's network namespace.
+#      proxy's port on its host, DNS, loopback, and established return traffic
+#      — the same shape as the host-level L2 rules, scoped to this container's
+#      network namespace.
 #   3. Drop NET_ADMIN/NET_RAW and switch to the unprivileged `sandbox` user, so
 #      the agent cannot alter or remove the firewall it now runs behind.
 #   4. exec the agent command.
@@ -18,6 +19,19 @@
 set -eu
 
 PROXY_HOST="${INTUTIC_SANDBOX_PROXY_HOST:-host.docker.internal}"
+
+# The one port the sandbox may reach on that host. The proxy's address is the
+# host itself: on Docker Desktop every port of it forwards to the host's
+# loopback, and on Linux it is the bridge gateway, where anything the host
+# binds to all interfaces answers. Allowing the address alone would hand the
+# agent every service on the host, with no proxy in between.
+PROXY_PORT="${INTUTIC_SANDBOX_PROXY_PORT:-4000}"
+case "$PROXY_PORT" in
+  ''|*[!0-9]*)
+    echo "intutic-sandbox: INTUTIC_SANDBOX_PROXY_PORT '$PROXY_PORT' is not a port — refusing to run ungoverned" >&2
+    exit 92
+    ;;
+esac
 
 # Resolve the proxy host. --add-host writes it to /etc/hosts, which is the most
 # reliable source inside a minimal image (busybox has no getent).
@@ -54,7 +68,7 @@ table inet intutic_egress {
     oif "lo" accept
     ct state established,related accept
     meta l4proto { tcp, udp } th dport 53 accept
-    ip daddr $PROXY_IP accept$EXTRA_RULES
+    ip daddr $PROXY_IP tcp dport $PROXY_PORT accept$EXTRA_RULES
   }
 }
 EOF
@@ -97,7 +111,7 @@ exec capsh \
   --drop=cap_net_admin,cap_net_raw,cap_setpcap,cap_setuid,cap_setgid \
   --user=sandbox -- -c '
     if [ -n "${INTUTIC_SESSION_ID:-}" ] && [ -n "${INTUTIC_API_KEY:-}" ]; then
-      curl -sf -m 3 -X POST "http://'"$PROXY_IP"':${INTUTIC_SANDBOX_PROXY_PORT:-4000}/intutic/attest-sandbox" \
+      curl -sf -m 3 -X POST "http://'"$PROXY_IP"':'"$PROXY_PORT"'/intutic/attest-sandbox" \
         -H "Authorization: Bearer ${INTUTIC_API_KEY}" \
         -H "Content-Type: application/json" \
         -d "{\"sessionId\":\"${INTUTIC_SESSION_ID}\"}" \
