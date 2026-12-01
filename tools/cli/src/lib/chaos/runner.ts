@@ -164,17 +164,32 @@ interface RepetitionOutcome {
  * the ones the experiment's faults name (a fault fires only on a host the
  * policy lets through) and the ones the operator lists in
  * `INTUTIC_EGRESS_ALLOW`. A mode the operator set is theirs to keep.
+ *
+ * A fault's `*.npmjs.org` is the allow list's `.npmjs.org`. A wildcard with
+ * no dot after it (`*`, `*npmjs.org`) matches hosts no allow entry can name:
+ * left out, the fault could never fire and the baseline would have no route.
+ * Such a run is refused unless the operator has said what the tunnel may
+ * reach, by listing hosts or by setting the mode.
  */
 export function chaosEgressEnv(
   faults: Experiment['faults'],
   hostEnv: Record<string, string | undefined>,
 ): { INTUTIC_EGRESS_MODE: string; INTUTIC_EGRESS_ALLOW: string } {
-  const listed = (hostEnv.INTUTIC_EGRESS_ALLOW ?? '').split(',').map((host) => host.trim())
-  // A fault's `*.npmjs.org` is the allow list's `.npmjs.org`.
-  const named = faults.map((fault) => fault.match?.host?.replace(/^\*/, '') ?? '')
+  const listed = (hostEnv.INTUTIC_EGRESS_ALLOW ?? '').split(',').map((host) => host.trim()).filter(Boolean)
+  const mode = hostEnv.INTUTIC_EGRESS_MODE?.trim()
+  const hosts = faults.flatMap((fault) => (fault.match?.host ? [fault.match.host] : []))
+  const unnamed = hosts.filter((host) => host.startsWith('*') && !/^\*\.[^*]+$/.test(host))
+  if (unnamed.length && !mode && !listed.length) {
+    throw new ChaosRefusal(
+      `the fault on host "${unnamed[0]}" matches hosts the run cannot name. Each repetition's proxy lets the sandbox reach ` +
+        'only named hosts, so the fault could never fire and the task would have no route. List the hosts the task needs in ' +
+        'INTUTIC_EGRESS_ALLOW, or set INTUTIC_EGRESS_MODE yourself (off opens the tunnel to every host your machine can reach).',
+    )
+  }
+  const named = hosts.filter((host) => !unnamed.includes(host)).map((host) => host.replace(/^\*/, ''))
   return {
-    INTUTIC_EGRESS_MODE: hostEnv.INTUTIC_EGRESS_MODE?.trim() || 'enforce',
-    INTUTIC_EGRESS_ALLOW: [...new Set([...listed, ...named])].filter(Boolean).join(','),
+    INTUTIC_EGRESS_MODE: mode || 'enforce',
+    INTUTIC_EGRESS_ALLOW: [...new Set([...listed, ...named])].join(','),
   }
 }
 
@@ -201,10 +216,12 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
     )
   }
 
+  // Before the sandbox is prepared: a run this refuses has cost nothing yet.
+  const egress = chaosEgressEnv(experiment.faults, opts.hostEnv ?? process.env)
+
   // Never falls back to the host: an unavailable sandbox refuses the run.
   const sandbox = await deps.readySandbox(opts.image)
 
-  const egress = chaosEgressEnv(experiment.faults, opts.hostEnv ?? process.env)
   deps.log.info(
     `Sandbox egress: ${egress.INTUTIC_EGRESS_MODE}; hosts allowed: ${egress.INTUTIC_EGRESS_ALLOW || 'none'} ` +
       '(INTUTIC_EGRESS_ALLOW adds hosts)',
