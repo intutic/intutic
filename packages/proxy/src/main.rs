@@ -783,6 +783,14 @@ async fn main() -> anyhow::Result<()> {
     let mut servers = tokio::task::JoinSet::new();
     for ip in ips {
         let addr = SocketAddr::new(ip, port);
+        // Not a port something answers on already: see `listen::is_answered`.
+        // Every harness on this machine sends its model calls here.
+        if listen::is_answered(addr).await {
+            anyhow::bail!(
+                "PORT: something already answers on {addr}. Stop it, or give the proxy \
+                 another port"
+            );
+        }
         let listener = tokio::net::TcpListener::bind(addr).await?;
         listen::serving(listener.local_addr()?.port());
         tracing::info!("Listening on {}", addr);

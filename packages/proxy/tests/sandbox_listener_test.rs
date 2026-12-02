@@ -344,6 +344,24 @@ async fn the_built_proxy_serves_sandboxes_on_their_own_port() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// How the built proxy ended, and what it said on stderr; `None` while it is
+/// still running a minute on.
+async fn ended(
+    running: &mut Running,
+    home: &std::path::Path,
+) -> (Option<std::process::ExitStatus>, String) {
+    let mut exit = None;
+    for _ in 0..240 {
+        exit = running.0.try_wait().unwrap();
+        if exit.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let said = std::fs::read_to_string(home.join("err.log")).unwrap_or_default();
+    (exit, said)
+}
+
 /// macOS lets a second program listen on 127.0.0.1 of a port another holds on
 /// every interface, and then hands it that program's loopback connections.
 /// Linux refuses the bind. Either way the proxy stops and says why.
@@ -354,18 +372,27 @@ async fn the_built_proxy_does_not_take_a_sandbox_port_another_program_answers_on
     let (mut running, home) =
         built_proxy("sandbox-taken", free_port(), &format!("127.0.0.1:{taken}"));
 
-    let mut exit = None;
-    for _ in 0..240 {
-        exit = running.0.try_wait().unwrap();
-        if exit.is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-    let said = std::fs::read_to_string(home.join("err.log")).unwrap_or_default();
+    let (exit, said) = ended(&mut running, &home).await;
     let exit = exit.expect("the proxy went on to serve on a port another program holds");
     assert!(!exit.success(), "{exit}");
     assert!(said.contains("INTUTIC_SANDBOX_LISTEN"), "{said}");
+
+    drop(holder);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The same for the proxy's own port: every harness on this machine sends its
+/// model calls there, and they would stop reaching the program that had it.
+#[tokio::test]
+async fn the_built_proxy_does_not_take_its_own_port_from_another_program() {
+    let holder = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let taken = holder.local_addr().unwrap().port();
+    let (mut running, home) = built_proxy("own-taken", taken, "127.0.0.1:0");
+
+    let (exit, said) = ended(&mut running, &home).await;
+    let exit = exit.expect("the proxy went on to serve on a port another program holds");
+    assert!(!exit.success(), "{exit}");
+    assert!(said.contains("already answers"), "{said}");
 
     drop(holder);
     let _ = std::fs::remove_dir_all(&home);
