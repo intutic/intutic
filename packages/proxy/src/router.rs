@@ -605,8 +605,6 @@ mod attest_sandbox_tests {
         }
     }
 
-    /// From another machine, attestation needs a listener opened to its
-    /// network (a Linux sandbox's bridge); a loopback-only proxy refuses it.
     /// The id becomes a path segment of the control plane's URL, and its
     /// sender is the sandboxed agent.
     #[cfg(feature = "control-plane")]
@@ -640,6 +638,8 @@ mod attest_sandbox_tests {
         );
     }
 
+    /// From another machine, attestation needs a listener opened to its
+    /// network (a Linux sandbox's bridge); a loopback-only proxy refuses it.
     #[cfg(feature = "control-plane")]
     #[test]
     fn refuses_a_network_peer_unless_the_listener_was_opened_to_it() {

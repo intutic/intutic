@@ -264,14 +264,20 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
         }
         EgressDecision::Deny => {
             record_denied();
+            // A sandbox is refused in every mode, so its line does not name one.
+            let why = if sandbox {
+                "Egress: sandbox connection denied — host not on the allow list a sandbox is held to in every mode"
+            } else {
+                "Egress ENFORCE: connection denied — host not on the allow policy"
+            };
             tracing::warn!(
                 action = "egress_denied",
                 host = %host,
                 port = %port,
                 sandbox,
-                "Egress ENFORCE: connection denied — host not on the allow policy"
+                "{why}"
             );
-            return forbidden(&host);
+            return forbidden(&host, sandbox);
         }
     }
 
@@ -314,14 +320,16 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
                 return bad_gateway(&format!("could not resolve host {host}"));
             }
             record_denied();
+            let own_port = resolved.iter().any(is_own_listener);
             tracing::warn!(
                 action = "egress_denied_local",
                 host = %host,
                 port = %port,
                 remote,
+                own_port,
                 "Egress: tunnel refused — the target is this machine, its link, or a private network a remote client may not reach"
             );
-            return forbidden_local(&host);
+            return forbidden_local(&host, own_port);
         }
         addrs
     };
@@ -466,12 +474,6 @@ fn bad_gateway(msg: &str) -> Response<Body> {
         .unwrap()
 }
 
-/// Refuse a CONNECT whose target the egress policy denies. 403 rather than a
-/// silent tunnel close, so the client sees a governance decision, not a network
-/// error it might retry around.
-/// What a passthrough tunnel may reach: the egress policy, and whether the
-/// client is on another machine. One value for the check made before the
-/// lookup and the one made after it, so the two cannot be asked differently.
 /// Whether a `CONNECT` is held to the rules for a client on another machine:
 /// one that arrived on the sandbox listener, any client of a chaos run's
 /// proxy, and a peer that is not a program on this machine.
@@ -479,6 +481,17 @@ fn is_remote_client(sandbox: bool, chaos: bool, peer: Option<std::net::SocketAdd
     sandbox || chaos || peer.is_some_and(|peer| !is_local_client(peer))
 }
 
+/// Whether `addr` is one of this proxy's listeners on this machine. Never a
+/// tunnel's target, listed or not: a request that comes back in through a
+/// tunnel arrives from loopback, as a program on this machine, whoever sent
+/// it.
+fn is_own_listener(addr: &std::net::SocketAddr) -> bool {
+    crate::listen::is_own_port(addr.port()) && crate::egress_policy::is_local_address(addr.ip())
+}
+
+/// What a passthrough tunnel may reach: the egress policy, and whether the
+/// client is on another machine. One value for the check made before the
+/// lookup and the one made after it, so the two cannot be asked differently.
 struct TunnelRules {
     policy: Arc<EgressPolicy>,
     remote: bool,
@@ -495,34 +508,47 @@ impl TunnelRules {
     ) -> Vec<std::net::SocketAddr> {
         resolved
             .filter(|addr| !self.policy.refuses_target(addr.ip(), self.remote))
-            // Never the proxy's own listeners, listed or not. A request that
-            // comes back in through a tunnel arrives from loopback, as a
-            // program on this machine, whoever sent it.
-            .filter(|addr| {
-                !(crate::listen::is_own_port(addr.port())
-                    && crate::egress_policy::is_local_address(addr.ip()))
-            })
+            .filter(|addr| !is_own_listener(addr))
             .collect()
     }
 }
 
-fn forbidden_local(host: &str) -> Response<Body> {
-    Response::builder()
-        .status(StatusCode::FORBIDDEN)
-        .body(Body::from(format!(
+/// Refuse a tunnel for where it would go. The proxy's own port (`own_port`)
+/// gets its own words: listing the address, the way to open any other local
+/// target, does not open that one.
+fn forbidden_local(host: &str, own_port: bool) -> Response<Body> {
+    let body = if own_port {
+        format!(
+            "403 Forbidden: a tunnel to {host} is refused, because it is the proxy's own port, \
+             which is never opened, whether or not the address is listed"
+        )
+    } else {
+        format!(
             "403 Forbidden: a tunnel to {host} is refused, because it is this machine, a \
              link-local address, or a private network address asked for from another machine. \
-             To allow it, add the address to INTUTIC_EGRESS_ALLOW. The proxy's own port is \
-             never opened"
-        )))
+             To allow it, add the address to INTUTIC_EGRESS_ALLOW"
+        )
+    };
+    Response::builder()
+        .status(StatusCode::FORBIDDEN)
+        .body(Body::from(body))
         .unwrap()
 }
 
-fn forbidden(host: &str) -> Response<Body> {
+/// Refuse a CONNECT whose target the egress policy denies. 403 rather than a
+/// silent tunnel close, so the client sees a governance decision, not a network
+/// error it might retry around. A sandbox is told which list it is held to:
+/// the mode the proxy reports is not what refused it.
+fn forbidden(host: &str, sandbox: bool) -> Response<Body> {
+    let which = if sandbox {
+        ": a sandbox reaches only an AI provider or a host in INTUTIC_EGRESS_ALLOW, in every egress mode"
+    } else {
+        ""
+    };
     Response::builder()
         .status(StatusCode::FORBIDDEN)
         .body(Body::from(format!(
-            "403 Forbidden: egress to {host} is denied by Intutic egress policy"
+            "403 Forbidden: egress to {host} is denied by Intutic egress policy{which}"
         )))
         .unwrap()
 }

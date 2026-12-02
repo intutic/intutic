@@ -133,6 +133,8 @@ async fn a_tunnel_asked_for_on_the_sandbox_listener_is_held_to_the_allow_list() 
         "sandbox listener, policy off: {status}"
     );
     assert!(body.contains("denied by Intutic egress policy"), "{body}");
+    // The mode is off, so the refusal says which list a sandbox is held to.
+    assert!(body.contains("INTUTIC_EGRESS_ALLOW"), "{body}");
     assert_eq!(denied_count(), denied_before + 1, "the refusal is counted");
 
     // ── Monitor lets a program on this machine through. Not a sandbox. ──────
@@ -156,6 +158,14 @@ async fn a_tunnel_asked_for_on_the_sandbox_listener_is_held_to_the_allow_list() 
     // ── This machine stays out of reach, as on the other listener ───────────
     let (status, _) = connect(sandbox, "127.0.0.1:9").await;
     assert!(status.contains(" 403 "), "sandbox to loopback: {status}");
+    // For a program on this machine too, with the way to open it.
+    let (status, body) = connect(own, "127.0.0.1:9").await;
+    assert!(
+        status.contains(" 403 "),
+        "own listener to loopback: {status}"
+    );
+    assert!(body.contains("INTUTIC_EGRESS_ALLOW"), "{body}");
+    assert!(!body.contains("own port"), "{body}");
 }
 
 #[tokio::test]
@@ -232,6 +242,8 @@ async fn a_listed_loopback_address_does_not_open_the_proxy_itself() {
                 "{target} asked for on {label}: {status}"
             );
             assert!(body.contains("own port"), "{body}");
+            // The address is listed already: saying to list it would not help.
+            assert!(!body.contains("INTUTIC_EGRESS_ALLOW"), "{body}");
         }
     }
 }
@@ -246,16 +258,11 @@ impl Drop for Running {
     }
 }
 
-/// The built proxy, started the way `intutic start` starts it: the sandbox
-/// listener is wired in `main`, which no test above runs.
-#[tokio::test]
-async fn the_built_proxy_serves_sandboxes_on_their_own_port() {
-    let home = std::env::temp_dir().join(format!("intutic-sandbox-listen-{}", std::process::id()));
+/// The built proxy, started the way `intutic start` starts it, in a home of
+/// its own (`name`). Its stderr goes to `err.log` there.
+fn built_proxy(name: &str, port: u16, sandbox_listen: &str) -> (Running, std::path::PathBuf) {
+    let home = std::env::temp_dir().join(format!("intutic-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
-    let port = {
-        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        probe.local_addr().unwrap().port()
-    };
     let child = std::process::Command::new(env!("CARGO_BIN_EXE_intutic-proxy"))
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -263,14 +270,30 @@ async fn the_built_proxy_serves_sandboxes_on_their_own_port() {
         .env("CONFIG_PATH", home.join("none.yaml"))
         .env("INTUTIC_STANDALONE", "1")
         .env("PORT", port.to_string())
-        // Port 0: the proxy has to report the port it got, not the one asked for.
-        .env("INTUTIC_SANDBOX_LISTEN", "127.0.0.1:0")
+        .env("INTUTIC_SANDBOX_LISTEN", sandbox_listen)
+        // An operator who tunnels to a local service lists loopback. Then
+        // only the proxy's record of its own ports keeps a tunnel off them.
+        .env("INTUTIC_EGRESS_ALLOW", "127.0.0.1")
         .current_dir(&home)
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::fs::File::create(home.join("err.log")).unwrap())
         .spawn()
         .expect("the proxy binary runs");
-    let _running = Running(child);
+    (Running(child), home)
+}
+
+/// A port nothing listens on: taken for a moment, then let go.
+fn free_port() -> u16 {
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    probe.local_addr().unwrap().port()
+}
+
+/// The sandbox listener is wired in `main`, which no test above runs.
+#[tokio::test]
+async fn the_built_proxy_serves_sandboxes_on_their_own_port() {
+    let port = free_port();
+    // Port 0: the proxy has to report the port it got, not the one asked for.
+    let (running, home) = built_proxy("sandbox-listen", port, "127.0.0.1:0");
     let own: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
 
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
@@ -303,9 +326,47 @@ async fn the_built_proxy_serves_sandboxes_on_their_own_port() {
     assert_eq!(status, 403, "/intutic/spend for a sandbox");
     let (status, _) = connect(sandbox, ELSEWHERE).await;
     assert!(status.contains(" 403 "), "a sandbox's tunnel: {status}");
-    let (status, _) = connect(sandbox, &format!("127.0.0.1:{port}")).await;
-    assert!(status.contains(" 403 "), "the proxy's own port: {status}");
 
-    drop(_running);
+    // Loopback is listed, so this is `main` recording the ports it serves:
+    // without that record, each of these opens a tunnel into the proxy.
+    for from in [own, sandbox] {
+        for target in [u64::from(port), sandbox_port] {
+            let (status, body) = connect(from, &format!("127.0.0.1:{target}")).await;
+            assert!(
+                status.contains(" 403 "),
+                "the proxy's port {target} asked for on {from}: {status}"
+            );
+            assert!(body.contains("own port"), "{body}");
+        }
+    }
+
+    drop(running);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// macOS lets a second program listen on 127.0.0.1 of a port another holds on
+/// every interface, and then hands it that program's loopback connections.
+/// Linux refuses the bind. Either way the proxy stops and says why.
+#[tokio::test]
+async fn the_built_proxy_does_not_take_a_sandbox_port_another_program_answers_on() {
+    let holder = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let taken = holder.local_addr().unwrap().port();
+    let (mut running, home) =
+        built_proxy("sandbox-taken", free_port(), &format!("127.0.0.1:{taken}"));
+
+    let mut exit = None;
+    for _ in 0..240 {
+        exit = running.0.try_wait().unwrap();
+        if exit.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let said = std::fs::read_to_string(home.join("err.log")).unwrap_or_default();
+    let exit = exit.expect("the proxy went on to serve on a port another program holds");
+    assert!(!exit.success(), "{exit}");
+    assert!(said.contains("INTUTIC_SANDBOX_LISTEN"), "{said}");
+
+    drop(holder);
     let _ = std::fs::remove_dir_all(&home);
 }

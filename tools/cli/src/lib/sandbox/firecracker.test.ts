@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { existsSync, mkdtempSync, writeFileSync, chmodSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, writeFileSync, chmodSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { buildFirecrackerConfig, prefixToNetmask, FirecrackerBackend } from './firecracker.js'
+import { buildFirecrackerConfig, firecrackerLaunchArgs, prefixToNetmask, FirecrackerBackend } from './firecracker.js'
 import type { FirecrackerOptions } from './firecracker.js'
 
 function opts(over: Partial<FirecrackerOptions> = {}): FirecrackerOptions {
@@ -46,6 +46,19 @@ describe('buildFirecrackerConfig', () => {
   })
 })
 
+describe('firecrackerLaunchArgs', () => {
+  // The launcher opens this one port on the host to the guest, so it has to be
+  // the one the sandbox was pointed at.
+  it('gives the launcher the port the sandbox was pointed at, and the proxy\'s own without one', () => {
+    const port = (env: Record<string, string>) => {
+      const args = firecrackerLaunchArgs('/x/launch.sh', opts(), env, { allowCidrs: [], command: ['true'] })
+      return args[args.indexOf('--proxy-port') + 1]
+    }
+    expect(port({ INTUTIC_SANDBOX_PROXY_PORT: '4001' })).toBe('4001')
+    expect(port({})).toBe('4000')
+  })
+})
+
 describe('FirecrackerBackend.health', () => {
   it('refuses (never simulates) when KVM is absent — the honesty rule', async () => {
     // On a machine without /dev/kvm (CI, macOS dev), health must report
@@ -62,16 +75,32 @@ describe('FirecrackerBackend.health', () => {
 describe('firecracker-launch.sh', () => {
   const script = resolve(__dirname, '../../../resources/sandbox/firecracker-launch.sh')
 
-  /** Runs the script with a `sudo` that records its calls instead of running them. */
+  /** The console logs the script leaves in /tmp, which it never removes. */
+  const consoleLogs = () => readdirSync('/tmp').filter((f) => f.startsWith('intutic-fc-console-'))
+
+  /**
+   * Runs the script with a `sudo` that records its calls instead of running
+   * them, and the rules it is given to load; `FAKE_NFT_STATUS` is how that
+   * load exits. `ssh` answers at once, as a booted guest would.
+   */
   // Async spawn, not spawnSync: a blocking child starves Vitest's worker RPC.
-  async function launch(env: Record<string, string>): Promise<{ status: number | null; stderr: string; sudoCalls: string }> {
+  async function launch(
+    env: Record<string, string>,
+    args: string[] = [],
+  ): Promise<{ status: number | null; stderr: string; sudoCalls: string }> {
     const dir = mkdtempSync(join(tmpdir(), 'intutic-fc-launch-'))
+    const before = consoleLogs()
     try {
       const log = join(dir, 'sudo.log')
       writeFileSync(log, '')
-      writeFileSync(join(dir, 'sudo'), `#!/bin/sh\necho "$*" >> "${log}"\n`)
+      writeFileSync(
+        join(dir, 'sudo'),
+        `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in *" -f -") cat >> "${log}"; exit "\${FAKE_NFT_STATUS:-0}";; esac\n`,
+      )
+      writeFileSync(join(dir, 'ssh'), '#!/bin/sh\nexit 0\n')
       chmodSync(join(dir, 'sudo'), 0o755)
-      const child = spawn('bash', [script, '--kernel', '/img/vmlinux', '--rootfs', '/img/rootfs.ext4', '--', 'true'], {
+      chmodSync(join(dir, 'ssh'), 0o755)
+      const child = spawn('bash', [script, '--kernel', '/img/vmlinux', '--rootfs', '/img/rootfs.ext4', ...args, '--', 'true'], {
         env: { PATH: `${dir}:${process.env.PATH}`, ...env },
       })
       let stderr = ''
@@ -82,8 +111,12 @@ describe('firecracker-launch.sh', () => {
       return { status, stderr, sudoCalls: readFileSync(log, 'utf-8') }
     } finally {
       rmSync(dir, { recursive: true, force: true })
+      for (const f of consoleLogs()) if (!before.includes(f)) rmSync(join('/tmp', f), { force: true })
     }
   }
+
+  // Any readable file passes for the guest key: the fake ssh never opens it.
+  const withKey = { INTUTIC_FC_GUEST_KEY: script }
 
   it('fails, before touching the host, when INTUTIC_FC_GUEST_KEY is unset', async () => {
     const res = await launch({})
@@ -97,5 +130,35 @@ describe('firecracker-launch.sh', () => {
     expect(res.status).not.toBe(0)
     expect(res.stderr).toContain('not a readable file')
     expect(res.sudoCalls).toBe('')
+  })
+
+  // The port goes into a firewall rule. nft reads a leading zero as octal, so
+  // `010` would open port 8.
+  it('takes only a port for --proxy-port, before touching the host', async () => {
+    for (const port of ['', 'abc', '0', '010', '70000', '4000; drop', '4000\naccept']) {
+      const res = await launch(withKey, ['--proxy-port', port])
+      expect(res.status, JSON.stringify(port)).toBe(2)
+      expect(res.stderr, JSON.stringify(port)).toContain('is not a port')
+      expect(res.sudoCalls, JSON.stringify(port)).toBe('')
+    }
+  })
+
+  // A run that was killed leaves its table. Loading onto it appends the new
+  // rules after the old `drop`, so the new port would never open.
+  it('opens that port to the guest, on a table cleared of what an earlier run left', async () => {
+    const res = await launch(withKey, ['--proxy-port', '4123'])
+    expect(res.status).toBe(0)
+    expect(res.sudoCalls).toContain('iifname "tap-intutic" tcp dport 4123 accept')
+    const cleared = res.sudoCalls.indexOf('delete table inet intutic_vm_egress')
+    expect(cleared).toBeGreaterThan(-1)
+    expect(cleared).toBeLessThan(res.sudoCalls.indexOf(' -f -'))
+  })
+
+  it('does not boot the guest when its firewall does not load', async () => {
+    const res = await launch({ ...withKey, FAKE_NFT_STATUS: '1' })
+    expect(res.status).toBe(90)
+    expect(res.stderr).toContain('refusing to boot')
+    expect(res.sudoCalls).toContain(' -f -')
+    expect(res.sudoCalls).not.toContain('firecracker')
   })
 })

@@ -131,8 +131,16 @@ describe('Daemon Installer Configuration Builder', () => {
       expect(getPaths(false, true, 'linux')).toEqual(getServicePaths(false, 'mcp', 'linux'))
     })
 
-    it('with no Valkey the environment is PORT + INTUTIC_STANDALONE=1, exactly as `intutic start` sets it', () => {
-      expect(proxyServiceEnv(proxyOpts)).toEqual({ PORT: '4000', INTUTIC_STANDALONE: '1' })
+    it('with no Valkey the environment is PORT, INTUTIC_STANDALONE=1 and the sandbox port, as `intutic start` sets it', () => {
+      expect(proxyServiceEnv(proxyOpts)).toEqual({
+        PORT: '4000',
+        INTUTIC_STANDALONE: '1',
+        // Without it `intutic exec --sandbox` points the sandbox at the proxy's
+        // own port, where on Docker Desktop it is taken for a program on this
+        // machine. Any free port: a named one that is taken, such as the 4001
+        // the docs put LiteLLM on, would stop the service on every restart.
+        INTUTIC_SANDBOX_LISTEN: '127.0.0.1:0',
+      })
     })
 
     it('naming a Valkey sets VALKEY_URL and drops INTUTIC_STANDALONE; an upstream adds UPSTREAM_URL', () => {
@@ -145,6 +153,7 @@ describe('Daemon Installer Configuration Builder', () => {
         PORT: '4000',
         VALKEY_URL: 'redis://127.0.0.1:6379',
         UPSTREAM_URL: 'https://api.anthropic.com',
+        INTUTIC_SANDBOX_LISTEN: '127.0.0.1:0',
       })
       expect(env).not.toHaveProperty('INTUTIC_STANDALONE')
     })
@@ -155,6 +164,7 @@ describe('Daemon Installer Configuration Builder', () => {
       expect(userPlist).toContain('<string>/usr/local/bin/intutic-proxy</string>')
       expect(userPlist).toContain('<key>PORT</key>\n    <string>4000</string>')
       expect(userPlist).toContain('<key>INTUTIC_STANDALONE</key>\n    <string>1</string>')
+      expect(userPlist).toContain('<key>INTUTIC_SANDBOX_LISTEN</key>\n    <string>127.0.0.1:0</string>')
       expect(userPlist).not.toContain('VALKEY_URL')
       expect(userPlist).toContain('<key>RunAtLoad</key>')
       expect(userPlist).toContain('.intutic/logs/proxy.log')
@@ -173,6 +183,7 @@ describe('Daemon Installer Configuration Builder', () => {
       expect(userUnit).toContain('ExecStart=/usr/local/bin/intutic-proxy\n')
       expect(userUnit).toContain('Environment=PORT=4000')
       expect(userUnit).toContain('Environment=INTUTIC_STANDALONE=1')
+      expect(userUnit).toContain('Environment=INTUTIC_SANDBOX_LISTEN=127.0.0.1:0')
       expect(userUnit).toContain('Restart=always')
       expect(userUnit).toContain('WantedBy=default.target')
       expect(userUnit).toContain('.intutic/logs/proxy.log')

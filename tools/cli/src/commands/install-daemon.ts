@@ -432,12 +432,22 @@ WantedBy=${system ? 'multi-user.target' : 'default.target'}
  * fix it: `PORT` always; `VALKEY_URL` when a Valkey was named, else
  * `INTUTIC_STANDALONE=1` so the proxy skips the probe and says why;
  * `UPSTREAM_URL` only when given. Insertion order is the order it is written.
+ *
+ * `INTUTIC_SANDBOX_LISTEN` asks for any free port (`:0`), which the proxy
+ * reports and `intutic exec --sandbox` asks it for. Not the port after `PORT`
+ * that `intutic start` looks for: a service cannot look, a taken port stops
+ * the proxy on every restart, and 4001 is where the docs put a LiteLLM gateway.
+ * On loopback only, not the Docker bridge `intutic start` adds on Linux: a
+ * service that needed the bridge would not start on a boot where Docker comes
+ * up later, or not at all.
  */
 export function proxyServiceEnv(opts: ResolvedProxyOptions): Record<string, string> {
   return {
     PORT: opts.port,
     ...(opts.valkeyUrl ? { VALKEY_URL: opts.valkeyUrl } : { INTUTIC_STANDALONE: '1' }),
     ...(opts.upstreamUrl ? { UPSTREAM_URL: opts.upstreamUrl } : {}),
+    // shortcut: the port changes when the service restarts, so a sandbox still running loses the proxy; fix the port here if runs must outlive a restart
+    INTUTIC_SANDBOX_LISTEN: '127.0.0.1:0',
   }
 }
 

@@ -204,7 +204,19 @@ describe('sandboxRoute', () => {
     const { sandboxRoute } = await import('./exec.js')
     const route = sandboxRoute({ mode: 'off' }, 4000)
     expect(route?.port).toBe(4000)
+    expect(route?.warning).toContain('no port for sandboxes')
     expect(route?.warning).toContain('INTUTIC_EGRESS_MODE=enforce')
+  })
+
+  // An enforcing policy closes the tunnels, not the routes for this machine:
+  // a proxy installed as a service before it had a sandbox port still needs saying.
+  it('says so when the policy enforces too, and how to give the proxy the port', async () => {
+    const { sandboxRoute } = await import('./exec.js')
+    const route = sandboxRoute({ mode: 'enforce' }, 4000)
+    expect(route?.port).toBe(4000)
+    expect(route?.warning).toContain('no port for sandboxes')
+    expect(route?.warning).toContain('intutic daemon install --proxy')
+    expect(route?.warning).not.toContain('INTUTIC_EGRESS_MODE=enforce')
   })
 
   it('has no route when no proxy answered', async () => {

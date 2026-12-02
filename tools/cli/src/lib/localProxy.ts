@@ -34,8 +34,28 @@ export function localProxyProbeBase(): string {
   return `http://127.0.0.1:${localProxyPort()}`
 }
 
-/** Listens on `port` (0: any) for a moment. The port it got, or null when it is taken. */
-function tryPort(port: number): Promise<number | null> {
+/** Whether anything accepts a connection on this machine's `port`. */
+function answers(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.connect({ port, host: '127.0.0.1' })
+    const done = (answered: boolean) => {
+      socket.destroy()
+      resolve(answered)
+    }
+    socket.setTimeout(500, () => done(false))
+    socket.once('connect', () => done(true))
+    socket.once('error', () => done(false))
+  })
+}
+
+/**
+ * Listens on `port` (0: any) for a moment. The port it got, or null when it
+ * is taken. A named port is asked for a connection first: macOS lets this
+ * listen on 127.0.0.1 of a port another program holds on every interface, and
+ * whoever listened there next would get that program's loopback connections.
+ */
+async function tryPort(port: number): Promise<number | null> {
+  if (port !== 0 && (await answers(port))) return null
   return new Promise((resolve) => {
     const server = net.createServer()
     server.unref()
@@ -59,9 +79,12 @@ export async function freePort(): Promise<number> {
  * The port for the proxy's sandbox listener: the one after the proxy's own
  * (`mainPort`), so a sandbox that outlives a restart of the proxy finds it
  * again and no other program gets the port in between. Any free port when
- * that one is taken.
+ * that one is taken, or is where the proxy's upstream (`upstreamUrl`) is: a
+ * gateway started after the proxy would find its port gone, or on macOS
+ * share it and have the proxy's calls to it land back on the proxy.
  */
-export async function sandboxListenPort(mainPort: number): Promise<number> {
+export async function sandboxListenPort(mainPort: number, upstreamUrl?: string): Promise<number> {
   const next = mainPort + 1
-  return (next < 65536 ? await tryPort(next) : null) ?? freePort()
+  const upstreamPort = upstreamUrl && URL.canParse(upstreamUrl) ? new URL(upstreamUrl).port : ''
+  return (next < 65536 && String(next) !== upstreamPort ? await tryPort(next) : null) ?? freePort()
 }

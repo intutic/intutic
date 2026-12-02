@@ -797,6 +797,14 @@ async fn main() -> anyhow::Result<()> {
     }
     let sandbox_app = router::for_sandbox(app);
     for addr in sandbox_listen {
+        // Not a port something answers on already, another program or this
+        // proxy's own listener: see `listen::is_answered`.
+        if listen::is_answered(addr).await {
+            anyhow::bail!(
+                "INTUTIC_SANDBOX_LISTEN: something already answers on {addr}. \
+                 Give the sandbox listener a port nothing else uses"
+            );
+        }
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .map_err(|e| anyhow::anyhow!("INTUTIC_SANDBOX_LISTEN: cannot listen on {addr}: {e}"))?;

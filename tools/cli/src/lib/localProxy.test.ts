@@ -58,6 +58,31 @@ describe('sandboxListenPort', () => {
     }
   })
 
+  // macOS lets a second program listen on 127.0.0.1 of a port another holds on
+  // every interface, and then hands it the first one's loopback connections.
+  it('is not a port another program holds on every interface', async () => {
+    const taken = net.createServer()
+    await new Promise<void>((resolve) => taken.listen(0, '0.0.0.0', resolve))
+    const next = (taken.address() as net.AddressInfo).port
+    try {
+      expect(await sandboxListenPort(next - 1)).not.toBe(next)
+    } finally {
+      await new Promise((resolve) => taken.close(resolve))
+    }
+  })
+
+  // The docs put a LiteLLM gateway on 4001. Started after the proxy, it would
+  // find its port gone, or on macOS share it and lose its loopback traffic.
+  it('is not the port the proxy\'s upstream is on, running yet or not', async () => {
+    const pair = net.createServer()
+    await new Promise<void>((resolve) => pair.listen(0, '127.0.0.1', resolve))
+    const next = (pair.address() as net.AddressInfo).port
+    await new Promise((resolve) => pair.close(resolve))
+    expect(await sandboxListenPort(next - 1, `http://localhost:${next}`)).not.toBe(next)
+    expect(await sandboxListenPort(next - 1, 'https://api.anthropic.com')).toBe(next)
+    expect(await sandboxListenPort(next - 1, 'not a url')).toBe(next)
+  })
+
   it('does not run past the last port', async () => {
     expect(await sandboxListenPort(65535)).toBeLessThan(65536)
   })

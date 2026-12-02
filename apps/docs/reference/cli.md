@@ -150,6 +150,7 @@ intutic start [options]
    - with Valkey running: `VALKEY_URL`, taken from your environment if set, otherwise `redis://127.0.0.1:<valkey-port>`
    - without Valkey: `INTUTIC_STANDALONE=1` — unless `CONTROL_PLANE_URL` is set in your environment. That marks a managed deployment, where the proxy requires Valkey and refuses to start without it; `intutic start` leaves that decision to the proxy.
    - `UPSTREAM_URL` when `--upstream-url` is given
+   - [`INTUTIC_SANDBOX_LISTEN`](/reference/configuration#core), unless you set it: the port [`intutic exec --sandbox`](#intutic-exec) points a sandbox at. It is the port after `--port` (`4001` by default), or another free port when a program already answers there or the upstream is on it. On `127.0.0.1`, and on Linux on the Docker bridge too while Docker has the bridge up; on the addresses in `INTUTIC_PROXY_BIND` when that is set.
 
 `Ctrl+C` stops the proxy, and the command exits with the proxy's exit code.
 
@@ -4984,7 +4985,7 @@ Also available as the top-level shortcut `intutic install-daemon`, with the same
 **Service files written:**
 - macOS: `~/Library/LaunchAgents/ai.intutic.sync-daemon.plist` (`KeepAlive: true`)
 - Linux: `~/.config/systemd/user/intutic-sync-daemon.service` (`Restart=always`)
-- With `--proxy`: `~/Library/LaunchAgents/ai.intutic.proxy.plist` / `~/.config/systemd/user/intutic-proxy.service`, running the binary with the same environment [`intutic start`](/integrations/standalone#option-c-native-npm-binary-runner-npx-intutic-proxy) sets. The binary path must be absolute — neither launchd nor systemd searches `PATH`.
+- With `--proxy`: `~/Library/LaunchAgents/ai.intutic.proxy.plist` / `~/.config/systemd/user/intutic-proxy.service`, running the binary with the same environment [`intutic start`](/integrations/standalone#option-c-native-npm-binary-runner-npx-intutic-proxy) sets. The binary path must be absolute — neither launchd nor systemd searches `PATH`. The service's port for sandboxes ([`INTUTIC_SANDBOX_LISTEN`](/reference/configuration#core)) is any free port on `127.0.0.1`, chosen each time the service starts, so a sandbox still running when the service restarts has to be started again. A service file written by an earlier release has no such port: run `intutic daemon install --proxy` again.
 
 Because the service restarts on any exit, stopping it requires `intutic daemon stop`, `intutic daemon uninstall`, or `launchctl unload`.
 

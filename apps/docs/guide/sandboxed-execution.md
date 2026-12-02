@@ -78,11 +78,14 @@ have it there in any case, set it yourself, for example
 [`INTUTIC_SANDBOX_LISTEN`](/reference/configuration#core)). The proxy's own
 port stays on loopback.
 
-A proxy with no sandbox port, such as one started by an older CLI or by hand,
-is used on its own port. `intutic exec --sandbox` then warns when that proxy's
-egress policy is not enforcing, because it opens a tunnel to any host the
-sandboxed agent asks for. When no proxy answers at all, the sandbox is not
-started: its only way out is the proxy.
+A proxy with no sandbox port is used on its own port: one started by an older
+CLI, by hand, or by a service file written before `intutic daemon install
+--proxy` set the port (run it again). `intutic exec --sandbox` says so on every
+run, because on Docker Desktop that proxy takes the sandbox for a program on
+the machine. It also warns when that proxy's egress policy is not enforcing,
+because it opens a tunnel to any host the sandboxed agent asks for. When no
+proxy answers at all, the sandbox is not started: its only way out is the
+proxy.
 
 **The image** must contain `nftables` and `capsh`, which the entrypoint uses
 to install the firewall and drop privilege, plus your agent. The default,
@@ -158,8 +161,9 @@ must name the private key it accepts for `root`. Without that key the run
 fails with exit `2` before the microVM is set up.
 
 The guest reaches the proxy at the host's address on the tap link, which
-exists only once the microVM starts, so the proxy has to listen on every
-interface: `INTUTIC_PROXY_BIND=0.0.0.0`.
+exists only once the microVM starts, so the proxy's port for sandboxes has to
+be open on every interface: `INTUTIC_SANDBOX_LISTEN=0.0.0.0:4001`. The proxy's
+own port can stay on loopback.
 
 ## Enforcement levels
 

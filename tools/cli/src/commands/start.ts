@@ -168,7 +168,7 @@ export async function runStart(opts: {
       ...process.env,
       // A port of its own for `intutic exec --sandbox`, which asks the proxy
       // where it is. The proxy's own port stays on this machine.
-      ...sandboxListenEnv(await sandboxListenPort(Number(proxyPort))),
+      ...sandboxListenEnv(await sandboxListenPort(Number(proxyPort), opts.upstreamUrl ?? process.env.UPSTREAM_URL)),
       PORT: proxyPort,
       // Tell the proxy which mode it is in rather than pointing it at an
       // address we already know is dead — it skips a redundant connect and

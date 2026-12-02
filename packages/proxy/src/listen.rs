@@ -98,6 +98,23 @@ pub fn resolve_sandbox_listen(value: Option<&str>) -> Result<Vec<SocketAddr>, St
     Ok(addrs)
 }
 
+/// Whether something already accepts connections on `addr`, asked before the
+/// proxy listens there. macOS lets a second program listen on one address of
+/// a port another holds on every interface, and then hands it that program's
+/// connections to that address; Linux refuses the bind. An every-interface
+/// address names no one listener to ask, and binding it does not take another
+/// program's port on either system.
+pub async fn is_answered(addr: SocketAddr) -> bool {
+    if addr.ip().is_unspecified() || addr.port() == 0 {
+        return false;
+    }
+    let connect = tokio::net::TcpStream::connect(addr);
+    matches!(
+        tokio::time::timeout(std::time::Duration::from_millis(250), connect).await,
+        Ok(Ok(_))
+    )
+}
+
 static SANDBOX_PORT: OnceLock<u16> = OnceLock::new();
 
 /// Record, once at startup, the port of the sandbox listener.
@@ -246,6 +263,23 @@ mod tests {
         assert!(resolve_sandbox_listen(Some("localhost:4001")).is_err());
         assert!(resolve_sandbox_listen(Some("127.0.0.1")).is_err());
         assert!(resolve_sandbox_listen(Some(",")).is_err());
+    }
+
+    #[tokio::test]
+    async fn an_address_is_answered_while_something_listens_there() {
+        // Held on every interface, asked for on loopback: the case macOS lets
+        // a second listener into.
+        let held = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+        let port = held.local_addr().unwrap().port();
+        let loopback: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+        assert!(is_answered(loopback).await);
+        drop(held);
+        assert!(!is_answered(loopback).await);
+        // Nothing to ask: any port, or every interface.
+        assert!(!is_answered("127.0.0.1:0".parse().unwrap()).await);
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = held.local_addr().unwrap().port();
+        assert!(!is_answered(format!("0.0.0.0:{port}").parse().unwrap()).await);
     }
 
     #[test]

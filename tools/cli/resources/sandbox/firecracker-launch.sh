@@ -48,8 +48,9 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$KERNEL" ] && [ -n "$ROOTFS" ] || { echo "firecracker-launch: --kernel and --rootfs are required" >&2; exit 2; }
 # It goes into a firewall rule below, so it has to be a port and nothing else.
+# Not one with a leading zero either: nft reads `010` as octal, port 8.
 case "$PROXY_PORT" in
-  ''|*[!0-9]*) echo "firecracker-launch: --proxy-port '$PROXY_PORT' is not a port" >&2; exit 2;;
+  ''|0*|*[!0-9]*) echo "firecracker-launch: --proxy-port '$PROXY_PORT' is not a port" >&2; exit 2;;
 esac
 if [ "${#PROXY_PORT}" -gt 5 ] || [ "$PROXY_PORT" -lt 1 ] || [ "$PROXY_PORT" -gt 65535 ]; then
   echo "firecracker-launch: --proxy-port '$PROXY_PORT' is not a port" >&2; exit 2
@@ -99,6 +100,9 @@ if [ -n "$ALLOW" ]; then
     ip saddr ${GUEST_IP} ip daddr ${c} accept"; done
   IFS="$OLDIFS"
 fi
+# A run that was killed leaves its table behind. Loading onto it appends
+# these rules after the old `drop`, so the port given now would never open.
+sudo "$NFT" delete table inet intutic_vm_egress 2>/dev/null || true
 sudo "$NFT" -f - <<EOF
 table inet intutic_vm_egress {
   chain input {

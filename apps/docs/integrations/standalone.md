@@ -122,7 +122,8 @@ A request the proxy receives as a TLS-intercepted `CONNECT` to a known provider 
   [`intutic daemon install --proxy`](/reference/cli#intutic-daemon-install)
   writes a launchd plist (macOS) or systemd unit (Linux) for the installed
   `intutic-proxy` binary, carrying the same `PORT`, `VALKEY_URL` /
-  `INTUTIC_STANDALONE=1` and `UPSTREAM_URL` environment `intutic start` sets:
+  `INTUTIC_STANDALONE=1` and `UPSTREAM_URL` environment `intutic start` sets,
+  and a port for sandboxes (`INTUTIC_SANDBOX_LISTEN`, any free port):
   ```bash
   intutic daemon install --proxy --dry-run   # preview
   intutic daemon install --proxy

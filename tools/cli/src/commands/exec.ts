@@ -376,13 +376,21 @@ export function sandboxPort(status: unknown): number | null {
   return typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536 ? port : null
 }
 
+const NO_SANDBOX_PORT =
+  "This proxy has no port for sandboxes, so the sandbox uses the proxy's own port. On Docker Desktop the proxy " +
+  'takes it there for a program on this machine, and answers it /intutic/spend, /intutic/instance and ' +
+  '/intutic/probes. To give the proxy the port, restart it with this CLI: `intutic start`, or ' +
+  '`intutic daemon install --proxy` for the service.'
+
 /**
  * Where to point a sandbox, and what to say about it. The proxy's sandbox
  * listener when it has one: what arrives there is held to the egress allow
  * list and kept off the routes for this machine, so there is nothing to warn
- * about. Otherwise the proxy's own port (`mainPort`), with
- * {@link sandboxEgressWarning}: a proxy started by an older `intutic start`,
- * or by hand without `INTUTIC_SANDBOX_LISTEN`.
+ * about. Otherwise the proxy's own port (`mainPort`): a proxy started by an
+ * older `intutic start`, by a service file written before it set the port, or
+ * by hand without `INTUTIC_SANDBOX_LISTEN`. That is said in every egress mode,
+ * because an enforcing policy closes the tunnels and not the routes for this
+ * machine, with {@link sandboxEgressWarning} after it when that applies.
  *
  * Null when no proxy answered (`status` is null). The sandbox must not be
  * pointed at the proxy's own port on a guess: a proxy started a moment later
@@ -391,7 +399,9 @@ export function sandboxPort(status: unknown): number | null {
 export function sandboxRoute(status: unknown, mainPort: number): { port: number; warning: string | null } | null {
   if (status === null || status === undefined) return null
   const port = sandboxPort(status)
-  return port === null ? { port: mainPort, warning: sandboxEgressWarning(status) } : { port, warning: null }
+  if (port !== null) return { port, warning: null }
+  const egress = sandboxEgressWarning(status)
+  return { port: mainPort, warning: egress ? `${NO_SANDBOX_PORT} ${egress}` : NO_SANDBOX_PORT }
 }
 
 /** The running proxy's egress status, or null when it does not answer. */
