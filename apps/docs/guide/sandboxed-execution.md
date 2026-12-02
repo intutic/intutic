@@ -57,13 +57,32 @@ The isolation envelope:
 | `--pids-limit` / `--memory` / `--cpus` | Bounds on fork-bombs and resource exhaustion |
 | A default-deny egress firewall inside the container | Installed by the image's entrypoint before the agent starts; permits only the proxy (reached via `host.docker.internal`), DNS, and any CIDRs passed with `--sandbox-allow` |
 
-The proxy listens on loopback by default. Docker Desktop (macOS, Windows)
-delivers the container's `host.docker.internal` connections to the host's
-loopback, so nothing more is needed there. With Docker or Podman on Linux,
-`host.docker.internal` is the bridge's address on the host, so start the proxy
-listening there too, for example
-`INTUTIC_PROXY_BIND=127.0.0.1,172.17.0.1` (see
-[`INTUTIC_PROXY_BIND`](/reference/configuration#core)).
+The proxy listens on loopback by default, and `intutic start` and
+`intutic connect` open a second port there for sandboxes: the one after the
+proxy's own, `4001` by default.
+`intutic exec --sandbox` asks the proxy for that port and points the sandbox
+at it. A request that arrives on it gets a tunnel only to an AI provider or to
+a host on the [egress allow list](/reference/configuration#egress-control),
+whatever the egress mode, and none of the routes that are for this machine
+only, such as `/intutic/spend`. The proxy needs the separate port to tell the
+sandbox apart: on Docker Desktop a sandbox's requests arrive from loopback,
+like those of any program on the machine.
+
+Docker Desktop (macOS, Windows) delivers the container's
+`host.docker.internal` connections to the host's loopback, so nothing more is
+needed there. With Docker or Podman on Linux, `host.docker.internal` is the
+bridge's address on the host. `intutic start` opens the sandbox port there
+when Docker has the bridge up, which it does while a container is running. To
+have it there in any case, set it yourself, for example
+`INTUTIC_SANDBOX_LISTEN=127.0.0.1:4001,172.17.0.1:4001` (see
+[`INTUTIC_SANDBOX_LISTEN`](/reference/configuration#core)). The proxy's own
+port stays on loopback.
+
+A proxy with no sandbox port, such as one started by an older CLI or by hand,
+is used on its own port. `intutic exec --sandbox` then warns when that proxy's
+egress policy is not enforcing, because it opens a tunnel to any host the
+sandboxed agent asks for. When no proxy answers at all, the sandbox is not
+started: its only way out is the proxy.
 
 **The image** must contain `nftables` and `capsh`, which the entrypoint uses
 to install the firewall and drop privilege, plus your agent. The default,
@@ -115,6 +134,8 @@ is a stronger isolation boundary. The egress model is the same in spirit
 (the microVM's only route out is the governing proxy) but enforced
 **outside the guest**, by a default-deny firewall on the host side of the
 guest's tap interface — the agent inside the VM cannot reach or alter it.
+On the host itself the guest reaches the proxy's port and DNS, and no other
+port.
 
 ::: warning Maturity status — read before relying on this in production
 The microVM genuinely **boots on real KVM** — this has been validated on

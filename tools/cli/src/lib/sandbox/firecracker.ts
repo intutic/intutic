@@ -158,6 +158,8 @@ export class FirecrackerBackend implements SandboxBackend {
       '--vcpus', String(this.opts.vcpus),
       '--mem', String(this.opts.memMib),
       '--allow', spec.allowCidrs.join(','),
+      // The one port on the host the guest may reach besides DNS.
+      '--proxy-port', this.env.INTUTIC_SANDBOX_PROXY_PORT ?? '4000',
       '--', ...spec.command,
     ]
     return new Promise((resolve) => {

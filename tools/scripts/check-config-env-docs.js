@@ -96,6 +96,7 @@ const INTERNAL = new Map([
   ['INTUTIC_HOST', 'a key of ~/.intutic/env/runtime.env, which the sync daemon writes and the Open WebUI filter reads; never read from the environment'],
   ['INTUTIC_REMOTE_HEADERS', 'written by the sync daemon into a wrapped remote MCP server entry and read by the MCP proxy it starts; documented with the MCP proxy settings'],
   ['INTUTIC_REVIEW_REQUESTS', 'test-only: points the generated hook gates\' hold records at a scratch file'],
+  ['INTUTIC_SANDBOX_PROXY_PORT', 'set by `intutic exec --sandbox` in the environment it builds for the sandbox; the Firecracker backend reads it back from there, never from the user\'s environment'],
 ])
 
 /** `// …` and `/* … *\/` comments, and Rust test modules: code that is not run. */

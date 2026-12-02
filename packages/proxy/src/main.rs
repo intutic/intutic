@@ -760,8 +760,16 @@ async fn main() -> anyhow::Result<()> {
     let bind = std::env::var("INTUTIC_PROXY_BIND").ok();
     let ips = listen::resolve_bind(bind.as_deref(), gateway::requires_vk_only())
         .map_err(|e| anyhow::anyhow!(e))?;
-    listen::set_listener_open(listen::is_open(&ips));
-    if listen::is_open(&ips) {
+    // Where sandboxes connect, if anywhere: see `listen::FromSandbox`. One on
+    // the Docker bridge is open beyond loopback like any other listener, so a
+    // sandbox there attests, and needs a key for CONNECT, as it did when it
+    // shared the proxy's own port.
+    let sandbox_listen =
+        listen::resolve_sandbox_listen(std::env::var("INTUTIC_SANDBOX_LISTEN").ok().as_deref())
+            .map_err(|e| anyhow::anyhow!(e))?;
+    let open = listen::is_open(&ips) || sandbox_listen.iter().any(|a| !a.ip().is_loopback());
+    listen::set_listener_open(open);
+    if open {
         tracing::info!(
             "Listener open beyond loopback: CONNECT from another machine needs an Intutic key \
              in Proxy-Authorization"
@@ -776,8 +784,29 @@ async fn main() -> anyhow::Result<()> {
     for ip in ips {
         let addr = SocketAddr::new(ip, port);
         let listener = tokio::net::TcpListener::bind(addr).await?;
+        listen::serving(listener.local_addr()?.port());
         tracing::info!("Listening on {}", addr);
         let app = app.clone();
+        servers.spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+        });
+    }
+    let sandbox_app = router::for_sandbox(app);
+    for addr in sandbox_listen {
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .map_err(|e| anyhow::anyhow!("INTUTIC_SANDBOX_LISTEN: cannot listen on {addr}: {e}"))?;
+        // The port it got, which is not the one asked for when that was 0.
+        // The first one is what `GET /intutic/egress` reports.
+        let addr = listener.local_addr()?;
+        listen::serving(addr.port());
+        listen::set_sandbox_port(addr.port());
+        tracing::info!("Listening for sandboxes on {}", addr);
+        let app = sandbox_app.clone();
         servers.spawn(async move {
             axum::serve(
                 listener,

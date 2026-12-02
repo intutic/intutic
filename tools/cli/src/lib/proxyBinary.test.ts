@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { NetworkInterfaceInfo } from 'node:os'
 import { spawnSync } from 'node:child_process'
-import { bridgeAddressFrom, dockerBridgeAddress, sandboxBindEnv } from './proxyBinary.js'
+import { bridgeAddressFrom, dockerBridgeAddress, sandboxBindEnv, sandboxListenEnv } from './proxyBinary.js'
 
 // `ip -4 -o addr show dev docker0`, as it answers on a Linux host whose bridge
 // has no container attached. Faked so the tests say the same on every OS.
@@ -64,6 +64,37 @@ describe('sandboxBindEnv', () => {
 
   it('leaves a bind the operator set alone', () => {
     expect(sandboxBindEnv({ INTUTIC_PROXY_BIND: '0.0.0.0' }, 'linux', { docker0 })).toEqual({})
+  })
+})
+
+describe('sandboxListenEnv', () => {
+  it('opens a listener for sandboxes on loopback, where Docker Desktop delivers', () => {
+    expect(sandboxListenEnv(4123, {}, 'darwin', { docker0 })).toEqual({ INTUTIC_SANDBOX_LISTEN: '127.0.0.1:4123' })
+  })
+
+  it('adds the docker0 bridge on Linux when it is up, and leaves the proxy\'s own port on this machine', () => {
+    const env = sandboxListenEnv(4123, {}, 'linux', { docker0 })
+    expect(env).toEqual({ INTUTIC_SANDBOX_LISTEN: '127.0.0.1:4123,172.17.0.1:4123' })
+    expect(env).not.toHaveProperty('INTUTIC_PROXY_BIND')
+  })
+
+  it('does not go looking for a bridge Node does not list', () => {
+    expect(sandboxListenEnv(4123, {}, 'linux', {})).toEqual({ INTUTIC_SANDBOX_LISTEN: '127.0.0.1:4123' })
+    expect(spawnSync).not.toHaveBeenCalled()
+  })
+
+  it('follows the addresses the operator opened the proxy on', () => {
+    expect(sandboxListenEnv(4123, { INTUTIC_PROXY_BIND: '127.0.0.1, 172.17.0.1' }, 'linux', {})).toEqual({
+      INTUTIC_SANDBOX_LISTEN: '127.0.0.1:4123,172.17.0.1:4123',
+    })
+    // An IPv6 address takes brackets before its port; the bridge is not added on top.
+    expect(sandboxListenEnv(4123, { INTUTIC_PROXY_BIND: '::1' }, 'linux', { docker0 })).toEqual({
+      INTUTIC_SANDBOX_LISTEN: '[::1]:4123',
+    })
+  })
+
+  it('leaves a listener the operator set alone', () => {
+    expect(sandboxListenEnv(4123, { INTUTIC_SANDBOX_LISTEN: '127.0.0.1:9' }, 'linux', { docker0 })).toEqual({})
   })
 })
 

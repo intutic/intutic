@@ -367,6 +367,33 @@ export function sandboxEgressWarning(status: unknown): string | null {
   )
 }
 
+/**
+ * The port the proxy listens on for sandboxes, from its answer at
+ * `/intutic/egress`; null for a proxy that has none or did not answer.
+ */
+export function sandboxPort(status: unknown): number | null {
+  const port = typeof status === 'object' && status !== null ? (status as { sandbox_port?: unknown }).sandbox_port : undefined
+  return typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536 ? port : null
+}
+
+/**
+ * Where to point a sandbox, and what to say about it. The proxy's sandbox
+ * listener when it has one: what arrives there is held to the egress allow
+ * list and kept off the routes for this machine, so there is nothing to warn
+ * about. Otherwise the proxy's own port (`mainPort`), with
+ * {@link sandboxEgressWarning}: a proxy started by an older `intutic start`,
+ * or by hand without `INTUTIC_SANDBOX_LISTEN`.
+ *
+ * Null when no proxy answered (`status` is null). The sandbox must not be
+ * pointed at the proxy's own port on a guess: a proxy started a moment later
+ * would take it for a program on this machine for as long as it runs.
+ */
+export function sandboxRoute(status: unknown, mainPort: number): { port: number; warning: string | null } | null {
+  if (status === null || status === undefined) return null
+  const port = sandboxPort(status)
+  return port === null ? { port: mainPort, warning: sandboxEgressWarning(status) } : { port, warning: null }
+}
+
 /** The running proxy's egress status, or null when it does not answer. */
 async function proxyEgressStatus(port: number): Promise<unknown> {
   try {
@@ -411,7 +438,15 @@ async function runSandboxed(
   identity: GraphIdentity,
   opts: SandboxExecOptions,
 ): Promise<void> {
-  const { env, proxyUrl } = sandboxProxyEnv(creds, identity, String(localProxyPort()), opts.allow)
+  const route = sandboxRoute(await proxyEgressStatus(localProxyPort()), localProxyPort())
+  if (!route) {
+    // Honesty rule again: the sandbox's only way out is the proxy, so with
+    // none there is nothing to run it against, and no safe port to guess.
+    log.error(`No proxy answered on port ${localProxyPort()}, so the sandbox was not started: its only way out is the proxy.`)
+    log.dim('Start one with `intutic start`, then run this again.')
+    process.exit(1)
+  }
+  const { env, proxyUrl } = sandboxProxyEnv(creds, identity, String(route.port), opts.allow)
 
   let backend: SandboxBackend
   try {
@@ -428,8 +463,7 @@ async function runSandboxed(
 
   log.info(`Sandbox: ${backend.name} · image ${opts.image} · egress locked to the proxy`)
   log.dim(`Proxy (from sandbox): ${proxyUrl}`)
-  const egressWarning = sandboxEgressWarning(await proxyEgressStatus(Number(localProxyPort())))
-  if (egressWarning) log.warn(egressWarning)
+  if (route.warning) log.warn(route.warning)
   const [exe, ...rest] = commandAndArgs
   log.info(`Launching in sandbox: ${pc.bold(exe)} ${rest.join(' ')}`)
   console.log('')

@@ -217,20 +217,32 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
     // A proxy that loaded a chaos plan was started for one sandbox, so
     // whatever asks it for a tunnel is that sandbox, wherever it seems to
     // come from: on Docker Desktop it arrives from loopback like a program
-    // on this machine, and it is not one.
-    let remote = crate::chaos::active().is_some()
-        || req
-            .extensions()
-            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-            .is_some_and(|info| !is_local_client(info.0));
+    // on this machine, and it is not one. The same goes for a request on the
+    // sandbox listener of any other proxy.
+    let sandbox = req
+        .extensions()
+        .get::<crate::listen::FromSandbox>()
+        .is_some();
+    let peer = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|info| info.0);
+    let remote = is_remote_client(sandbox, crate::chaos::active().is_some(), peer);
 
     // One snapshot of the policy, and one answer to where the client is, for
-    // the decision and for both address checks below.
+    // the decision and for both address checks below. A sandbox is held to
+    // the allow list whatever the mode: "off" is the operator's answer for
+    // their own programs, and the sandbox is there because the agent in it is
+    // not trusted like one.
     let rules = TunnelRules {
         policy: global_policy(),
         remote,
     };
-    let decision = rules.policy.decide(&host, port);
+    let decision = if sandbox {
+        rules.policy.decide_listed(&host)
+    } else {
+        rules.policy.decide(&host, port)
+    };
     let should_mitm = matches!(decision, EgressDecision::Mitm);
 
     match decision {
@@ -256,6 +268,7 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
                 action = "egress_denied",
                 host = %host,
                 port = %port,
+                sandbox,
                 "Egress ENFORCE: connection denied — host not on the allow policy"
             );
             return forbidden(&host);
@@ -459,6 +472,13 @@ fn bad_gateway(msg: &str) -> Response<Body> {
 /// What a passthrough tunnel may reach: the egress policy, and whether the
 /// client is on another machine. One value for the check made before the
 /// lookup and the one made after it, so the two cannot be asked differently.
+/// Whether a `CONNECT` is held to the rules for a client on another machine:
+/// one that arrived on the sandbox listener, any client of a chaos run's
+/// proxy, and a peer that is not a program on this machine.
+fn is_remote_client(sandbox: bool, chaos: bool, peer: Option<std::net::SocketAddr>) -> bool {
+    sandbox || chaos || peer.is_some_and(|peer| !is_local_client(peer))
+}
+
 struct TunnelRules {
     policy: Arc<EgressPolicy>,
     remote: bool,
@@ -475,6 +495,13 @@ impl TunnelRules {
     ) -> Vec<std::net::SocketAddr> {
         resolved
             .filter(|addr| !self.policy.refuses_target(addr.ip(), self.remote))
+            // Never the proxy's own listeners, listed or not. A request that
+            // comes back in through a tunnel arrives from loopback, as a
+            // program on this machine, whoever sent it.
+            .filter(|addr| {
+                !(crate::listen::is_own_port(addr.port())
+                    && crate::egress_policy::is_local_address(addr.ip()))
+            })
             .collect()
     }
 }
@@ -485,7 +512,8 @@ fn forbidden_local(host: &str) -> Response<Body> {
         .body(Body::from(format!(
             "403 Forbidden: a tunnel to {host} is refused, because it is this machine, a \
              link-local address, or a private network address asked for from another machine. \
-             To allow it, add the address to INTUTIC_EGRESS_ALLOW"
+             To allow it, add the address to INTUTIC_EGRESS_ALLOW. The proxy's own port is \
+             never opened"
         )))
         .unwrap()
 }
@@ -501,10 +529,23 @@ fn forbidden(host: &str) -> Response<Body> {
 
 #[cfg(test)]
 mod tests {
-    use super::{connect_admission, ConnectAdmission};
+    use super::{connect_admission, is_remote_client, ConnectAdmission};
     use crate::hostname_filter::is_ai_provider_host;
     use axum::http::StatusCode;
     use base64::Engine;
+
+    #[test]
+    fn a_sandbox_and_a_chaos_run_are_remote_clients_even_from_loopback() {
+        let loopback: Option<std::net::SocketAddr> = Some("127.0.0.1:50000".parse().unwrap());
+        let lan: Option<std::net::SocketAddr> = Some("192.168.1.42:50000".parse().unwrap());
+        assert!(!is_remote_client(false, false, loopback));
+        assert!(is_remote_client(false, false, lan));
+        // Docker Desktop delivers a sandbox from loopback.
+        assert!(is_remote_client(true, false, loopback));
+        assert!(is_remote_client(false, true, loopback));
+        // No peer on the request: the router did not route it.
+        assert!(!is_remote_client(false, false, None));
+    }
 
     fn ip(s: &str) -> Option<std::net::IpAddr> {
         Some(s.parse().unwrap())

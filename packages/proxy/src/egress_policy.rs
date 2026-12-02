@@ -450,25 +450,23 @@ impl EgressPolicy {
     /// `Mitm` regardless of mode — governance of AI traffic is the point, and
     /// intercepting is stricter than tunnelling, never looser.
     pub fn decide(&self, host: &str, _port: u16) -> EgressDecision {
-        if is_ai_provider_host(host) {
-            return EgressDecision::Mitm;
+        match (self.decide_listed(host), self.mode) {
+            (EgressDecision::Deny, EgressMode::Off) => EgressDecision::Allow,
+            (EgressDecision::Deny, EgressMode::Monitor) => EgressDecision::WouldDeny,
+            (decision, _) => decision,
         }
-        match self.mode {
-            EgressMode::Off => EgressDecision::Allow,
-            EgressMode::Monitor => {
-                if self.host_allowed(host) || self.ip_allowed(host) {
-                    EgressDecision::Allow
-                } else {
-                    EgressDecision::WouldDeny
-                }
-            }
-            EgressMode::Enforce => {
-                if self.host_allowed(host) || self.ip_allowed(host) {
-                    EgressDecision::Allow
-                } else {
-                    EgressDecision::Deny
-                }
-            }
+    }
+
+    /// [`Self::decide`] as `Enforce` decides it, whatever the mode: for a
+    /// client that is held to the allow list even when the policy is off or
+    /// only watching, which is a sandbox (`listen::FromSandbox`).
+    pub fn decide_listed(&self, host: &str) -> EgressDecision {
+        if is_ai_provider_host(host) {
+            EgressDecision::Mitm
+        } else if self.host_allowed(host) || self.ip_allowed(host) {
+            EgressDecision::Allow
+        } else {
+            EgressDecision::Deny
         }
     }
 
@@ -719,6 +717,19 @@ mod tests {
         assert_eq!(p.decide("github.com", 443), EgressDecision::Allow);
         // would be denied under Enforce, but Monitor lets it through + flags
         assert_eq!(p.decide("exfil.evil.com", 443), EgressDecision::WouldDeny);
+    }
+
+    #[test]
+    fn a_sandbox_is_held_to_the_list_in_every_mode() {
+        for mode in [EgressMode::Off, EgressMode::Monitor, EgressMode::Enforce] {
+            let p = EgressPolicy::from_entries(mode, ["github.com".to_string()]);
+            assert_eq!(p.decide_listed("api.anthropic.com"), EgressDecision::Mitm);
+            assert_eq!(p.decide_listed("github.com"), EgressDecision::Allow);
+            assert_eq!(p.decide_listed("exfil.evil.com"), EgressDecision::Deny);
+        }
+        // The mode still decides for everyone else.
+        let off = EgressPolicy::from_entries(EgressMode::Off, std::iter::empty());
+        assert_eq!(off.decide("exfil.evil.com", 443), EgressDecision::Allow);
     }
 
     #[test]

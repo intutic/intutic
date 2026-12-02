@@ -64,6 +64,73 @@ pub fn listener_open() -> bool {
     LISTENER_OPEN.get().copied().unwrap_or(false)
 }
 
+/// Marks a request that arrived on the sandbox listener
+/// (`INTUTIC_SANDBOX_LISTEN`).
+///
+/// A sandboxed agent reaches the proxy through the host gateway, and Docker
+/// Desktop delivers that from loopback, so by its address it is a program on
+/// this machine. Where it arrives tells them apart: the sandbox's firewall
+/// lets it reach this listener's port and no other. A request that carries
+/// this mark gets a tunnel only to a host on the egress allow list, whatever
+/// the egress mode, and none of the routes that are for this machine only.
+#[derive(Clone, Copy, Debug)]
+pub struct FromSandbox;
+
+/// Where to listen for sandboxes, from `INTUTIC_SANDBOX_LISTEN` (`value`): a
+/// comma-separated list of `ip:port`. Unset or blank, nowhere.
+pub fn resolve_sandbox_listen(value: Option<&str>) -> Result<Vec<SocketAddr>, String> {
+    let value = value.map(str::trim).unwrap_or("");
+    let mut addrs = Vec::new();
+    for part in value.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let addr: SocketAddr = part.parse().map_err(|_| {
+            format!(
+                "INTUTIC_SANDBOX_LISTEN: `{part}` is not an address and a port. Give one or \
+                 more, comma-separated, such as 127.0.0.1:4001"
+            )
+        })?;
+        if !addrs.contains(&addr) {
+            addrs.push(addr);
+        }
+    }
+    if addrs.is_empty() && !value.is_empty() {
+        return Err("INTUTIC_SANDBOX_LISTEN names no address".to_string());
+    }
+    Ok(addrs)
+}
+
+static SANDBOX_PORT: OnceLock<u16> = OnceLock::new();
+
+/// Record, once at startup, the port of the sandbox listener.
+pub fn set_sandbox_port(port: u16) {
+    let _ = SANDBOX_PORT.set(port);
+}
+
+/// The port of the sandbox listener, for whoever launches a sandbox
+/// (`GET /intutic/egress`). `None` for a proxy that has no such listener.
+pub fn sandbox_port() -> Option<u16> {
+    SANDBOX_PORT.get().copied()
+}
+
+/// The ports this proxy listens on: its own, and the one for sandboxes.
+static OWN_PORTS: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
+
+/// Record that this proxy listens on `port`.
+pub fn serving(port: u16) {
+    OWN_PORTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(port);
+}
+
+/// Whether this proxy listens on `port`. A tunnel to it on this machine would
+/// bring its client back in from loopback, as a program on this machine.
+pub fn is_own_port(port: u16) -> bool {
+    OWN_PORTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&port)
+}
+
 /// Whether `peer` is this machine. An IPv4 peer on a dual-stack `::` listener
 /// arrives as `::ffff:127.0.0.1`, which is loopback too.
 pub fn is_loopback_peer(peer: IpAddr) -> bool {
@@ -159,6 +226,26 @@ mod tests {
         assert!(err.contains("`localhost`"), "{err}");
         assert!(resolve_bind(Some("0.0.0.0:4000"), false).is_err());
         assert!(resolve_bind(Some(","), false).is_err());
+    }
+
+    #[test]
+    fn the_sandbox_listener_is_a_list_of_addresses_with_ports() {
+        assert!(resolve_sandbox_listen(None).unwrap().is_empty());
+        assert!(resolve_sandbox_listen(Some("  ")).unwrap().is_empty());
+        let both: Vec<SocketAddr> = vec![
+            "127.0.0.1:4001".parse().unwrap(),
+            "172.17.0.1:4001".parse().unwrap(),
+        ];
+        assert_eq!(
+            resolve_sandbox_listen(Some("127.0.0.1:4001, 172.17.0.1:4001,127.0.0.1:4001")).unwrap(),
+            both
+        );
+        // A port alone, a name, or only separators: said, not guessed at.
+        let err = resolve_sandbox_listen(Some("4001")).unwrap_err();
+        assert!(err.contains("`4001`"), "{err}");
+        assert!(resolve_sandbox_listen(Some("localhost:4001")).is_err());
+        assert!(resolve_sandbox_listen(Some("127.0.0.1")).is_err());
+        assert!(resolve_sandbox_listen(Some(",")).is_err());
     }
 
     #[test]

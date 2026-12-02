@@ -49,10 +49,10 @@ export function resolveProxyBinary(): string {
  * `kernelBridge`, so the address is read from the kernel: without it that
  * proxy listened on loopback only and its sandbox could not connect.
  *
- * It is not the default on purpose. A proxy on the bridge answers every
- * container on the host and spends the developer's own provider key for it.
- * `intutic start` runs for hours and may serve no sandbox at all, so it keeps
- * to what Node lists and does not go looking for the bridge.
+ * This puts the proxy's own port on the bridge, which only a proxy started
+ * for one sandbox should do: a chaos repetition's. The long-running proxy
+ * (`intutic start`, `intutic connect`) opens a separate port for sandboxes
+ * instead: see {@link sandboxListenEnv}.
  */
 export function sandboxBindEnv(
   env: NodeJS.ProcessEnv = process.env,
@@ -63,6 +63,38 @@ export function sandboxBindEnv(
   if (env.INTUTIC_PROXY_BIND?.trim() || platform !== 'linux') return {}
   const bridge = interfaces.docker0?.find((a) => a.family === 'IPv4' && !a.internal)?.address ?? kernelBridge()
   return bridge ? { INTUTIC_PROXY_BIND: `127.0.0.1,${bridge}` } : {}
+}
+
+/**
+ * What to add to the long-running proxy's environment so it listens for
+ * sandboxes on `port` (`INTUTIC_SANDBOX_LISTEN`), apart from its own port.
+ *
+ * A sandbox reaches the proxy as `host.docker.internal`. Docker Desktop
+ * delivers that from the host's loopback, where the proxy cannot tell it from
+ * a program on this machine by its address. On its own port it can: what
+ * arrives there gets a tunnel only to a host on the egress allow list, and
+ * none of the routes that are for this machine.
+ *
+ * Loopback, and on Linux the bridge's address too when Docker has it up: the
+ * same rule that used to put the proxy's own port there, now for this port
+ * only. It does not go looking for a bridge that is down, because a proxy on
+ * the bridge answers every container on the host and lends it the
+ * developer's provider key. An operator who opened the proxy on addresses of
+ * their choosing (`INTUTIC_PROXY_BIND`) gets this port on those addresses
+ * instead, and one who set `INTUTIC_SANDBOX_LISTEN` keeps it.
+ */
+export function sandboxListenEnv(
+  port: number,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  interfaces: NodeJS.Dict<node_os.NetworkInterfaceInfo[]> = node_os.networkInterfaces(),
+): Record<string, string> {
+  if (env.INTUTIC_SANDBOX_LISTEN?.trim()) return {}
+  const opened = (env.INTUTIC_PROXY_BIND ?? '').split(',').map((ip) => ip.trim()).filter(Boolean)
+  const bridge = platform === 'linux' ? interfaces.docker0?.find((a) => a.family === 'IPv4' && !a.internal)?.address : undefined
+  const ips = opened.length ? opened : ['127.0.0.1', ...(bridge ? [bridge] : [])]
+  const listen = [...new Set(ips)].map((ip) => (ip.includes(':') ? `[${ip}]:${port}` : `${ip}:${port}`))
+  return { INTUTIC_SANDBOX_LISTEN: listen.join(',') }
 }
 
 /** The IPv4 address in the output of `ip -4 -o addr show dev docker0`, if any. */

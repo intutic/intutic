@@ -4707,7 +4707,7 @@ Injects the proxy environment into the child process, then spawns it with inheri
 | `ANTHROPIC_CUSTOM_HEADERS` | Claude Code: the same identity as `X-Intutic-*` headers, after any headers already set |
 
 The base-URL variables point at the local proxy, `http://localhost:4000`, or at
-`INTUTIC_PROXY_URL` when it is set; inside `--sandbox` they point at the host the proxy runs on.
+`INTUTIC_PROXY_URL` when it is set; inside `--sandbox` they point at the host the proxy runs on, at the port it opened for sandboxes.
 Each carries the agent-graph identity as a path prefix (`/_i/<graph>/<node>/<parent>/<depth>`),
 which the proxy strips before routing; the `OPENAI_*` URLs other than `OPENAI_HOST` end in `/v1`.
 

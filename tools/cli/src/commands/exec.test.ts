@@ -179,3 +179,37 @@ describe('sandboxEgressWarning', () => {
     expect(sandboxEgressWarning({})).toBeNull()
   })
 })
+
+describe('sandboxPort', () => {
+  it('is the port the proxy reports for sandboxes', async () => {
+    const { sandboxPort } = await import('./exec.js')
+    expect(sandboxPort({ mode: 'off', sandbox_port: 4123 })).toBe(4123)
+  })
+
+  it('is null for a proxy with no sandbox listener, or one that did not answer', async () => {
+    const { sandboxPort } = await import('./exec.js')
+    for (const status of [null, undefined, {}, { sandbox_port: null }, { sandbox_port: '4123' }, { sandbox_port: 0 }, { sandbox_port: 70000 }, { sandbox_port: 4000.5 }]) {
+      expect(sandboxPort(status)).toBeNull()
+    }
+  })
+})
+
+describe('sandboxRoute', () => {
+  it('sends the sandbox to the proxy\'s sandbox listener, with nothing to warn about', async () => {
+    const { sandboxRoute } = await import('./exec.js')
+    expect(sandboxRoute({ mode: 'off', sandbox_port: 4123 }, 4000)).toEqual({ port: 4123, warning: null })
+  })
+
+  it('falls back to the proxy\'s own port and says what that leaves open', async () => {
+    const { sandboxRoute } = await import('./exec.js')
+    const route = sandboxRoute({ mode: 'off' }, 4000)
+    expect(route?.port).toBe(4000)
+    expect(route?.warning).toContain('INTUTIC_EGRESS_MODE=enforce')
+  })
+
+  it('has no route when no proxy answered', async () => {
+    // Its own port would make the sandbox a program on this machine to a proxy started later.
+    const { sandboxRoute } = await import('./exec.js')
+    expect(sandboxRoute(null, 4000)).toBeNull()
+  })
+})

@@ -47,8 +47,8 @@ import { log } from '../lib/logger.js'
 import { loadConfig, loadCredentials } from '../config/store.js'
 import { installLocalGates, localGatesInstalled } from '../lib/localGates.js'
 import { ensureValkey, valkeyRemediation } from '../lib/ensureValkey.js'
-import { localProxyBinary, sandboxBindEnv } from '../lib/proxyBinary.js'
-import { localProxyPort } from '../lib/localProxy.js'
+import { localProxyBinary, sandboxListenEnv } from '../lib/proxyBinary.js'
+import { localProxyPort, sandboxListenPort } from '../lib/localProxy.js'
 
 /** How long `.intutic/sops` must be quiet before the gates are refreshed. */
 const SOPS_DEBOUNCE_MS = 500
@@ -166,7 +166,9 @@ export async function runStart(opts: {
     stdio: 'inherit',
     env: {
       ...process.env,
-      ...sandboxBindEnv(),
+      // A port of its own for `intutic exec --sandbox`, which asks the proxy
+      // where it is. The proxy's own port stays on this machine.
+      ...sandboxListenEnv(await sandboxListenPort(Number(proxyPort))),
       PORT: proxyPort,
       // Tell the proxy which mode it is in rather than pointing it at an
       // address we already know is dead — it skips a redundant connect and

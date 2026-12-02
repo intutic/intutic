@@ -10,6 +10,8 @@
  * @module
  */
 
+import * as net from 'node:net'
+
 const DEFAULT_PROXY_PORT = 4000
 
 /** The local proxy's port, from `INTUTIC_PROXY_URL` (an empty value means unset). */
@@ -30,4 +32,36 @@ export function localProxyPort(): number {
  */
 export function localProxyProbeBase(): string {
   return `http://127.0.0.1:${localProxyPort()}`
+}
+
+/** Listens on `port` (0: any) for a moment. The port it got, or null when it is taken. */
+function tryPort(port: number): Promise<number | null> {
+  return new Promise((resolve) => {
+    const server = net.createServer()
+    server.unref()
+    server.on('error', () => resolve(null))
+    server.listen(port, '127.0.0.1', () => {
+      const addr = server.address()
+      const got = typeof addr === 'object' && addr ? addr.port : 0
+      server.close(() => resolve(got || null))
+    })
+  })
+}
+
+/** A port nothing on this machine listens on right now. */
+export async function freePort(): Promise<number> {
+  const port = await tryPort(0)
+  if (port === null) throw new Error('no free port')
+  return port
+}
+
+/**
+ * The port for the proxy's sandbox listener: the one after the proxy's own
+ * (`mainPort`), so a sandbox that outlives a restart of the proxy finds it
+ * again and no other program gets the port in between. Any free port when
+ * that one is taken.
+ */
+export async function sandboxListenPort(mainPort: number): Promise<number> {
+  const next = mainPort + 1
+  return (next < 65536 ? await tryPort(next) : null) ?? freePort()
 }

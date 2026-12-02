@@ -28,6 +28,7 @@ set -uo pipefail
 
 KERNEL="" ROOTFS="" TAP="tap-intutic" GUEST_IP="172.16.0.2" HOST_IP="172.16.0.1"
 PREFIX="30" VCPUS="1" MEM="512" ALLOW="" GUEST_KEY="${INTUTIC_FC_GUEST_KEY:-}"
+PROXY_PORT="4000"
 CMD=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -40,11 +41,19 @@ while [ "$#" -gt 0 ]; do
     --vcpus) VCPUS="$2"; shift 2;;
     --mem) MEM="$2"; shift 2;;
     --allow) ALLOW="$2"; shift 2;;
+    --proxy-port) PROXY_PORT="$2"; shift 2;;
     --) shift; CMD=("$@"); break;;
     *) echo "firecracker-launch: unknown arg '$1'" >&2; exit 2;;
   esac
 done
 [ -n "$KERNEL" ] && [ -n "$ROOTFS" ] || { echo "firecracker-launch: --kernel and --rootfs are required" >&2; exit 2; }
+# It goes into a firewall rule below, so it has to be a port and nothing else.
+case "$PROXY_PORT" in
+  ''|*[!0-9]*) echo "firecracker-launch: --proxy-port '$PROXY_PORT' is not a port" >&2; exit 2;;
+esac
+if [ "${#PROXY_PORT}" -gt 5 ] || [ "$PROXY_PORT" -lt 1 ] || [ "$PROXY_PORT" -gt 65535 ]; then
+  echo "firecracker-launch: --proxy-port '$PROXY_PORT' is not a port" >&2; exit 2
+fi
 # The agent runs in the guest over ssh, so without the guest key nothing would
 # run. Refuse before touching the host, rather than boot the VM and exit 0.
 if [ -z "$GUEST_KEY" ]; then
@@ -76,6 +85,13 @@ sudo sysctl -w net.ipv4.ip_forward=1 >/dev/null
 # Host-side default-deny egress for the guest: allow the proxy (host) + DNS +
 # operator --allow CIDRs and established return traffic; drop the rest. The
 # agent inside the guest cannot alter this — it lives on the host.
+#
+# Two chains, because the guest's packets take two paths. One addressed to the
+# host itself is delivered there (input) and never passes forward, so the
+# forward chain alone left every port the host listens on open to the guest,
+# with no proxy in between. The input chain lets the guest's link reach the
+# proxy's port and DNS on the host, and the replies to what the host opened
+# (the ssh session the agent runs over).
 EXTRA=""
 if [ -n "$ALLOW" ]; then
   OLDIFS="$IFS"; IFS=','
@@ -85,6 +101,13 @@ if [ -n "$ALLOW" ]; then
 fi
 sudo "$NFT" -f - <<EOF
 table inet intutic_vm_egress {
+  chain input {
+    type filter hook input priority 0; policy accept;
+    iifname "${TAP}" ct state established,related accept
+    iifname "${TAP}" tcp dport ${PROXY_PORT} accept
+    iifname "${TAP}" meta l4proto { tcp, udp } th dport 53 accept
+    iifname "${TAP}" drop
+  }
   chain forward {
     type filter hook forward priority 0; policy accept;
     ip saddr ${GUEST_IP} ct state established,related accept
@@ -95,6 +118,13 @@ table inet intutic_vm_egress {
   }
 }
 EOF
+# The honesty rule of the container backend: a guest with no firewall is worse
+# than no guest, because the caller believes it is contained. Both chains load
+# as one, so a rule the host's nft refuses leaves neither.
+if [ "$?" -ne 0 ]; then
+  echo "firecracker-launch: FAILED to apply the guest's egress firewall; refusing to boot it ungoverned" >&2
+  exit 90
+fi
 
 NETMASK="$(python3 -c "import ipaddress;print(ipaddress.IPv4Network('0.0.0.0/${PREFIX}').netmask)" 2>/dev/null || echo 255.255.255.252)"
 BOOT_ARGS="console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw ip=${GUEST_IP}::${HOST_IP}:${NETMASK}::eth0:off"
