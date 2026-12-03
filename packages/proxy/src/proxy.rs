@@ -2551,8 +2551,8 @@ fn insert_provider_credential(
 /// its request (`own_key_only` in `handle_proxy`).
 ///
 /// `own_key` is what the sandbox could bring instead, when there is such a
-/// thing: nothing serves a Bedrock, Vertex AI or Azure model, or a decision
-/// model, but a credential the proxy holds. `virtual_key`: the caller sent a
+/// thing: nothing serves a Bedrock, Vertex AI or Azure model but a credential
+/// the proxy holds. `virtual_key`: the caller sent a
 /// `vk_`, which is a signed-in CLI in front of a proxy with no control plane
 /// to check the key with (`intutic start`).
 pub(crate) fn sandbox_key_refusal(
@@ -7321,9 +7321,10 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                 if bandit_active {
                     release_routing_lock(&state, &tool_scope_id).await;
                 }
-                // A Gemini model is served on a key the caller names itself;
-                // every other cloud's credential is the proxy's.
-                let own_key = (cloud == crate::cloud::CloudProvider::GoogleAi)
+                // A Gemini model is served on a key the caller names itself,
+                // unless it came with a `vk_`, whose header is not read.
+                // Every other cloud's credential is the proxy's.
+                let own_key = (cloud == crate::cloud::CloudProvider::GoogleAi && !virtual_key)
                     .then_some("its own Gemini key in the `x-goog-api-key` header");
                 return sandbox_key_refusal(cloud.display_name(), own_key, virtual_key);
             }
@@ -7416,7 +7417,7 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
         // A provider key that came with a request in another provider's
         // format is not sent on to this one: it is not known to be this
         // provider's, and would be handed to a third party.
-        let own_key = if virtual_key {
+        let own_key = if is_same_provider {
             format!("a {name} key of its own")
         } else {
             format!("a {name} key, with the model asked for in {name}'s own request format")

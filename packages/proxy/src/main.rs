@@ -792,31 +792,35 @@ async fn main() -> anyhow::Result<()> {
              listener a port of its own"
         );
     }
-    let mut bound: Vec<std::net::IpAddr> = Vec::new();
-    for ip in ips {
-        let addr = SocketAddr::new(ip, port);
-        // An every-interface address earlier in the list listens here already.
-        // What answers is then this proxy, not another program.
-        let covered = bound.iter().any(|any| listen::covers(*any, ip));
-        // Not a port something answers on already: see `listen::is_answered`.
-        // Every harness on this machine sends its model calls here.
-        if !covered && listen::is_answered(addr).await {
+    // Not a port something answers on already: see `listen::is_answered`.
+    // Every harness on this machine sends its model calls to the proxy's own
+    // port. Every address is asked before any is bound: none of this proxy's
+    // listeners is up yet, so whatever answers is another program. Asked one
+    // at a time as they were opened, an address that an every-interface one
+    // earlier in the list covers was answered by the proxy itself.
+    let own: Vec<SocketAddr> = ips.iter().map(|ip| SocketAddr::new(*ip, port)).collect();
+    for addr in &own {
+        if listen::is_answered(*addr).await {
             anyhow::bail!(
                 "PORT: something already answers on {addr}. Stop it, or give the proxy \
                  another port"
             );
         }
-        let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| {
-            if covered {
-                anyhow::anyhow!(
-                    "INTUTIC_PROXY_BIND: cannot listen on {addr}, which an every-interface \
-                     address earlier in the list already covers: {e}. Name one or the other"
-                )
-            } else {
-                anyhow::anyhow!("PORT: cannot listen on {addr}: {e}")
-            }
-        })?;
-        bound.push(ip);
+    }
+    for addr in &sandbox_listen {
+        if listen::is_answered(*addr).await {
+            anyhow::bail!(
+                "INTUTIC_SANDBOX_LISTEN: something already answers on {addr}. \
+                 Give the sandbox listener a port nothing else uses"
+            );
+        }
+    }
+    let mut bound: Vec<SocketAddr> = Vec::new();
+    for addr in own {
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .map_err(|e| anyhow::anyhow!(listen::cannot_listen("PORT", addr, &e, &bound)))?;
+        bound.push(addr);
         listen::serving(listener.local_addr()?.port());
         tracing::info!("Listening on {}", addr);
         let app = app.clone();
@@ -830,17 +834,15 @@ async fn main() -> anyhow::Result<()> {
     }
     let sandbox_app = router::for_sandbox(app.clone());
     for addr in sandbox_listen {
-        // Not a port something answers on already, another program or this
-        // proxy's own listener: see `listen::is_answered`.
-        if listen::is_answered(addr).await {
-            anyhow::bail!(
-                "INTUTIC_SANDBOX_LISTEN: something already answers on {addr}. \
-                 Give the sandbox listener a port nothing else uses"
-            );
-        }
-        let listener = tokio::net::TcpListener::bind(addr)
-            .await
-            .map_err(|e| anyhow::anyhow!("INTUTIC_SANDBOX_LISTEN: cannot listen on {addr}: {e}"))?;
+        let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| {
+            anyhow::anyhow!(listen::cannot_listen(
+                "INTUTIC_SANDBOX_LISTEN",
+                addr,
+                &e,
+                &bound
+            ))
+        })?;
+        bound.push(addr);
         // The port it got, which is not the one asked for when that was 0.
         // The first one is what `GET /intutic/egress` reports.
         let addr = listener.local_addr()?;

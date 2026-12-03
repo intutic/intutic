@@ -811,9 +811,11 @@ pub(crate) async fn handle(call: Call<'_>) -> Response {
         // A virtual key never leaves the proxy.
         RequestCredential::VirtualKey(_) => {
             // The credential below is the proxy's. A self-hosted upstream
-            // (`other`) gets none, so there is nothing to withhold.
+            // (`other`) gets none, so there is nothing to withhold. A caller
+            // that sends the provider's own key has it forwarded, above.
             if own_key_only && route.provider != "other" {
-                return crate::proxy::sandbox_key_refusal(route.provider, None, true);
+                let own_key = format!("a {} key of its own", route.provider);
+                return crate::proxy::sandbox_key_refusal(route.provider, Some(&own_key), true);
             }
             let require_provisioned = crate::gateway::provisioned_key_required_for(
                 key_record.and_then(|k| k.byok_required),

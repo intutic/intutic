@@ -261,9 +261,20 @@ impl Drop for Running {
 /// The built proxy, started the way `intutic start` starts it, in a home of
 /// its own (`name`). Its stderr goes to `err.log` there.
 fn built_proxy(name: &str, port: u16, sandbox_listen: &str) -> (Running, std::path::PathBuf) {
+    built_proxy_on(name, port, sandbox_listen, None)
+}
+
+/// The same, listening on the addresses in `bind` (`INTUTIC_PROXY_BIND`).
+fn built_proxy_on(
+    name: &str,
+    port: u16,
+    sandbox_listen: &str,
+    bind: Option<&str>,
+) -> (Running, std::path::PathBuf) {
     let home = std::env::temp_dir().join(format!("intutic-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
-    let child = std::process::Command::new(env!("CARGO_BIN_EXE_intutic-proxy"))
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_intutic-proxy"));
+    command
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", &home)
@@ -276,9 +287,11 @@ fn built_proxy(name: &str, port: u16, sandbox_listen: &str) -> (Running, std::pa
         .env("INTUTIC_EGRESS_ALLOW", "127.0.0.1")
         .current_dir(&home)
         .stdout(std::process::Stdio::null())
-        .stderr(std::fs::File::create(home.join("err.log")).unwrap())
-        .spawn()
-        .expect("the proxy binary runs");
+        .stderr(std::fs::File::create(home.join("err.log")).unwrap());
+    if let Some(bind) = bind {
+        command.env("INTUTIC_PROXY_BIND", bind);
+    }
+    let child = command.spawn().expect("the proxy binary runs");
     (Running(child), home)
 }
 
@@ -445,6 +458,36 @@ async fn the_built_proxy_does_not_put_the_sandbox_listener_on_its_own_port() {
     assert!(!exit.success(), "{exit}");
     assert!(said.contains("is the proxy's own port"), "{said}");
 
+    drop(running);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Every address is asked before any is bound. Asked one at a time as they
+/// were opened, loopback after `::` was answered by the proxy's own listener
+/// and so was not asked at all: with another program on every IPv4 interface
+/// of the port, macOS then gave the proxy that program's loopback connections.
+#[tokio::test]
+async fn the_built_proxy_asks_every_address_before_it_listens_on_any() {
+    let holder = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let taken = holder.local_addr().unwrap().port();
+    let (mut running, home) = built_proxy_on(
+        "bind-list-taken",
+        taken,
+        "127.0.0.1:0",
+        Some("::,127.0.0.1"),
+    );
+
+    let (exit, said) = ended(&mut running, &home).await;
+    let exit = exit.expect("the proxy went on to serve on a port another program holds");
+    assert!(!exit.success(), "{exit}");
+    assert!(
+        said.contains(&format!(
+            "PORT: something already answers on 127.0.0.1:{taken}"
+        )),
+        "{said}"
+    );
+
+    drop(holder);
     drop(running);
     let _ = std::fs::remove_dir_all(&home);
 }

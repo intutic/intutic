@@ -560,6 +560,8 @@ function defineDaemonInstall(cmd: Command): Command {
     .option('--port <port>', 'With --proxy: proxy listen port (default: the port of $INTUTIC_PROXY_URL, else 4000)')
     .option('--valkey-url <url>', 'With --proxy: Valkey URL to attach to; omit to run standalone (INTUTIC_STANDALONE=1)')
     .option('--upstream-url <url>', 'With --proxy: upstream LLM provider base URL')
+    .option('--egress-mode <mode>', 'With --proxy: the egress mode, off, monitor or enforce (INTUTIC_EGRESS_MODE)')
+    .option('--egress-allow <list>', 'With --proxy: the egress allow list, comma-separated hosts and addresses (INTUTIC_EGRESS_ALLOW)')
     .action(async (opts, cmd) => {
       if (opts.proxy) {
         // The standalone proxy has no control plane, so no workspace or key.
@@ -570,6 +572,8 @@ function defineDaemonInstall(cmd: Command): Command {
           port:        opts.port,
           valkeyUrl:   opts.valkeyUrl,
           upstreamUrl: opts.upstreamUrl,
+          egressMode:  opts.egressMode,
+          egressAllow: opts.egressAllow,
           binaryPath:  opts.binaryPath,
           dryRun:      opts.dryRun,
           system:      opts.system,

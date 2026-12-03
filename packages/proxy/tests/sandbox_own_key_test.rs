@@ -225,7 +225,8 @@ async fn a_sandbox_without_a_virtual_key_is_served_on_its_own_key_only() {
     let (status, body) = (res.status().as_u16(), res.text().await.unwrap_or_default());
     assert_eq!(status, 403, "a sandbox's decision call: {body}");
     assert!(body.contains("sandbox_own_key"), "{body}");
-    assert!(body.contains("nothing the sandbox can bring"), "{body}");
+    // A decision call with the provider's own key is forwarded on it.
+    assert!(body.contains("key of its own"), "{body}");
 
     // Its own key, for the provider that key is for: served, on that key, and
     // the key is not kept.

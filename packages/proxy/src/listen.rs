@@ -45,6 +45,32 @@ pub fn resolve_bind(value: Option<&str>, gateway: bool) -> Result<Vec<IpAddr>, S
     Ok(addrs)
 }
 
+/// Why the proxy could not listen on `addr`, named in `setting`, for whoever
+/// started it. `bound` is what this proxy already listens on. When one of
+/// those has the same port and one of the two covers the other ([`covers`]),
+/// the list is the cause and the message says so: the system's "address
+/// already in use" alone reads as another program having the port.
+pub fn cannot_listen(
+    setting: &str,
+    addr: SocketAddr,
+    error: &std::io::Error,
+    bound: &[SocketAddr],
+) -> String {
+    let own = bound.iter().find(|other| {
+        addr.port() != 0
+            && other.port() == addr.port()
+            && (covers(other.ip(), addr.ip()) || covers(addr.ip(), other.ip()))
+    });
+    match own {
+        Some(other) => format!(
+            "{setting}: cannot listen on {addr}: {error}. This proxy already listens on \
+             {other}, and one of the two covers the other: name an every-interface address \
+             alone"
+        ),
+        None => format!("{setting}: cannot listen on {addr}: {error}"),
+    }
+}
+
 /// Whether a listener on `any` already answers for `other`: an
 /// every-interface address does for the addresses of its own family, and
 /// `::` for IPv4 too wherever a listener on it is not IPv6-only by default,
@@ -242,6 +268,36 @@ mod tests {
         assert!(!covers(ip("0.0.0.0"), ip("::1")));
         assert!(!covers(ip("127.0.0.1"), ip("127.0.0.1")));
         assert!(!covers(ip("::1"), ip("::1")));
+    }
+
+    #[test]
+    fn a_failed_listen_says_when_the_proxys_own_list_is_the_cause() {
+        let sock = |s: &str| s.parse::<SocketAddr>().unwrap();
+        let in_use = std::io::Error::from(std::io::ErrorKind::AddrInUse);
+        let bound = [sock("0.0.0.0:4000")];
+        // An every-interface address already listed, in either order.
+        let said = cannot_listen("PORT", sock("127.0.0.1:4000"), &in_use, &bound);
+        assert!(
+            said.starts_with("PORT: cannot listen on 127.0.0.1:4000"),
+            "{said}"
+        );
+        assert!(said.contains("already listens on 0.0.0.0:4000"), "{said}");
+        let said = cannot_listen(
+            "PORT",
+            sock("0.0.0.0:4000"),
+            &in_use,
+            &[sock("127.0.0.1:4000")],
+        );
+        assert!(said.contains("already listens on 127.0.0.1:4000"), "{said}");
+        // Another port, another family, or any port: someone else has it.
+        for addr in ["127.0.0.1:4001", "[::1]:4000", "127.0.0.1:0"] {
+            let said = cannot_listen("INTUTIC_SANDBOX_LISTEN", sock(addr), &in_use, &bound);
+            assert!(!said.contains("already listens"), "{said}");
+            assert!(
+                said.starts_with("INTUTIC_SANDBOX_LISTEN: cannot listen on"),
+                "{said}"
+            );
+        }
     }
 
     #[test]
