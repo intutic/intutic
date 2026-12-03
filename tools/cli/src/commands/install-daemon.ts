@@ -571,7 +571,10 @@ async function installLinux(
 
   const cmdArgs = system ? [] : ['--user']
   execFileSync('systemctl', [...cmdArgs, 'daemon-reload'])
-  execFileSync('systemctl', [...cmdArgs, 'enable', '--now', paths.unitName!])
+  // `restart`, not `enable --now`: that leaves a running service on the unit
+  // file it was started from, so installing again changed nothing.
+  execFileSync('systemctl', [...cmdArgs, 'enable', paths.unitName!])
+  execFileSync('systemctl', [...cmdArgs, 'restart', paths.unitName!])
 
   console.log(`\n✅ systemd ${system ? 'system' : 'user'} unit installed and started.`)
 }
@@ -824,7 +827,9 @@ export async function installMcpDaemon(opts: InstallDaemonOptions): Promise<void
       await fs.writeFile(paths.targetPath, unit, 'utf-8')
       const cmdArgs = system ? [] : ['--user']
       execFileSync('systemctl', [...cmdArgs, 'daemon-reload'])
-      execFileSync('systemctl', [...cmdArgs, 'enable', '--now', paths.unitName!])
+      // `restart`, not `enable --now`: see installLinux.
+      execFileSync('systemctl', [...cmdArgs, 'enable', paths.unitName!])
+      execFileSync('systemctl', [...cmdArgs, 'restart', paths.unitName!])
       console.log(`\n✅ MCP systemd ${system ? 'system' : 'user'} unit installed and started.`)
       break
     }
