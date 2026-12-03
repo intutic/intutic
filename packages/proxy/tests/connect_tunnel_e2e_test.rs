@@ -188,9 +188,21 @@ async fn connect_tunnels_intercepted_and_blind() {
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let proxy = listener.local_addr().unwrap();
-    // The MITM path hands decrypted traffic to this process on PORT.
-    std::env::set_var("PORT", proxy.port().to_string());
     let app = intutic_proxy::router::build_router(state);
+    // The MITM path hands decrypted traffic to listeners of its own.
+    for (pipe, pipe_app) in intutic_proxy::router::bind_tunnel_pipes(&app)
+        .await
+        .expect("the listeners for intercepted tunnels")
+    {
+        tokio::spawn(async move {
+            axum::serve(
+                pipe,
+                pipe_app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .ok();
+        });
+    }
     // The listener for sandboxes, as `main` serves it beside the proxy's own.
     let sandbox_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let sandbox = sandbox_listener.local_addr().unwrap();
@@ -299,6 +311,19 @@ async fn connect_tunnels_intercepted_and_blind() {
             ["127.0.0.1".to_string(), "::1".to_string()],
         ),
     );
+    // Loopback is listed now, and the listeners for intercepted tunnels are on
+    // it. They are the proxy's own ports: a tunnel to one would bring its
+    // client back in as a tunnel's, with the sandbox mark or without it.
+    for sandbox_pipe in [false, true] {
+        let pipe = intutic_proxy::listen::pipe_port(sandbox_pipe).expect("the pipe is up");
+        let refused = connect_through(proxy, &format!("127.0.0.1:{pipe}")).await;
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|head| head.starts_with("HTTP/1.1 403")),
+            "a tunnel to the proxy's own listener for tunnels: {refused:?}"
+        );
+    }
     let (port, upstream_cert) = tls_upstream().await;
     let tunnel = connect_through(proxy, &format!("localhost:{port}"))
         .await

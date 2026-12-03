@@ -93,7 +93,9 @@ Sandbox egress: enforce; hosts allowed: .npmjs.org,.yarnpkg.com (INTUTIC_EGRESS_
   you start the run, for example
   `INTUTIC_EGRESS_ALLOW=pypi.org,files.pythonhosted.org intutic chaos run …`.
   Any other host is refused with a `403`, and so are your own machine's
-  addresses, such as `127.0.0.1`.
+  addresses, such as `127.0.0.1`. A host on your private network (`10.x`,
+  `172.16`–`172.31`, `192.168.x`) needs its address or range in the list as
+  well as its name.
 - **A fault on `*` names no host.** The same goes for any wildcard with no
   dot after the star, such as `*npmjs.org`: it matches hosts no allow entry
   can name, so the fault could never fire. A fault on an address, such as

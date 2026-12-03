@@ -69,25 +69,33 @@ sandbox apart: on Docker Desktop a sandbox's requests arrive from loopback,
 like those of any program on the machine.
 
 On that port the sandbox is served on the key it brings. Signed in, that is
-your Intutic virtual key, and the proxy serves it as it serves you. Not signed
-in, the sandbox carries your `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, and
-each goes to its own provider and nowhere else: the proxy does not add a key
-from its own environment, a cloud's configuration or the token it keeps from
-your session, and a request only one of those could serve gets a `403`
-(`sandbox_own_key`). The proxy's own port is not held to this.
+your Intutic virtual key: a proxy started by `intutic connect` checks it with
+the control plane and serves the sandbox as it serves you. Not signed in, the
+sandbox carries your `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, and each goes
+out with the requests the agent makes in that provider's own format. The
+proxy does not add a key from its own environment, a cloud's configuration or
+the token it keeps from your session, so a request only one of those could
+serve gets a `403` (`sandbox_own_key`): another provider's model, a Claude
+model asked for in OpenAI's format, a model on Bedrock or Vertex AI. For
+those, sign in. The same `403` answers a virtual key the proxy cannot
+check, which is the case when you are signed in and the proxy was started
+with `intutic start`: use `intutic connect` there. The proxy's own port is not
+held to this.
 
 Docker Desktop (macOS, Windows) delivers the container's
 `host.docker.internal` connections to the host's loopback, so nothing more is
-needed there. With Docker or Podman on Linux, `host.docker.internal` is the
-bridge's address on the host. `intutic start` opens the sandbox port there
+needed there. With Docker on Linux, `host.docker.internal` is the address of
+the `docker0` bridge on the host. `intutic start` opens the sandbox port there
 when the bridge exists, which it does once Docker has started. If Docker
-starts after the proxy, start the proxy again, or set the port yourself, for
-example
+starts after the proxy, start the proxy again. With Podman or rootless Docker
+the host has no `docker0`, and you set the port yourself on the address the
+container reaches the host by, for example
 `INTUTIC_SANDBOX_LISTEN=127.0.0.1:4001,172.17.0.1:4001` (see
 [`INTUTIC_SANDBOX_LISTEN`](/reference/configuration#core)). The proxy's own
-port stays on loopback. `intutic exec --sandbox` asks the port on the bridge
-before it starts a container and says so when the proxy does not answer
-there. A proxy installed as a service does not open the port on the bridge:
+port stays on loopback. Pick another port than `4001` if something else is
+on it, such as a LiteLLM gateway. `intutic exec --sandbox` asks the port on
+the bridge before it starts a container and says so when the proxy does not
+answer there. A proxy installed as a service does not open the port on the bridge:
 for sandboxes on Linux, start the proxy with `intutic start`.
 
 A proxy with no sandbox port is used on its own port: one started by an older
@@ -121,6 +129,10 @@ intutic exec --sandbox -- true    # builds intutic/sandbox:<CLI version> once
 docker build --build-arg INTUTIC_VERSION="$(intutic --version)" -t my-agent-sandbox .
 intutic exec --sandbox --sandbox-image my-agent-sandbox -- python3 my_agent.py
 ```
+
+Your image keeps the entrypoint, and so the firewall, of the sandbox image it
+was built from. After you upgrade the CLI, run the first line again and
+rebuild yours.
 
 For an agent that runs on Node — Claude Code, Codex, Gemini CLI — start from
 `intutic/sandbox:<CLI version>-node` instead: the default image plus Node.js
@@ -178,7 +190,7 @@ The guest reaches the proxy at the host's address on the tap link, which
 exists only once the microVM starts, so the proxy's port for sandboxes has to
 be open on every interface: `INTUTIC_SANDBOX_LISTEN=0.0.0.0:4001`. The proxy's
 own port can stay on loopback. The launcher asks the proxy there before it
-boots the guest, and stops with exit `91` when the proxy does not answer.
+boots the guest, and stops with exit `93` when the proxy does not answer.
 
 The host holds the guest's firewall: whatever arrives on the guest's link
 reaches the proxy's port and DNS on the host, the host's resolvers on port

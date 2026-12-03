@@ -250,6 +250,8 @@ describe('sandboxBridgeWarning', () => {
     expect(asked).toEqual([[4001, '172.17.0.1']])
     expect(warning).toContain('172.17.0.1:4001')
     expect(warning).toContain('`intutic start`')
+    // Starting it again changes nothing for someone who chose the addresses.
+    expect(warning).toContain('INTUTIC_PROXY_BIND')
     expect(warning).toContain('INTUTIC_SANDBOX_LISTEN=127.0.0.1:4001,172.17.0.1:4001')
   })
 

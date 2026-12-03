@@ -9,10 +9,12 @@
 //!
 //! ## The three modes
 //!
-//! - `Off`     — today's behaviour exactly: AI hosts are intercepted, every
-//!               other host is tunnelled. Nothing is ever denied. This is the
-//!               default, so an existing deployment sees no change.
-//! - `Monitor` — same connectivity as `Off` (nothing is denied), but every
+//! - `Off`     — AI hosts are intercepted, every other host is tunnelled. The
+//!               allow list denies nothing. This is the default. What is
+//!               refused in every mode is below (`refuses_target`): a tunnel
+//!               to the proxy's own machine, and from a client on another
+//!               machine into a private network.
+//! - `Monitor` — same connectivity as `Off` (the allow list denies nothing), but every
 //!               connection that *would* be denied under `Enforce` is logged as
 //!               `egress_would_deny`. This lets an operator measure blast radius
 //!               before committing to enforcement.
@@ -33,11 +35,12 @@
 //! - CIDR / bare IP  — `10.0.0.0/8`, `192.168.1.5` match an **IP-literal**
 //!                      CONNECT target inside the range.
 //!
-//! CIDR entries match only when the CONNECT target is itself an IP literal. We
-//! deliberately do not resolve DNS names here: a resolve in the hot path would
-//! be both a latency cost and a spoofing surface (the name could resolve to a
-//! different address than the one the kernel will dial). Name policy is matched
-//! by name; address policy is matched by address.
+//! CIDR entries match only when the CONNECT target is itself an IP literal.
+//! The allow list is not matched against what a name resolves to: name policy
+//! is matched by name; address policy is matched by address. The rules for
+//! this machine and for private networks are about addresses, so the tunnel
+//! (`tls_mitm`) resolves a name once, checks what it got, and connects to
+//! those addresses and no others.
 
 use std::collections::BTreeSet;
 use std::net::IpAddr;

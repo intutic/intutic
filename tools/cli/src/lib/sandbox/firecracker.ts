@@ -6,9 +6,10 @@
  *
  * The egress model is identical in spirit — the microVM's only route out is the
  * governing proxy — but enforced on the *host* side, by a default-deny firewall
- * on the guest's tap interface (the L2 rule shape, scoped to the guest's
- * source address). That keeps the enforcement outside the guest, where the
- * agent cannot touch it, which is stronger than the in-container firewall.
+ * on the guest's tap interface (the L2 rule shape, matched on that link and
+ * not on a source address, which the guest sets). That keeps the enforcement
+ * outside the guest, where the agent cannot touch it, which is stronger than
+ * the in-container firewall.
  *
  * Honesty status: the microVM *boots on real KVM*
  * — validated on a GCE nested-virt host, where Firecracker loaded and ran the

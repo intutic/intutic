@@ -185,14 +185,26 @@ async fn a_tunnel_to_this_machine_is_refused_unless_its_address_is_listed() {
         EgressMode::Off,
         ["::1".to_string()],
     ));
-    let (status, _, mut tunnel) = connect(proxy, &format!("localhost:{port}")).await;
-    assert_eq!(status, "HTTP/1.1 200 OK");
-    let mut through = Vec::new();
-    let _ = tokio::time::timeout(Duration::from_secs(5), tunnel.read_to_end(&mut through)).await;
-    assert!(
-        !String::from_utf8_lossy(&through).contains("only-this-machine"),
-        "the tunnel reached an address that was not listed"
-    );
+    // Only where `localhost` has an IPv6 address: where it resolves to
+    // 127.0.0.1 alone, nothing it resolves to is listed and the answer is a
+    // 403, which the cases above already cover.
+    let has_v6 = tokio::net::lookup_host("localhost:0")
+        .await
+        .map(|mut found| found.any(|addr| addr.is_ipv6()))
+        .unwrap_or(false);
+    if has_v6 {
+        let (status, _, mut tunnel) = connect(proxy, &format!("localhost:{port}")).await;
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        let mut through = Vec::new();
+        let _ =
+            tokio::time::timeout(Duration::from_secs(5), tunnel.read_to_end(&mut through)).await;
+        assert!(
+            !String::from_utf8_lossy(&through).contains("only-this-machine"),
+            "the tunnel reached an address that was not listed"
+        );
+    } else {
+        eprintln!("localhost has no IPv6 address here; the ::1-only case is not checked");
+    }
     assert_eq!(accepted.load(Ordering::SeqCst), 1, "no new connection");
 
     // ── This machine by another of its addresses ────────────────────────────
@@ -258,6 +270,13 @@ async fn a_client_on_another_machine_gets_no_tunnel_into_the_private_network() {
         "172.20.0.4:8080",
         "[fd12:3456::1]:443",
     ] {
+        // A machine that holds one of these itself refuses it for everyone,
+        // as its own address: not what is asked here.
+        let ip = target.parse::<SocketAddr>().expect("target").ip();
+        if intutic_proxy::egress_policy::is_local_address(ip) {
+            eprintln!("{ip} is this machine's; skipped");
+            continue;
+        }
         let refused = handle_connect(connect_from(elsewhere, target)).await;
         assert_eq!(
             refused.status(),

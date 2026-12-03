@@ -48,15 +48,17 @@ fi
 
 # DNS goes to the resolvers this container was given, and to nothing else.
 # Port 53 open to every address would leave the host's own port 53, and any
-# other machine's, reachable with no proxy in between. A value that is not an
-# address never reaches a rule.
+# other machine's, reachable with no proxy in between. Only the characters an
+# address is written in reach a rule. nft refuses what is still not an
+# address, and then the sandbox does not start.
 DNS_RULES=""
 for ns in $(awk '$1 == "nameserver" { print $2 }' /etc/resolv.conf 2>/dev/null); do
   case "$ns" in
     *[!0-9a-fA-F:.]*) continue ;;
     *:*) DNS_RULES="$DNS_RULES
     ip6 daddr $ns meta l4proto { tcp, udp } th dport 53 accept" ;;
-    *.*) DNS_RULES="$DNS_RULES
+    *[!0-9.]*) continue ;;
+    *.*.*.*) DNS_RULES="$DNS_RULES
     ip daddr $ns meta l4proto { tcp, udp } th dport 53 accept" ;;
   esac
 done

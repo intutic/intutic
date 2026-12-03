@@ -427,6 +427,10 @@ pub(crate) struct Call<'a> {
     pub format: DecisionFormat,
     pub headers: &'a HeaderMap,
     pub credential: &'a RequestCredential,
+    /// The caller is a sandbox no control plane vouched for
+    /// (`own_key_only` in `proxy::handle_proxy`): it gets no credential of
+    /// the proxy's.
+    pub own_key_only: bool,
     pub key_record: Option<&'a VirtualKeyRecord>,
     pub workspace_id: &'a str,
     pub key_prefix: &'a str,
@@ -613,6 +617,7 @@ pub(crate) async fn handle(call: Call<'_>) -> Response {
         format,
         headers,
         credential,
+        own_key_only,
         key_record,
         workspace_id,
         key_prefix,
@@ -805,6 +810,11 @@ pub(crate) async fn handle(call: Call<'_>) -> Response {
         }
         // A virtual key never leaves the proxy.
         RequestCredential::VirtualKey(_) => {
+            // The credential below is the proxy's. A self-hosted upstream
+            // (`other`) gets none, so there is nothing to withhold.
+            if own_key_only && route.provider != "other" {
+                return crate::proxy::sandbox_key_refusal(route.provider, true);
+            }
             let require_provisioned = crate::gateway::provisioned_key_required_for(
                 key_record.and_then(|k| k.byok_required),
             );

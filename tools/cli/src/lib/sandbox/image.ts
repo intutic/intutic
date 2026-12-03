@@ -89,7 +89,16 @@ export async function ensureSandboxImage(
   // files are not there to read, which the check below then says.
   const tag = sandboxContextTag(context)
   const built = tag ? `${image}-${tag}` : image
-  if ((await run(runtime, ['image', 'inspect', built], false)) === 0) return
+  if ((await run(runtime, ['image', 'inspect', built], false)) === 0) {
+    // The container is started from the plain name. That name may be gone
+    // (`docker rmi` removes one name and leaves the image under its other), or
+    // on the image another build of this version made: put it on this one.
+    // shortcut: two builds of one version that start a sandbox at the same moment can still cross names; run `built` itself if that ever happens
+    if (built !== image && (await run(runtime, ['tag', built, image], false)) !== 0) {
+      throw new Error(`${runtime} could not name ${built} as ${image}`)
+    }
+    return
+  }
 
   const node = image === NODE_SANDBOX_IMAGE
   const dockerfile = path.join(context, node ? 'Dockerfile.node' : 'Dockerfile')
@@ -103,8 +112,10 @@ export async function ensureSandboxImage(
   if (node) await ensureSandboxImage(runtime, DEFAULT_SANDBOX_IMAGE, run, context)
   log.info(`Building the sandbox image ${image} (first sandboxed run with this build of the CLI)…`)
   const tags = ['-t', image, ...(built === image ? [] : ['-t', built])]
+  // FROM the default image this build's files made, by the name only they have.
+  const base = tag ? `${DEFAULT_SANDBOX_IMAGE}-${tag}` : DEFAULT_SANDBOX_IMAGE
   const args = node
-    ? ['build', '-f', dockerfile, '--build-arg', `INTUTIC_SANDBOX_BASE=${DEFAULT_SANDBOX_IMAGE}`, ...tags, context]
+    ? ['build', '-f', dockerfile, '--build-arg', `INTUTIC_SANDBOX_BASE=${base}`, ...tags, context]
     : ['build', ...tags, context]
   if ((await run(runtime, args, true)) !== 0) {
     throw new Error(`${runtime} build of ${image} failed; see the output above`)

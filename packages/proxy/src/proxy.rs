@@ -2548,17 +2548,26 @@ fn insert_provider_credential(
 }
 
 /// What a sandbox is told when only a credential of the proxy's could serve
-/// its request (`own_key_only` in `handle_proxy`).
-fn sandbox_key_refusal(provider: &str) -> Response {
-    json_error(
-        StatusCode::FORBIDDEN,
-        "sandbox_own_key",
-        &format!(
+/// its request (`own_key_only` in `handle_proxy`). `virtual_key`: it sent a
+/// `vk_`, which is the case of a signed-in CLI in front of a proxy with no
+/// control plane to check the key with (`intutic start`).
+pub(crate) fn sandbox_key_refusal(provider: &str, virtual_key: bool) -> Response {
+    let message = if virtual_key {
+        format!(
+            "A sandbox is served on the proxy's own {provider} credential only when a control \
+             plane has checked its virtual key, and this proxy has none to ask. Use a proxy \
+             started by `intutic connect`, or give the sandbox a {provider} key of its own."
+        )
+    } else {
+        format!(
             "This request needs a {provider} credential the proxy holds, and a sandbox is \
-             served on the key it brings and no other. Give the sandbox a key for the \
-             provider of the model it asks for, or an Intutic virtual key (`intutic login`)."
-        ),
-    )
+             served on the key it brings and no other. A model is served on the sandbox's \
+             own key when it is asked for in its provider's own request format, with that \
+             provider's key. For anything else, sign in and use a proxy started by \
+             `intutic connect`."
+        )
+    };
+    json_error(StatusCode::FORBIDDEN, "sandbox_own_key", &message)
 }
 
 /// Human-readable provider name for the BYO-key refusal message.
@@ -3679,15 +3688,12 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
         .get::<crate::plugins::response_gate::RefusalRound>()
         .map_or(0, |r| r.0);
     // A sandbox's request: it arrived on the sandbox listener, or through a
-    // tunnel that was asked for there. See `own_key_only` below.
+    // tunnel that was asked for there, whose pipe carries the same mark. See
+    // `own_key_only` below.
     let from_sandbox = request
         .extensions()
         .get::<crate::listen::FromSandbox>()
-        .is_some()
-        || request
-            .extensions()
-            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-            .is_some_and(|peer| crate::listen::is_sandbox_pipe(peer.0));
+        .is_some();
     let request_uri = request.uri().clone();
     let (path_identity, uri_path) = crate::graph::split_identity_path(request.uri().path());
     let provider = Provider::from_path(&uri_path);
@@ -4890,13 +4896,9 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
     // the upstream, the version pin, floors and the decision-traffic log) is
     // `decision_traffic::handle`, which answers it.
     if let Some(format) = protocol.decision_format() {
-        // A decision call with a `vk_` is answered on the proxy's credential
-        // for the model's provider (`decision_traffic::provider_credential`).
-        if own_key_only && credential.virtual_key().is_some() {
-            return sandbox_key_refusal("decision model");
-        }
         return crate::decision_traffic::handle(crate::decision_traffic::Call {
             state: &state,
+            own_key_only,
             format,
             headers: &headers,
             credential: &credential,
@@ -7287,29 +7289,35 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                 );
             };
             let virtual_key = raw_token.starts_with("vk_");
-            // Every cloud credential is the proxy's, except a Gemini key the
-            // caller sent itself.
-            let callers_own = cloud == crate::cloud::CloudProvider::GoogleAi
-                && !virtual_key
-                && headers.contains_key("x-goog-api-key");
-            if own_key_only && !callers_own {
+            // A raw caller may name its own Gemini key; a `vk_` never leaves
+            // the proxy, so its request uses the workspace's. A blank value,
+            // or one that is not text, is no key: `google_ai_config` would
+            // take the proxy's for it.
+            let callers_gemini_key = (cloud == crate::cloud::CloudProvider::GoogleAi
+                && !virtual_key)
+                .then(|| headers.get("x-goog-api-key").and_then(|v| v.to_str().ok()))
+                .flatten()
+                .map(str::trim)
+                .filter(|key| !key.is_empty());
+            // Every other cloud credential is the proxy's.
+            if own_key_only && callers_gemini_key.is_none() {
                 if bandit_active {
                     release_routing_lock(&state, &tool_scope_id).await;
                 }
-                return sandbox_key_refusal(cloud.display_name());
+                return sandbox_key_refusal(cloud.display_name(), virtual_key);
             }
             let require_provisioned = virtual_key
                 && crate::gateway::provisioned_key_required_for(
                     key_record.as_ref().and_then(|k| k.byok_required),
                 );
             let resolved = if cloud == crate::cloud::CloudProvider::GoogleAi {
-                // A raw caller may name its own Gemini key; a `vk_` never
-                // leaves the proxy, so its request uses the workspace's.
-                let caller_key = (!virtual_key)
-                    .then(|| headers.get("x-goog-api-key").and_then(|v| v.to_str().ok()))
-                    .flatten();
-                match google_ai_config(&state.store, &workspace_id, require_provisioned, caller_key)
-                    .await
+                match google_ai_config(
+                    &state.store,
+                    &workspace_id,
+                    require_provisioned,
+                    callers_gemini_key,
+                )
+                .await
                 {
                     Some(cfg) => Ok(cfg),
                     None if require_provisioned => Err(
@@ -7382,7 +7390,10 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
         if bandit_active {
             release_routing_lock(&state, &tool_scope_id).await;
         }
-        return sandbox_key_refusal(provider_display_name(&target_provider));
+        return sandbox_key_refusal(
+            provider_display_name(&target_provider),
+            raw_token.starts_with("vk_"),
+        );
     }
     if raw_token.starts_with("vk_") && cloud_target.is_none() {
         // Under `paid`, the workspace's own answer (the key record's
@@ -11279,6 +11290,12 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
             round = refusal_round + 1,
             "Refused call: asking the model to continue without it"
         );
+        // The next round is built from this one's parts and goes through
+        // every step again: it is still a sandbox's.
+        let mut next = next;
+        if from_sandbox {
+            next.extensions_mut().insert(crate::listen::FromSandbox);
+        }
         return handle_proxy_boxed(state.clone(), next).await;
     }
     response.body(Body::from(final_body)).unwrap_or_else(|_| {
@@ -15620,6 +15637,108 @@ mod tests {
             assert_eq!(
                 skip(resolve_target(&req, "claude-sonnet-5-5".into(), None, false, None).await),
                 Some("same_target")
+            );
+        }
+
+        /// A sandbox caller no control plane vouched for is served on its own
+        /// key (`own_key_only`): routing and fallback do not pick a target
+        /// that would need a credential the proxy holds, stored or not.
+        #[tokio::test]
+        async fn a_caller_held_to_its_own_key_gets_no_target_on_the_proxys() {
+            let store = MemoryStore::new();
+            let deepseek_key = ["test-", "deepseek", "-workspace-key"].concat();
+            store
+                .set_workspace_credential(
+                    "ws",
+                    "deepseek_config",
+                    &serde_json::json!({ "apiKey": deepseek_key }).to_string(),
+                )
+                .await;
+            let state = state(store).await;
+            let body =
+                serde_json::json!({"model": "claude-sonnet-5-5", "max_tokens": 8, "messages": []});
+            let policy = |own_key_only| TargetPolicy {
+                state: &state,
+                workspace_id: "ws",
+                inbound: &Provider::Anthropic,
+                protocol: &Protocol::Anthropic,
+                require_provisioned: false,
+                virtual_key: false,
+                own_key_only,
+                allowed_models: None,
+                key_models: &[],
+                key_record: None,
+                prompt_chars: 10,
+                machine_budget: None,
+                body_json: &body,
+            };
+            let (held, served) = (policy(true), policy(false));
+            // A stored Gemini key is a cloud target's configuration for a
+            // caller the proxy lends to, and nothing for one it does not.
+            state
+                .store
+                .set_workspace_credential("ws", "gemini_api_key", "stored-gemini-key")
+                .await;
+            let google = crate::cloud::CloudProvider::GoogleAi;
+            assert!(served.cloud_config(google).await.is_some());
+            assert!(held.cloud_config(google).await.is_none());
+            let mut primary_headers = reqwest::header::HeaderMap::new();
+            primary_headers.insert("x-api-key", "callers-own-key".parse().unwrap());
+            let base_headers = reqwest::header::HeaderMap::new();
+            let request = |policy| TargetRequest {
+                policy,
+                primary_model: "claude-sonnet-5-5",
+                primary_provider: &Provider::Anthropic,
+                uri_path: "/v1/messages",
+                host_name: "",
+                base_headers: &base_headers,
+                primary_headers: &primary_headers,
+            };
+            let skip = |r: Result<UpstreamTarget, TargetSkip>| r.err().map(|s| s.reason);
+
+            // The workspace's stored DeepSeek key serves a caller on this
+            // machine and not one held to its own key.
+            let fallback =
+                resolve_target(&request(&served), "deepseek-chat".into(), None, false, None)
+                    .await
+                    .ok()
+                    .expect("a stored key serves a caller the proxy lends to");
+            assert_eq!(header(&fallback, "x-api-key"), Some(deepseek_key));
+            assert_eq!(
+                skip(
+                    resolve_target(&request(&held), "deepseek-chat".into(), None, false, None)
+                        .await
+                ),
+                Some("no_credential")
+            );
+            assert_ne!(
+                candidate_refusal(&served, "deepseek-chat", &Provider::Anthropic).await,
+                Some("no_credential")
+            );
+            assert_eq!(
+                candidate_refusal(&held, "deepseek-chat", &Provider::Anthropic).await,
+                Some("no_credential")
+            );
+
+            // Another model of the caller's own provider goes out on the
+            // caller's key, held or not.
+            assert_eq!(
+                candidate_refusal(&held, "claude-haiku-4-5", &Provider::Anthropic).await,
+                None
+            );
+            let same = resolve_target(
+                &request(&held),
+                "claude-haiku-4-5".into(),
+                None,
+                false,
+                None,
+            )
+            .await
+            .ok()
+            .expect("the caller's own provider");
+            assert_eq!(
+                header(&same, "x-api-key"),
+                Some("callers-own-key".to_string())
             );
         }
 

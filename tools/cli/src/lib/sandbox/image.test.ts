@@ -80,10 +80,22 @@ describe('ensureSandboxImage', () => {
   // What an image built from this build's files is also tagged.
   const built = (image: string) => `${image}-${sandboxContextTag()}`
 
-  it('does nothing more when the default image was built from these files', async () => {
+  // The container is started from the plain name. `docker rmi` of that name
+  // leaves the image under its other one, and another build of this version
+  // may have taken the plain name for its own image.
+  it('puts the plain name on the image built from these files, and builds nothing', async () => {
     const run = runner({ image: 0 })
     await ensureSandboxImage('docker', DEFAULT_SANDBOX_IMAGE, run)
-    expect(run.calls).toEqual([['image', 'inspect', built(DEFAULT_SANDBOX_IMAGE)]])
+    expect(run.calls).toEqual([
+      ['image', 'inspect', built(DEFAULT_SANDBOX_IMAGE)],
+      ['tag', built(DEFAULT_SANDBOX_IMAGE), DEFAULT_SANDBOX_IMAGE],
+    ])
+  })
+
+  it('throws when the plain name cannot be put on it', async () => {
+    await expect(ensureSandboxImage('docker', DEFAULT_SANDBOX_IMAGE, runner({ image: 0, tag: 1 }))).rejects.toThrow(
+      'could not name',
+    )
   })
 
   it('builds the default image from the shipped context when it is missing', async () => {
@@ -125,7 +137,7 @@ describe('ensureSandboxImage', () => {
       ['image', 'inspect', built(DEFAULT_SANDBOX_IMAGE)],
       ['build', '-t', DEFAULT_SANDBOX_IMAGE, '-t', built(DEFAULT_SANDBOX_IMAGE), context],
       [
-        'build', '-f', join(context, 'Dockerfile.node'), '--build-arg', `INTUTIC_SANDBOX_BASE=${DEFAULT_SANDBOX_IMAGE}`,
+        'build', '-f', join(context, 'Dockerfile.node'), '--build-arg', `INTUTIC_SANDBOX_BASE=${built(DEFAULT_SANDBOX_IMAGE)}`,
         '-t', NODE_SANDBOX_IMAGE, '-t', built(NODE_SANDBOX_IMAGE), context,
       ],
     ])

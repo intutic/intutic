@@ -24,9 +24,7 @@ use crate::credential::{RequestCredential, VirtualKey};
 use crate::egress_policy::{
     global_policy, record_denied, record_would_deny, EgressDecision, EgressPolicy,
 };
-use crate::listen::{
-    intercepted_pipe, is_intercepted_pipe, is_local_client, is_loopback_peer, listener_open,
-};
+use crate::listen::{is_local_client, is_loopback_peer, listener_open, ViaTunnel};
 use crate::proxy::{authenticate_virtual_key, AppState, KeyCheck};
 
 /// How long a `CONNECT` target may take to resolve before the client is told
@@ -52,7 +50,8 @@ pub enum ConnectAdmission {
 /// - `peer` unknown: refused, since nothing says it is this machine.
 /// - This machine: allowed, as before.
 /// - Another machine: refused unless the listener was opened beyond loopback
-///   (`INTUTIC_PROXY_BIND`, or a gateway) AND the request carries an Intutic
+///   (`INTUTIC_PROXY_BIND`, a gateway, or `INTUTIC_SANDBOX_LISTEN` on an
+///   address beyond loopback) AND the request carries an Intutic
 ///   key in `Proxy-Authorization` (`Bearer vk_…`, or Basic with the key as
 ///   user name or password), which the caller then authenticates as a gateway
 ///   request is.
@@ -135,17 +134,19 @@ pub fn admit_connect<'a>(
         .extensions()
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
         .map(|info| info.0);
+    let via_tunnel = req.extensions().get::<ViaTunnel>().is_some();
     let auth = req
         .headers()
         .get("proxy-authorization")
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    async move { admit(state, peer, auth.as_deref()).await }
+    async move { admit(state, peer, via_tunnel, auth.as_deref()).await }
 }
 
 async fn admit(
     state: &AppState,
     peer: Option<std::net::SocketAddr>,
+    via_tunnel: bool,
     auth: Option<&str>,
 ) -> Option<Response<Body>> {
     let refuse = |status: StatusCode, msg: &str| {
@@ -160,10 +161,10 @@ async fn admit(
                 .unwrap(),
         )
     };
-    // A `CONNECT` sent inside an intercepted tunnel reaches this listener from
+    // A `CONNECT` sent inside an intercepted tunnel reaches the proxy from
     // loopback, through the proxy's own pipe. It is not this machine asking,
     // and a provider's API has no use for a tunnel.
-    if peer.is_some_and(is_intercepted_pipe) {
+    if via_tunnel {
         return refuse(
             StatusCode::FORBIDDEN,
             "CONNECT is not accepted inside an intercepted tunnel",
@@ -227,7 +228,8 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
         .extensions()
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
         .map(|info| info.0);
-    let remote = is_remote_client(sandbox, crate::chaos::active().is_some(), peer);
+    let via_tunnel = req.extensions().get::<ViaTunnel>().is_some();
+    let remote = is_remote_client(sandbox, crate::chaos::active().is_some(), peer, via_tunnel);
 
     // One snapshot of the policy, and one answer to where the client is, for
     // the decision and for both address checks below. A sandbox is held to
@@ -395,7 +397,9 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
 /// Perform TLS MITM for an AI provider connection.
 ///
 /// Terminates the client's TLS, signs a fresh cert for the hostname,
-/// and pipes the decrypted connection to the local proxy HTTP listener.
+/// and pipes the decrypted connection to this proxy's listener for
+/// intercepted tunnels: the one for sandboxes when the tunnel was asked for
+/// on the sandbox listener (`sandbox`). See [`ViaTunnel`].
 async fn run_mitm_tunnel(
     client_io: TokioIo<hyper::upgrade::Upgraded>,
     hostname: &str,
@@ -429,18 +433,12 @@ async fn run_mitm_tunnel(
     // 5. Accept TLS connection from client (upgraded socket)
     let client_tls = acceptor.accept(client_io).await?;
 
-    // 6. Connect to our local HTTP server loopback address
-    let local_port = std::env::var("PORT")
-        .unwrap_or_else(|_| "4000".to_string())
-        .parse::<u16>()
-        .unwrap_or(4000);
-    let local_addr = format!("127.0.0.1:{}", local_port);
-    let local_stream = TcpStream::connect(local_addr).await?;
-    // Known before a byte goes through: what arrives from this address is the
-    // tunnel's client, not this machine, and a sandbox's when the tunnel was
-    // asked for on the sandbox listener. Forgotten a moment after the tunnel
-    // ends.
-    let _pipe = intercepted_pipe(local_stream.local_addr()?, sandbox);
+    // 6. Connect to this proxy's listener for intercepted tunnels. What is
+    // accepted there is the tunnel's client, not this machine, for as long as
+    // the connection lives.
+    let pipe_port = crate::listen::pipe_port(sandbox)
+        .ok_or_else(|| anyhow::anyhow!("the listeners for intercepted tunnels are not running"))?;
+    let local_stream = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, pipe_port)).await?;
 
     // 7. Pipe decrypted client_tls and local_stream bidirectionally
     let (mut client_read, mut client_write) = tokio::io::split(client_tls);
@@ -480,8 +478,13 @@ fn bad_gateway(msg: &str) -> Response<Body> {
 /// Whether a `CONNECT` is held to the rules for a client on another machine:
 /// one that arrived on the sandbox listener, any client of a chaos run's
 /// proxy, and a peer that is not a program on this machine.
-fn is_remote_client(sandbox: bool, chaos: bool, peer: Option<std::net::SocketAddr>) -> bool {
-    sandbox || chaos || peer.is_some_and(|peer| !is_local_client(peer))
+fn is_remote_client(
+    sandbox: bool,
+    chaos: bool,
+    peer: Option<std::net::SocketAddr>,
+    via_tunnel: bool,
+) -> bool {
+    sandbox || chaos || via_tunnel || peer.is_some_and(|peer| !is_local_client(peer, false))
 }
 
 /// Whether `addr` is one of this proxy's listeners on this machine. Never a
@@ -567,13 +570,15 @@ mod tests {
     fn a_sandbox_and_a_chaos_run_are_remote_clients_even_from_loopback() {
         let loopback: Option<std::net::SocketAddr> = Some("127.0.0.1:50000".parse().unwrap());
         let lan: Option<std::net::SocketAddr> = Some("192.168.1.42:50000".parse().unwrap());
-        assert!(!is_remote_client(false, false, loopback));
-        assert!(is_remote_client(false, false, lan));
+        assert!(!is_remote_client(false, false, loopback, false));
+        assert!(is_remote_client(false, false, lan, false));
         // Docker Desktop delivers a sandbox from loopback.
-        assert!(is_remote_client(true, false, loopback));
-        assert!(is_remote_client(false, true, loopback));
+        assert!(is_remote_client(true, false, loopback, false));
+        assert!(is_remote_client(false, true, loopback, false));
+        // So does the proxy's own pipe, for whoever is in a tunnel.
+        assert!(is_remote_client(false, false, loopback, true));
         // No peer on the request: the router did not route it.
-        assert!(!is_remote_client(false, false, None));
+        assert!(!is_remote_client(false, false, None, false));
     }
 
     fn ip(s: &str) -> Option<std::net::IpAddr> {

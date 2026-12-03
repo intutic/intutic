@@ -781,6 +781,17 @@ async fn main() -> anyhow::Result<()> {
     // (`/intutic/spend`, …), CONNECT admission and sandbox attestation need the
     // real peer address (via `ConnectInfo<SocketAddr>`).
     let mut servers = tokio::task::JoinSet::new();
+    // Intercepted tunnels hand their decrypted requests to listeners of their
+    // own: see `listen::ViaTunnel`.
+    for (listener, app) in router::bind_tunnel_pipes(&app).await? {
+        servers.spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+        });
+    }
     for ip in ips {
         let addr = SocketAddr::new(ip, port);
         // Not a port something answers on already: see `listen::is_answered`.
@@ -805,6 +816,15 @@ async fn main() -> anyhow::Result<()> {
     }
     let sandbox_app = router::for_sandbox(app);
     for addr in sandbox_listen {
+        // Not the proxy's own port. On every interface it can share that port
+        // with the proxy's own listener on loopback (macOS), and a sandbox
+        // that arrives from loopback then lands there, unmarked.
+        if addr.port() == port {
+            anyhow::bail!(
+                "INTUTIC_SANDBOX_LISTEN: {addr} is the proxy's own port. Give the sandbox \
+                 listener a port of its own"
+            );
+        }
         // Not a port something answers on already, another program or this
         // proxy's own listener: see `listen::is_answered`.
         if listen::is_answered(addr).await {

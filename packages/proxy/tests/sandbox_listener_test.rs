@@ -431,3 +431,20 @@ async fn the_built_proxy_does_not_take_its_own_port_from_another_program() {
     drop(holder);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// On every interface the sandbox listener can share a port with the proxy's
+/// own on loopback (macOS allows it), and a sandbox that arrives from
+/// loopback would then land on the proxy's own listener, unmarked.
+#[tokio::test]
+async fn the_built_proxy_does_not_put_the_sandbox_listener_on_its_own_port() {
+    let port = free_port();
+    let (mut running, home) = built_proxy("sandbox-own-port", port, &format!("0.0.0.0:{port}"));
+
+    let (exit, said) = ended(&mut running, &home).await;
+    let exit = exit.expect("the proxy went on to serve sandboxes on its own port");
+    assert!(!exit.success(), "{exit}");
+    assert!(said.contains("is the proxy's own port"), "{said}");
+
+    drop(running);
+    let _ = std::fs::remove_dir_all(&home);
+}

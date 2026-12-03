@@ -8,10 +8,9 @@
 //! container image or a shared gateway, where the clients are elsewhere by
 //! design.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, OnceLock, RwLock};
 
 /// The addresses to listen on, from `INTUTIC_PROXY_BIND` (`value`): a
 /// comma-separated list of IP addresses. Unset or blank, a proxy with the
@@ -42,6 +41,20 @@ pub fn resolve_bind(value: Option<&str>, gateway: bool) -> Result<Vec<IpAddr>, S
     }
     if addrs.is_empty() {
         return Err("INTUTIC_PROXY_BIND names no address".to_string());
+    }
+    // An every-interface address already listens on the others of its kind.
+    // Listed together, the second to be opened finds the first one answering
+    // (or, on Linux, the port taken) and the proxy stops without saying that
+    // the two are its own.
+    for any in addrs.iter().filter(|ip| ip.is_unspecified()) {
+        if let Some(covered) = addrs
+            .iter()
+            .find(|ip| !ip.is_unspecified() && ip.is_ipv4() == any.is_ipv4())
+        {
+            return Err(format!(
+                "INTUTIC_PROXY_BIND: {any} already covers {covered}. Name one or the other"
+            ));
+        }
     }
     Ok(addrs)
 }
@@ -155,101 +168,43 @@ pub fn is_loopback_peer(peer: IpAddr) -> bool {
     peer.to_canonical().is_loopback()
 }
 
-/// The client ends of the proxy's connections to itself. An intercepted tunnel
-/// (`tls_mitm`) sends its decrypted requests to this proxy's own listener, so
-/// they arrive from loopback. Whoever is at the far end of that tunnel may be
-/// anywhere: a key holder on a shared gateway, an agent in a sandbox. Its
-/// requests are not this machine's.
-static INTERCEPTED_PIPES: Mutex<BTreeMap<SocketAddr, Pipe>> = Mutex::new(BTreeMap::new());
+/// Marks a request that came through one of this proxy's own intercepted
+/// tunnels (`tls_mitm`).
+///
+/// An intercepted tunnel hands its decrypted requests back to this proxy over
+/// loopback, so by their address they are a program on this machine. Whoever
+/// is at the far end of the tunnel may be anywhere: a key holder on a shared
+/// gateway, an agent in a sandbox. Its requests are not this machine's.
+///
+/// They arrive on a listener of their own ([`pipe_port`]), and every request
+/// on a connection accepted there carries this mark for as long as the
+/// connection lives. Telling them by the address they connected from did not
+/// hold: the address was forgotten when the tunnel closed, while a request
+/// already read from it could still be waiting its turn.
+#[derive(Clone, Copy, Debug)]
+pub struct ViaTunnel;
 
-struct Pipe {
-    /// The tunnel was asked for on the sandbox listener.
-    sandbox: bool,
-    /// When the tunnel closed; `None` while it is open.
-    closed: Option<Instant>,
+/// The ports of the two listeners intercepted tunnels hand their requests to:
+/// for a tunnel asked for on the proxy's own listener, and for one asked for
+/// on the sandbox listener, whose requests are a sandbox's ([`FromSandbox`]).
+static PIPE_PORTS: RwLock<Option<(u16, u16)>> = RwLock::new(None);
+
+/// Record the ports of the listeners for intercepted tunnels.
+pub fn set_pipe_ports(own: u16, sandbox: u16) {
+    *PIPE_PORTS.write().unwrap_or_else(|e| e.into_inner()) = Some((own, sandbox));
 }
 
-/// How long a pipe's address stays the tunnel's after the tunnel closes. The
-/// listener may have read a request from it and not yet asked whose it is;
-/// forgotten at once, that request was this machine's. The cost: a program on
-/// this machine that is handed the same port within the second is taken for
-/// the tunnel's client.
-const PIPE_LINGER: Duration = Duration::from_secs(1);
-
-/// One such pipe, known by the address it connects from. Forgotten a moment
-/// after it is dropped, so the port can belong to a real local client again.
-pub struct InterceptedPipe(SocketAddr);
-
-/// Remember `local`, the address a new pipe connects from, for as long as the
-/// returned value lives. `sandbox`: its tunnel was asked for on the sandbox
-/// listener, so what it carries is a sandbox's (see [`FromSandbox`]).
-pub fn intercepted_pipe(local: SocketAddr, sandbox: bool) -> InterceptedPipe {
-    forget_closed(Instant::now());
-    INTERCEPTED_PIPES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(
-            local,
-            Pipe {
-                sandbox,
-                closed: None,
-            },
-        );
-    InterceptedPipe(local)
+/// Where an intercepted tunnel hands its requests: `sandbox` for a tunnel
+/// asked for on the sandbox listener. `None` until the listeners are up.
+pub fn pipe_port(sandbox: bool) -> Option<u16> {
+    let ports = *PIPE_PORTS.read().unwrap_or_else(|e| e.into_inner());
+    ports.map(|(own, for_sandbox)| if sandbox { for_sandbox } else { own })
 }
 
-impl Drop for InterceptedPipe {
-    fn drop(&mut self) {
-        if let Some(pipe) = INTERCEPTED_PIPES
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get_mut(&self.0)
-        {
-            pipe.closed = Some(Instant::now());
-        }
-    }
-}
-
-/// Whether a pipe that closed at `closed` (never, while open) still counts at
-/// `now`.
-fn lingers(closed: Option<Instant>, now: Instant) -> bool {
-    closed.is_none_or(|at| now.saturating_duration_since(at) < PIPE_LINGER)
-}
-
-/// Drop the pipes that closed long enough before `now`, so the record grows
-/// with the tunnels of the last second and not with every tunnel ever opened.
-fn forget_closed(now: Instant) {
-    INTERCEPTED_PIPES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .retain(|_, pipe| lingers(pipe.closed, now));
-}
-
-/// Whether `peer` is a pipe at `now`, and if so whether it is a sandbox's.
-fn pipe_at(peer: SocketAddr, now: Instant) -> Option<bool> {
-    INTERCEPTED_PIPES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&peer)
-        .filter(|pipe| lingers(pipe.closed, now))
-        .map(|pipe| pipe.sandbox)
-}
-
-/// Whether `peer` is the far end of an intercepted tunnel.
-pub fn is_intercepted_pipe(peer: SocketAddr) -> bool {
-    pipe_at(peer, Instant::now()).is_some()
-}
-
-/// Whether `peer` is the far end of an intercepted tunnel that was asked for
-/// on the sandbox listener.
-pub fn is_sandbox_pipe(peer: SocketAddr) -> bool {
-    pipe_at(peer, Instant::now()) == Some(true)
-}
-
-/// Whether `peer` is a client on this machine: it connects from loopback and
-/// is not one of the proxy's own intercepted pipes.
-pub fn is_local_client(peer: SocketAddr) -> bool {
-    is_loopback_peer(peer.ip()) && !is_intercepted_pipe(peer)
+/// Whether a request is a program on this machine's: it connects from
+/// loopback and did not come through an intercepted tunnel.
+pub fn is_local_client(peer: SocketAddr, via_tunnel: bool) -> bool {
+    !via_tunnel && is_loopback_peer(peer.ip())
 }
 
 #[cfg(test)]
@@ -274,6 +229,17 @@ mod tests {
     fn a_gateway_listens_on_every_interface_by_default() {
         assert_eq!(resolve_bind(None, true).unwrap(), ips(&["0.0.0.0"]));
         assert!(is_open(&resolve_bind(None, true).unwrap()));
+    }
+
+    #[test]
+    fn an_every_interface_address_is_not_listed_beside_one_it_covers() {
+        for both in ["0.0.0.0,127.0.0.1", "127.0.0.1, 0.0.0.0", "::1,::"] {
+            let refused = resolve_bind(Some(both), false).unwrap_err();
+            assert!(refused.contains("already covers"), "{both}: {refused}");
+        }
+        // Another family is another listener.
+        assert!(resolve_bind(Some("0.0.0.0,::1"), false).is_ok());
+        assert!(resolve_bind(Some("0.0.0.0,::"), false).is_ok());
     }
 
     #[test]
@@ -337,46 +303,22 @@ mod tests {
     }
 
     #[test]
-    fn an_intercepted_pipe_is_not_a_local_client_while_it_lives_or_just_after() {
-        let pipe_end: SocketAddr = "127.0.0.1:50123".parse().unwrap();
-        let neighbour: SocketAddr = "127.0.0.1:50124".parse().unwrap();
-        assert!(is_local_client(pipe_end));
-        {
-            let _pipe = intercepted_pipe(pipe_end, false);
-            assert!(is_intercepted_pipe(pipe_end));
-            assert!(!is_local_client(pipe_end));
-            assert!(!is_sandbox_pipe(pipe_end));
-            // Another port on loopback is somebody else.
-            assert!(is_local_client(neighbour));
-        }
-        // Just closed: a request it carried may not have been looked at yet.
-        assert!(!is_local_client(pipe_end));
-        // After that the port is anybody's: whoever gets it next is a local
-        // client.
-        assert!(pipe_at(pipe_end, Instant::now() + PIPE_LINGER).is_none());
-        assert!(!is_local_client("192.168.1.42:50123".parse().unwrap()));
+    fn a_request_through_a_tunnel_is_not_a_local_clients_even_from_loopback() {
+        let loopback: SocketAddr = "127.0.0.1:50123".parse().unwrap();
+        assert!(is_local_client(loopback, false));
+        // The proxy pipes a tunnel's requests to itself over loopback.
+        assert!(!is_local_client(loopback, true));
+        assert!(!is_local_client(
+            "192.168.1.42:50123".parse().unwrap(),
+            false
+        ));
     }
 
     #[test]
-    fn a_pipe_from_a_tunnel_opened_on_the_sandbox_listener_is_known_as_one() {
-        let pipe_end: SocketAddr = "127.0.0.1:50125".parse().unwrap();
-        assert!(!is_sandbox_pipe(pipe_end));
-        let pipe = intercepted_pipe(pipe_end, true);
-        assert!(is_sandbox_pipe(pipe_end));
-        drop(pipe);
-        // As for any pipe: still the sandbox's for a moment after it closes.
-        assert!(is_sandbox_pipe(pipe_end));
-        assert!(pipe_at(pipe_end, Instant::now() + PIPE_LINGER).is_none());
-    }
-
-    // What `forget_closed` keeps. Not run on the shared record itself: with a
-    // later `now` it would drop the pipes the tests beside this one just closed.
-    #[test]
-    fn a_closed_pipe_counts_for_a_moment_and_an_open_one_always() {
-        let now = Instant::now();
-        assert!(lingers(None, now + PIPE_LINGER * 60));
-        assert!(lingers(Some(now), now));
-        assert!(!lingers(Some(now), now + PIPE_LINGER));
+    fn a_tunnel_asked_for_on_the_sandbox_listener_has_a_pipe_of_its_own() {
+        set_pipe_ports(40001, 40002);
+        assert_eq!(pipe_port(false), Some(40001));
+        assert_eq!(pipe_port(true), Some(40002));
     }
 
     #[test]

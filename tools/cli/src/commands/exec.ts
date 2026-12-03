@@ -363,7 +363,7 @@ export function sandboxEgressWarning(status: unknown): string | null {
   if (mode !== 'off' && mode !== 'monitor') return null
   return (
     `The proxy's egress policy is ${mode}: the sandboxed agent can ask it for a tunnel to any host, ` +
-    'other machines on your network included. To close that, start the proxy with INTUTIC_EGRESS_MODE=enforce ' +
+    'on Docker Desktop other machines on your network included. To close that, start the proxy with INTUTIC_EGRESS_MODE=enforce ' +
     'and the hosts the agent needs in INTUTIC_EGRESS_ALLOW.'
   )
 }
@@ -432,7 +432,8 @@ export async function sandboxBridgeWarning(
     `The proxy does not answer on the Docker bridge (${ip}:${port}), where a sandbox on Linux reaches it, so the ` +
     "agent's calls will not get through. The proxy opens its port for sandboxes there only when Docker has started " +
     'before the proxy does, and a proxy installed as a service does not open it there. Stop the proxy and start it ' +
-    'with `intutic start` now that Docker is running. For a proxy started without this CLI, set ' +
+    'with `intutic start` now that Docker is running. If you set INTUTIC_PROXY_BIND or INTUTIC_SANDBOX_LISTEN ' +
+    'yourself, or start the proxy without this CLI, the bridge has to be named there: ' +
     `INTUTIC_SANDBOX_LISTEN=127.0.0.1:${port},${ip}:${port}.`
   )
 }
@@ -486,7 +487,9 @@ async function runSandboxed(
     // Honesty rule again: the sandbox's only way out is the proxy, so with
     // none there is nothing to run it against, and no safe port to guess.
     log.error(`No proxy answered on port ${localProxyPort()}, so the sandbox was not started: its only way out is the proxy.`)
-    log.dim('Start one with `intutic start`, then run this again.')
+    // Signed in, the sandbox carries a virtual key, which only a proxy with a
+    // control plane can check: `intutic start` runs one without.
+    log.dim(`Start one with \`intutic ${creds ? 'connect' : 'start'}\`, then run this again.`)
     process.exit(1)
   }
   const { env, proxyUrl } = sandboxProxyEnv(creds, identity, String(route.port), opts.allow)
@@ -507,7 +510,10 @@ async function runSandboxed(
   log.info(`Sandbox: ${backend.name} · image ${opts.image} · egress locked to the proxy`)
   log.dim(`Proxy (from sandbox): ${proxyUrl}`)
   if (route.warning) log.warn(route.warning)
-  const offBridge = await sandboxBridgeWarning(route.port, backend.name)
+  // Only for a port of its own for sandboxes. Without one the notice above
+  // already says to start the proxy again, and the variable this one names
+  // cannot be given the proxy's own port.
+  const offBridge = route.warning ? null : await sandboxBridgeWarning(route.port, backend.name)
   if (offBridge) log.warn(offBridge)
   const [exe, ...rest] = commandAndArgs
   log.info(`Launching in sandbox: ${pc.bold(exe)} ${rest.join(' ')}`)

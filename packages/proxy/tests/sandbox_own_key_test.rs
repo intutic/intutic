@@ -166,7 +166,38 @@ async fn a_sandbox_without_a_virtual_key_is_served_on_its_own_key_only() {
     let (status, body) = send(sandbox, "/v1/messages", &unissued, "claude-sonnet-4").await;
     assert_eq!(status, 403, "a sandbox: {body}");
     assert!(body.contains("sandbox_own_key"), "{body}");
+    // A signed-in CLI in front of `intutic start`: say which proxy can check
+    // the key, not to sign in.
+    assert!(body.contains("intutic connect"), "{body}");
     assert_eq!(keys_sent_upstream(&upstream).await.len(), 2);
+
+    // A Gemini model on this route is served by Google's API on a key of the
+    // proxy's, unless the caller names its own in `x-goog-api-key`. A blank
+    // one is no key, and must not be taken for one: the proxy would go on to
+    // use its own. The upstream is a closed port, so a request that got past
+    // the refusal fails here and does not reach Google.
+    std::env::set_var("GEMINI_API_KEY", "operator-gemini-key");
+    std::env::set_var("GEMINI_UPSTREAM_URL", "http://127.0.0.1:9");
+    for goog_key in [None, Some(""), Some("   ")] {
+        let mut request = reqwest::Client::new()
+            .post(format!("http://{sandbox}/v1/messages"))
+            .header("authorization", "Bearer callers-other-token")
+            .header("x-workspace-id", WORKSPACE);
+        if let Some(key) = goog_key {
+            request = request.header("x-goog-api-key", key);
+        }
+        let res = request
+            .json(&json!({
+                "model": "gemini-3.8-flash", "max_tokens": 16,
+                "messages": [{"role": "user", "content": "hello"}]
+            }))
+            .send()
+            .await
+            .expect("proxy reachable");
+        let (status, body) = (res.status().as_u16(), res.text().await.unwrap_or_default());
+        assert_eq!(status, 403, "x-goog-api-key {goog_key:?}: {body}");
+        assert!(body.contains("sandbox_own_key"), "{body}");
+    }
 
     // A call to a decision model with such a token is answered on the
     // proxy's credential for that model's provider, so it is refused too.

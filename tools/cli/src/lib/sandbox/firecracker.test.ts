@@ -83,9 +83,10 @@ describe('firecracker-launch.sh', () => {
    * them, and the rules it is given to load; `FAKE_NFT_STATUS` is how that
    * load exits, and `FAKE_LEGACY_RULES` is what an earlier release's table
    * holds, if there is one. `ssh` answers at once, as a booted guest would.
-   * `curl` stands in for the proxy on the host's end of the link, and exits
-   * `FAKE_PROXY_STATUS`. The guest's resolvers come from an empty file unless
-   * the test names one.
+   * `curl` stands in for the proxy on the host's end of the link: it records
+   * what it was given and exits `FAKE_PROXY_STATUS`. A `sudo` call that
+   * contains `FAKE_FAIL` fails. The guest's resolvers come from an empty file
+   * unless the test names one.
    */
   // Async spawn, not spawnSync: a blocking child starves Vitest's worker RPC.
   async function launch(
@@ -99,13 +100,15 @@ describe('firecracker-launch.sh', () => {
       writeFileSync(log, '')
       writeFileSync(
         join(dir, 'sudo'),
-        `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in\n` +
+        `#!/bin/sh\necho "$*" >> "${log}"\n` +
+          `[ -n "\${FAKE_FAIL:-}" ] && case "$*" in *"$FAKE_FAIL"*) exit 1;; esac\n` +
+          `case "$*" in\n` +
           `  *" -f -") cat >> "${log}"; exit "\${FAKE_NFT_STATUS:-0}";;\n` +
           `  *" list table inet intutic_vm_egress") [ -n "\${FAKE_LEGACY_RULES:-}" ] || exit 1; printf '%s\\n' "$FAKE_LEGACY_RULES";;\n` +
           `esac\n`,
       )
       writeFileSync(join(dir, 'ssh'), '#!/bin/sh\nexit 0\n')
-      writeFileSync(join(dir, 'curl'), '#!/bin/sh\nexit "${FAKE_PROXY_STATUS:-0}"\n')
+      writeFileSync(join(dir, 'curl'), `#!/bin/sh\necho "curl $*" >> "${log}"\nexit "\${FAKE_PROXY_STATUS:-0}"\n`)
       for (const name of ['sudo', 'ssh', 'curl']) chmodSync(join(dir, name), 0o755)
       const child = spawn('bash', [script, '--kernel', '/img/vmlinux', '--rootfs', '/img/rootfs.ext4', ...args, '--', 'true'], {
         env: { PATH: `${dir}:${process.env.PATH}`, INTUTIC_FC_RESOLV_CONF: '/dev/null', ...env },
@@ -156,20 +159,43 @@ describe('firecracker-launch.sh', () => {
     const res = await launch(withKey, ['--proxy-port', '4123'])
     expect(res.status).toBe(0)
     expect(res.sudoCalls).toContain('iifname "tap-intutic" tcp dport 4123 accept')
-    const cleared = res.sudoCalls.indexOf('delete table inet intutic_vm_egress_tap_intutic\n')
+    const cleared = res.sudoCalls.indexOf('delete table inet intutic_vm_egress_tap-intutic\n')
     expect(cleared).toBeGreaterThan(-1)
     expect(cleared).toBeLessThan(res.sudoCalls.indexOf(' -f -'))
   })
 
   // Two guests run side by side, each on its own tap. With one table name for
-  // every run, the second guest's start removed the first one's rules.
+  // every run, the second guest's start removed the first one's rules. The
+  // name is the tap's own: `tap-b.2` and `tap_b_2` are two taps and two tables.
   it('keeps its rules in a table named after its tap, and touches no other', async () => {
     const res = await launch(withKey, ['--tap', 'tap-b.2'])
     expect(res.status).toBe(0)
-    expect(res.sudoCalls).toContain('table inet intutic_vm_egress_tap_b_2 {')
+    expect(res.sudoCalls).toContain('table inet intutic_vm_egress_tap-b.2 {')
     // Loaded or deleted. It also reads the table an earlier release used.
     const tables = [...res.sudoCalls.matchAll(/(?:delete |^)table inet (\S+)/gm)].map((m) => m[1])
-    expect(new Set(tables)).toEqual(new Set(['intutic_vm_egress_tap_b_2']))
+    expect(new Set(tables)).toEqual(new Set(['intutic_vm_egress_tap-b.2']))
+  })
+
+  // The tap's name is written into every rule, inside quotes, and into the
+  // table's name.
+  it('takes only an interface name for --tap, before touching the host', async () => {
+    for (const tap of ['', 'tap"x', 'tap*', 'tap 1', 'tap;drop', 'a-name-too-long-1']) {
+      const res = await launch(withKey, ['--tap', tap])
+      expect(res.status, JSON.stringify(tap)).toBe(2)
+      expect(res.stderr, JSON.stringify(tap)).toContain('--tap')
+      expect(res.sudoCalls, JSON.stringify(tap)).toBe('')
+    }
+  })
+
+  // Otherwise the next thing to fail is the question put to the proxy, and
+  // the message would send the user to the proxy's settings.
+  it('says so, and loads no rules, when the guest\'s link cannot be set up', async () => {
+    const res = await launch({ ...withKey, FAKE_FAIL: 'ip addr add' })
+    expect(res.status).toBe(1)
+    expect(res.stderr).toContain("could not set up the guest's link tap-intutic")
+    expect(res.stderr).not.toContain('INTUTIC_SANDBOX_LISTEN')
+    expect(res.sudoCalls).not.toContain(' -f -')
+    expect(res.sudoCalls).not.toContain('firecracker')
   })
 
   /** The rules of the forward chain, as given to nft. */
@@ -193,7 +219,11 @@ describe('firecracker-launch.sh', () => {
     const dir = mkdtempSync(join(tmpdir(), 'intutic-fc-resolv-'))
     try {
       const resolv = join(dir, 'resolv.conf')
-      writeFileSync(resolv, '# comment\nnameserver 10.0.0.53\nnameserver 127.0.0.53\nnameserver fe80::1\nnameserver 1.1.1.1;drop\nsearch example\n')
+      writeFileSync(
+        resolv,
+        '# comment\nnameserver 10.0.0.53\nnameserver 127.0.0.53\nnameserver fe80::1\nnameserver 1.1.1.1;drop\n' +
+          'nameserver 1.2.3.4.5\nnameserver 999.1.1.1\nnameserver 010.0.0.1\nnameserver ...\nsearch example\n',
+      )
       const res = await launch({ ...withKey, INTUTIC_FC_RESOLV_CONF: resolv })
       expect(res.status).toBe(0)
       const dns = forwardChain(res.sudoCalls).filter((rule) => rule.includes('53'))
@@ -224,7 +254,10 @@ describe('firecracker-launch.sh', () => {
   // on this machine's own address unless it is told otherwise.
   it('does not boot the guest when the proxy does not answer where the guest reaches it', async () => {
     const res = await launch({ ...withKey, FAKE_PROXY_STATUS: '7' }, ['--proxy-port', '4123'])
-    expect(res.status).toBe(91)
+    expect(res.status).toBe(93)
+    // Not through an `http_proxy` in the caller's environment, which would
+    // answer in the proxy's place.
+    expect(res.sudoCalls).toMatch(/^curl .*--noproxy \* .*http:\/\/172\.16\.0\.1:4123\/health$/m)
     expect(res.stderr).toContain('172.16.0.1:4123')
     expect(res.stderr).toContain('INTUTIC_SANDBOX_LISTEN=0.0.0.0:')
     expect(res.sudoCalls).toContain(' -f -')

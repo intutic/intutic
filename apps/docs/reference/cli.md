@@ -5147,7 +5147,7 @@ Environment variables the CLI, and the hook gates and proxy it sets up, read. Co
 | `INTUTIC_FC_KERNEL` | `intutic exec --sandbox firecracker` | Path to the guest kernel image. Required; no default. |
 | `INTUTIC_FC_ROOTFS` | `intutic exec --sandbox firecracker` | Path to the guest root filesystem image containing your agent. Required; no default. |
 | `INTUTIC_FC_GUEST_KEY` | `intutic exec --sandbox firecracker` | Path to the private ssh key the rootfs's sshd accepts for `root`; the agent runs in the guest over ssh. Required: without it, or if the file cannot be read, the run fails with exit `2` before the microVM is set up. |
-| `INTUTIC_FC_TAP` | `intutic exec --sandbox firecracker` | Host tap device name. Default `tap-intutic`. |
+| `INTUTIC_FC_TAP` | `intutic exec --sandbox firecracker` | Host tap device name: letters, digits, `_`, `-` and `.`, at most 15. Default `tap-intutic`. The guest's firewall rules go in a table named `intutic_vm_egress_<tap>`. |
 | `INTUTIC_FC_RESOLV_CONF` | `intutic exec --sandbox firecracker` | A `resolv.conf` whose `nameserver` lines are the only addresses the guest's DNS is forwarded to. Default: the host's (`/run/systemd/resolve/resolv.conf` when it is there, else `/etc/resolv.conf`). Only IPv4 addresses other than `127.*` are used. |
 | `INTUTIC_FC_GUEST_IP` | `intutic exec --sandbox firecracker` | Guest IP on the tap link. Default `172.16.0.2`. |
 | `INTUTIC_FC_HOST_IP` | `intutic exec --sandbox firecracker` | Host IP on the tap link; the guest reaches the proxy here. Default `172.16.0.1`. |
