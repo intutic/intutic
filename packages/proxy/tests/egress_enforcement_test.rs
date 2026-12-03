@@ -29,9 +29,11 @@ fn connect_req(authority: &str) -> Request<Body> {
 #[tokio::test]
 async fn enforce_denies_unlisted_allows_listed_and_mitms_ai() {
     // Install an Enforce policy that allows only github.com.
+    // The allowed target is a documentation range, so the test needs no DNS:
+    // the proxy resolves a name before it answers.
     init_global_policy(EgressPolicy::from_entries(
         EgressMode::Enforce,
-        ["github.com".to_string()].into_iter(),
+        ["github.com".to_string(), "192.0.2.0/24".to_string()].into_iter(),
     ));
 
     let before = denied_count();
@@ -55,7 +57,7 @@ async fn enforce_denies_unlisted_allows_listed_and_mitms_ai() {
 
     // 2. A host on the allow policy is permitted — the handler returns 200
     //    Connection Established (the tunnel then runs in the background).
-    let allowed = handle_connect(connect_req("github.com:443")).await;
+    let allowed = handle_connect(connect_req("192.0.2.7:443")).await;
     assert_eq!(
         allowed.status(),
         StatusCode::OK,

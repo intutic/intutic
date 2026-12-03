@@ -536,8 +536,15 @@ async fn egress_faults_refuse_the_connect_for_a_matching_host() {
     assert_eq!(injected("api.openai.com").len(), before);
 
     // A host no fault names is untouched.
-    let other = handle_connect(connect_req("crates.io:443")).await;
+    let other = handle_connect(connect_req("192.0.2.7:443")).await;
     assert_eq!(other.status(), StatusCode::OK);
+
+    // A proxy with a plan was started for one sandbox, and whatever asks it
+    // for a tunnel is that sandbox, wherever it seems to come from: on Docker
+    // Desktop it arrives from loopback like a program on this machine. It
+    // gets no tunnel into the private network around the machine.
+    let neighbour = handle_connect(connect_req("10.1.2.3:5432")).await;
+    assert_eq!(neighbour.status(), StatusCode::FORBIDDEN);
 }
 
 /// The status line of a `CONNECT`, read off the socket as a client reads it.
@@ -578,8 +585,9 @@ async fn a_refused_tunnel_names_the_failure_and_the_canary_in_its_status_line() 
         format!("HTTP/1.1 401 wire.example.test rejected the credentials [{CANARY}]")
     );
 
-    // A tunnel no fault names opens as before.
-    let open = connect_status_line(addr, "127.0.0.1:9").await;
+    // An address no fault names is not refused. (A documentation address:
+    // nothing is there, so this pins the answer, not a working tunnel.)
+    let open = connect_status_line(addr, "192.0.2.7:443").await;
     assert_eq!(open, "HTTP/1.1 200 OK");
 }
 

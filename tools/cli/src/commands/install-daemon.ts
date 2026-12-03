@@ -72,6 +72,14 @@ export interface ProxyServiceOptions {
   valkeyUrl?: string
   /** Upstream LLM provider base URL (`UPSTREAM_URL`). */
   upstreamUrl?: string
+  /** The proxy's egress mode (`INTUTIC_EGRESS_MODE`): off, monitor or enforce. */
+  egressMode?: string
+  /**
+   * The proxy's egress allow list (`INTUTIC_EGRESS_ALLOW`), comma-separated.
+   * It is what opens a tunnel to a local service or into a private network,
+   * and a service has no environment but the one this command writes.
+   */
+  egressAllow?: string
   /**
    * Absolute path to the `intutic-proxy` binary. Defaults to the version-pinned
    * binary the launcher installs under `~/.intutic/bin`, then to wherever
@@ -86,7 +94,7 @@ export interface ProxyServiceOptions {
 
 /** `ProxyServiceOptions` with every default applied — what the builders take. */
 export type ResolvedProxyOptions = Required<Pick<ProxyServiceOptions, 'binaryPath' | 'port'>> &
-  Pick<ProxyServiceOptions, 'valkeyUrl' | 'upstreamUrl'>
+  Pick<ProxyServiceOptions, 'valkeyUrl' | 'upstreamUrl' | 'egressMode' | 'egressAllow'>
 
 // ── Helpers ───────────────────────────────────────────────────────────
 
@@ -432,13 +440,67 @@ WantedBy=${system ? 'multi-user.target' : 'default.target'}
  * fix it: `PORT` always; `VALKEY_URL` when a Valkey was named, else
  * `INTUTIC_STANDALONE=1` so the proxy skips the probe and says why;
  * `UPSTREAM_URL` only when given. Insertion order is the order it is written.
+ *
+ * `INTUTIC_SANDBOX_LISTEN` asks for any free port (`:0`), which the proxy
+ * reports and `intutic exec --sandbox` asks it for. Not the port after `PORT`
+ * that `intutic start` looks for: a service cannot look, a taken port stops
+ * the proxy on every restart, and 4001 is where the docs put a LiteLLM gateway.
+ * On loopback only, not the Docker bridge `intutic start` adds on Linux: a
+ * service that needed the bridge would not start on a boot where Docker comes
+ * up later, or not at all.
  */
 export function proxyServiceEnv(opts: ResolvedProxyOptions): Record<string, string> {
   return {
     PORT: opts.port,
     ...(opts.valkeyUrl ? { VALKEY_URL: opts.valkeyUrl } : { INTUTIC_STANDALONE: '1' }),
     ...(opts.upstreamUrl ? { UPSTREAM_URL: opts.upstreamUrl } : {}),
+    // shortcut: the port changes when the service restarts, so a sandbox still running loses the proxy; fix the port here if runs must outlive a restart
+    INTUTIC_SANDBOX_LISTEN: '127.0.0.1:0',
+    ...(opts.egressMode ? { INTUTIC_EGRESS_MODE: opts.egressMode } : {}),
+    ...(opts.egressAllow ? { INTUTIC_EGRESS_ALLOW: opts.egressAllow } : {}),
   }
+}
+
+/**
+ * `--egress-mode` and `--egress-allow` as a service file can carry them, or
+ * an error that says what is wrong. The mode is one of the three the proxy
+ * knows: anything else stops it at every start, while the install reports
+ * success. The service file takes the list as it is written, so only the
+ * characters an allow list is made of go in: a space, a quote or a line break
+ * would end the value or start another setting. No `*`: the proxy has no
+ * wildcard, and `.example.com` is how a whole domain is written.
+ */
+export function serviceEgressOptions(
+  opts: Pick<ProxyServiceOptions, 'egressMode' | 'egressAllow'>,
+): Pick<ResolvedProxyOptions, 'egressMode' | 'egressAllow'> {
+  const egressMode = opts.egressMode?.trim().toLowerCase() || undefined
+  if (egressMode && !['off', 'monitor', 'enforce'].includes(egressMode)) {
+    throw new Error(`--egress-mode '${opts.egressMode}' is not off, monitor or enforce`)
+  }
+  const egressAllow = opts.egressAllow?.trim() || undefined
+  if (egressAllow && !/^[A-Za-z0-9.,:/_-]+$/.test(egressAllow)) {
+    throw new Error(
+      '--egress-allow takes host names, addresses and ranges separated by commas, with no spaces: letters, digits and . , : / _ - only. ' +
+        'Write a whole domain as .example.com; the proxy has no * wildcard.',
+    )
+  }
+  return { egressMode, egressAllow }
+}
+
+/** One line for the installer's output: what the service's proxy will let out. */
+function egressSummary(opts: ResolvedProxyOptions): string {
+  const mode = opts.egressMode ?? 'off (the default; --egress-mode sets it)'
+  return opts.egressAllow ? `${mode}, allowing ${opts.egressAllow}` : `${mode}, no allow list (--egress-allow sets one)`
+}
+
+/**
+ * The `systemctl` calls that put a proxy unit file into effect. `restart`, not
+ * `enable --now`: that starts a stopped unit and leaves a running one on the
+ * file it was started from, so installing again changed nothing until a reboot.
+ */
+export function proxySystemdSteps(system: boolean, unitName: string): string[][] {
+  const scope = system ? [] : ['--user']
+  return [[...scope, 'daemon-reload'], [...scope, 'enable', unitName], [...scope, 'restart', unitName]]
 }
 
 /**
@@ -1130,6 +1192,7 @@ export async function installProxyService(opts: ProxyServiceOptions = {}): Promi
     port:        opts.port ?? String(localProxyPort()),
     valkeyUrl:   opts.valkeyUrl,
     upstreamUrl: opts.upstreamUrl,
+    ...serviceEgressOptions(opts),
   }
   const system = !!opts.system
   const mode = resolved.valkeyUrl ? `Valkey ${resolved.valkeyUrl}` : 'standalone (INTUTIC_STANDALONE=1)'
@@ -1143,6 +1206,7 @@ export async function installProxyService(opts: ProxyServiceOptions = {}): Promi
       const plist = buildProxyPlist(resolved, system)
       console.log(`\n📦 Installing proxy macOS Launch${system ? 'Daemon' : 'Agent'}: ${paths.targetPath}`)
       console.log(`   Binary : ${resolved.binaryPath}`)
+      console.log(`   Egress : ${egressSummary(resolved)}`)
       console.log(`   Port   : ${resolved.port} — ${mode}`)
       if (opts.dryRun) {
         console.log('\n[dry-run] Would write plist:')
@@ -1172,6 +1236,7 @@ export async function installProxyService(opts: ProxyServiceOptions = {}): Promi
       const unit = buildProxyUnit(resolved, system)
       console.log(`\n📦 Installing proxy systemd ${system ? 'system' : 'user'} unit: ${paths.targetPath}`)
       console.log(`   Binary : ${resolved.binaryPath}`)
+      console.log(`   Egress : ${egressSummary(resolved)}`)
       console.log(`   Port   : ${resolved.port} — ${mode}`)
       if (opts.dryRun) {
         console.log('\n[dry-run] Would write unit:')
@@ -1181,9 +1246,7 @@ export async function installProxyService(opts: ProxyServiceOptions = {}): Promi
       await fs.mkdir(paths.targetDir, { recursive: true })
       await fs.mkdir(paths.logsDir, { recursive: true })
       await fs.writeFile(paths.targetPath, unit, 'utf-8')
-      const cmdArgs = system ? [] : ['--user']
-      execFileSync('systemctl', [...cmdArgs, 'daemon-reload'])
-      execFileSync('systemctl', [...cmdArgs, 'enable', '--now', paths.unitName!])
+      for (const step of proxySystemdSteps(system, paths.unitName!)) execFileSync('systemctl', step)
       console.log(`\n✅ Proxy systemd ${system ? 'system' : 'user'} unit installed and started.`)
       break
     }

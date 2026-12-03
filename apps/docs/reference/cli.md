@@ -150,6 +150,7 @@ intutic start [options]
    - with Valkey running: `VALKEY_URL`, taken from your environment if set, otherwise `redis://127.0.0.1:<valkey-port>`
    - without Valkey: `INTUTIC_STANDALONE=1` — unless `CONTROL_PLANE_URL` is set in your environment. That marks a managed deployment, where the proxy requires Valkey and refuses to start without it; `intutic start` leaves that decision to the proxy.
    - `UPSTREAM_URL` when `--upstream-url` is given
+   - [`INTUTIC_SANDBOX_LISTEN`](/reference/configuration#core), unless you set it: the port [`intutic exec --sandbox`](#intutic-exec) points a sandbox at. It is the port after `--port` (`4001` by default), or another free port when something already answers there, on any address the port goes on, or when one of the proxy's upstreams is on it (`UPSTREAM_URL`, or one for a single provider such as `OPENAI_UPSTREAM_URL`). On `127.0.0.1`, and on Linux on the Docker bridge too when the bridge exists as the proxy starts, which it does once Docker has started; on the addresses in `INTUTIC_PROXY_BIND` when that is set.
 
 `Ctrl+C` stops the proxy, and the command exits with the proxy's exit code.
 
@@ -4707,7 +4708,7 @@ Injects the proxy environment into the child process, then spawns it with inheri
 | `ANTHROPIC_CUSTOM_HEADERS` | Claude Code: the same identity as `X-Intutic-*` headers, after any headers already set |
 
 The base-URL variables point at the local proxy, `http://localhost:4000`, or at
-`INTUTIC_PROXY_URL` when it is set; inside `--sandbox` they point at the host the proxy runs on.
+`INTUTIC_PROXY_URL` when it is set; inside `--sandbox` they point at the host the proxy runs on, at the port it opened for sandboxes.
 Each carries the agent-graph identity as a path prefix (`/_i/<graph>/<node>/<parent>/<depth>`),
 which the proxy strips before routing; the `OPENAI_*` URLs other than `OPENAI_HOST` end in `/v1`.
 
@@ -4960,7 +4961,7 @@ Install sync-daemon as a system service (auto-starts on login, restarts on any e
 
 ```bash
 intutic daemon install --workspace-id <id> --api-key <key> [options]
-intutic daemon install --proxy [--port <port>] [--valkey-url <url>] [--upstream-url <url>]
+intutic daemon install --proxy [--port <port>] [--valkey-url <url>] [--upstream-url <url>] [--egress-mode <mode>] [--egress-allow <list>]
 ```
 
 Also available as the top-level shortcut `intutic install-daemon`, with the same options and defaults.
@@ -4980,11 +4981,13 @@ Also available as the top-level shortcut `intutic install-daemon`, with the same
 | `--port <port>` | With `--proxy`: proxy listen port (`PORT`) | The port of `INTUTIC_PROXY_URL`, else `4000` |
 | `--valkey-url <url>` | With `--proxy`: Valkey to attach to (`VALKEY_URL`); omitted, the unit sets `INTUTIC_STANDALONE=1` | — |
 | `--upstream-url <url>` | With `--proxy`: upstream LLM provider base URL (`UPSTREAM_URL`) | — |
+| `--egress-mode <mode>` | With `--proxy`: the egress mode, `off`, `monitor` or `enforce` (`INTUTIC_EGRESS_MODE`) | _(proxy default: off)_ |
+| `--egress-allow <list>` | With `--proxy`: the egress allow list, comma-separated hosts, addresses and ranges with no spaces; a whole domain is `.example.com`, with no `*` (`INTUTIC_EGRESS_ALLOW`) | — |
 
 **Service files written:**
 - macOS: `~/Library/LaunchAgents/ai.intutic.sync-daemon.plist` (`KeepAlive: true`)
 - Linux: `~/.config/systemd/user/intutic-sync-daemon.service` (`Restart=always`)
-- With `--proxy`: `~/Library/LaunchAgents/ai.intutic.proxy.plist` / `~/.config/systemd/user/intutic-proxy.service`, running the binary with the same environment [`intutic start`](/integrations/standalone#option-c-native-npm-binary-runner-npx-intutic-proxy) sets. The binary path must be absolute — neither launchd nor systemd searches `PATH`.
+- With `--proxy`: `~/Library/LaunchAgents/ai.intutic.proxy.plist` / `~/.config/systemd/user/intutic-proxy.service`, running the binary with the same environment [`intutic start`](/integrations/standalone#option-c-native-npm-binary-runner-npx-intutic-proxy) sets. The binary path must be absolute — neither launchd nor systemd searches `PATH`. The service's port for sandboxes ([`INTUTIC_SANDBOX_LISTEN`](/reference/configuration#core)) is any free port on `127.0.0.1`, chosen each time the service starts, so a sandbox still running when the service restarts has to be started again. A service file written by an earlier release has no such port: install the service again, with the options you installed it with. The command writes the service file from that run's options alone, so a bare `intutic daemon install --proxy` drops an `--upstream-url`, `--valkey-url` or `--port` given before. `--egress-mode <mode>` (off, monitor or enforce) and `--egress-allow <list>` put the proxy's [egress settings](/reference/configuration#egress-control) into the service file, which is the service's only environment; they are dropped by a later install that does not give them, like the options above. Installing again restarts the service.
 
 Because the service restarts on any exit, stopping it requires `intutic daemon stop`, `intutic daemon uninstall`, or `launchctl unload`.
 
@@ -5146,7 +5149,8 @@ Environment variables the CLI, and the hook gates and proxy it sets up, read. Co
 | `INTUTIC_FC_KERNEL` | `intutic exec --sandbox firecracker` | Path to the guest kernel image. Required; no default. |
 | `INTUTIC_FC_ROOTFS` | `intutic exec --sandbox firecracker` | Path to the guest root filesystem image containing your agent. Required; no default. |
 | `INTUTIC_FC_GUEST_KEY` | `intutic exec --sandbox firecracker` | Path to the private ssh key the rootfs's sshd accepts for `root`; the agent runs in the guest over ssh. Required: without it, or if the file cannot be read, the run fails with exit `2` before the microVM is set up. |
-| `INTUTIC_FC_TAP` | `intutic exec --sandbox firecracker` | Host tap device name. Default `tap-intutic`. |
+| `INTUTIC_FC_TAP` | `intutic exec --sandbox firecracker` | Host tap device name: letters, digits, `_`, `-` and `.`, at most 15. Default `tap-intutic`. The guest's firewall rules go in a table named `intutic_vm_egress_<tap>`. |
+| `INTUTIC_FC_RESOLV_CONF` | `intutic exec --sandbox firecracker` | A `resolv.conf` whose `nameserver` lines are the only addresses the guest's DNS is forwarded to. Default: the host's (`/run/systemd/resolve/resolv.conf` when it is there, else `/etc/resolv.conf`). Only IPv4 addresses other than `127.*` are used. |
 | `INTUTIC_FC_GUEST_IP` | `intutic exec --sandbox firecracker` | Guest IP on the tap link. Default `172.16.0.2`. |
 | `INTUTIC_FC_HOST_IP` | `intutic exec --sandbox firecracker` | Host IP on the tap link; the guest reaches the proxy here. Default `172.16.0.1`. |
 | `INTUTIC_FC_PREFIX` | `intutic exec --sandbox firecracker` | Prefix length of the tap link. Default `30`. |

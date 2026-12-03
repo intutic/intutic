@@ -34,7 +34,8 @@ import {
 import { log } from '../lib/logger.js'
 import { selectBackend, type SandboxBackend, type SandboxKind, type SandboxSpec } from '../lib/sandbox/index.js'
 import pc from 'picocolors'
-import { localProxyPort } from '../lib/localProxy.js'
+import { answers, localProxyPort } from '../lib/localProxy.js'
+import { dockerBridgeAddress } from '../lib/proxyBinary.js'
 
 /** Workspace requirement for whether agents must run sandboxed. */
 export type SandboxRequirement = 'off' | 'warn' | 'require'
@@ -346,6 +347,107 @@ export async function readySandbox(
   return backend
 }
 
+/**
+ * What to tell the user about the proxy's egress policy before a sandboxed
+ * run, given the proxy's answer at `/intutic/egress`; null when there is
+ * nothing to say or the proxy could not be asked.
+ *
+ * The sandbox's firewall lets it reach the proxy only, but the proxy opens
+ * HTTPS tunnels, and on Docker Desktop the sandbox reaches it from loopback,
+ * like any program on this machine. The proxy refuses a tunnel to this
+ * machine itself in every mode. Other machines on the network follow its
+ * egress policy, and a policy that is not enforcing lets the sandbox through.
+ */
+export function sandboxEgressWarning(status: unknown): string | null {
+  const mode = typeof status === 'object' && status !== null ? (status as { mode?: unknown }).mode : undefined
+  if (mode !== 'off' && mode !== 'monitor') return null
+  return (
+    `The proxy's egress policy is ${mode}: the sandboxed agent can ask it for a tunnel to any host, ` +
+    'on Docker Desktop other machines on your network included. To close that, start the proxy with INTUTIC_EGRESS_MODE=enforce ' +
+    'and the hosts the agent needs in INTUTIC_EGRESS_ALLOW.'
+  )
+}
+
+/**
+ * The port the proxy listens on for sandboxes, from its answer at
+ * `/intutic/egress`; null for a proxy that has none or did not answer.
+ */
+export function sandboxPort(status: unknown): number | null {
+  const port = typeof status === 'object' && status !== null ? (status as { sandbox_port?: unknown }).sandbox_port : undefined
+  return typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536 ? port : null
+}
+
+const NO_SANDBOX_PORT =
+  "This proxy has no port for sandboxes, so the sandbox uses the proxy's own port. On Docker Desktop the proxy " +
+  'takes it there for a program on this machine, and answers it /intutic/spend, /intutic/instance and ' +
+  '/intutic/probes. To give the proxy the port, start it again with this CLI and the options you used before: ' +
+  '`intutic start`, or `intutic daemon install --proxy` for the service, which writes the service file from ' +
+  "that run's options alone. For a proxy you start without this CLI, set INTUTIC_SANDBOX_LISTEN."
+
+/**
+ * Where to point a sandbox, and what to say about it. The proxy's sandbox
+ * listener when it has one: what arrives there is held to the egress allow
+ * list and kept off the routes for this machine, so there is nothing to warn
+ * about. Otherwise the proxy's own port (`mainPort`): a proxy started by an
+ * older `intutic start`, by a service file written before it set the port, or
+ * by hand without `INTUTIC_SANDBOX_LISTEN`. That is said in every egress mode,
+ * because an enforcing policy closes the tunnels and not the routes for this
+ * machine, with {@link sandboxEgressWarning} after it when that applies.
+ *
+ * Null when no proxy answered (`status` is null). The sandbox must not be
+ * pointed at the proxy's own port on a guess: a proxy started a moment later
+ * would take it for a program on this machine for as long as it runs.
+ */
+export function sandboxRoute(status: unknown, mainPort: number): { port: number; warning: string | null } | null {
+  if (status === null || status === undefined) return null
+  const port = sandboxPort(status)
+  if (port !== null) return { port, warning: null }
+  const egress = sandboxEgressWarning(status)
+  return { port: mainPort, warning: egress ? `${NO_SANDBOX_PORT} ${egress}` : NO_SANDBOX_PORT }
+}
+
+/**
+ * What to tell the user when the proxy does not answer on the Docker bridge,
+ * where a container on Linux reaches it; null when it does, and when there is
+ * nothing to ask: off Linux, without the bridge, or for a microVM, whose
+ * launcher asks on its own link.
+ *
+ * The proxy opens its port for sandboxes on the bridge only when the bridge
+ * exists as the proxy starts, which it does once Docker has started, and one
+ * installed as a service never does. A warning, not a refusal: Docker can be
+ * told to hand containers another address than the bridge's, and then this
+ * asked the wrong one.
+ */
+export async function sandboxBridgeWarning(
+  port: number,
+  backend: string,
+  platform: NodeJS.Platform = process.platform,
+  bridge: () => string | undefined = dockerBridgeAddress,
+  ask: (port: number, host: string) => Promise<boolean> = answers,
+): Promise<string | null> {
+  if (platform !== 'linux' || backend === 'firecracker') return null
+  const ip = bridge()
+  if (!ip || (await ask(port, ip))) return null
+  return (
+    `The proxy does not answer on the Docker bridge (${ip}:${port}), where a sandbox on Linux reaches it, so the ` +
+    "agent's calls will not get through. The proxy opens its port for sandboxes there only when Docker has started " +
+    'before the proxy does, and a proxy installed as a service does not open it there. Stop the proxy and start it ' +
+    'with `intutic start` now that Docker is running. If you set INTUTIC_PROXY_BIND or INTUTIC_SANDBOX_LISTEN ' +
+    'yourself, or start the proxy without this CLI, the bridge has to be named there: ' +
+    `INTUTIC_SANDBOX_LISTEN=127.0.0.1:${port},${ip}:${port}.`
+  )
+}
+
+/** The running proxy's egress status, or null when it does not answer. */
+async function proxyEgressStatus(port: number): Promise<unknown> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/intutic/egress`, { signal: AbortSignal.timeout(1000) })
+    return res.ok ? await res.json() : null
+  } catch {
+    return null
+  }
+}
+
 /** The spec for one sandboxed command: the env goes in by name only. */
 export function sandboxSpec(
   command: string[],
@@ -380,7 +482,17 @@ async function runSandboxed(
   identity: GraphIdentity,
   opts: SandboxExecOptions,
 ): Promise<void> {
-  const { env, proxyUrl } = sandboxProxyEnv(creds, identity, String(localProxyPort()), opts.allow)
+  const route = sandboxRoute(await proxyEgressStatus(localProxyPort()), localProxyPort())
+  if (!route) {
+    // Honesty rule again: the sandbox's only way out is the proxy, so with
+    // none there is nothing to run it against, and no safe port to guess.
+    log.error(`No proxy answered on port ${localProxyPort()}, so the sandbox was not started: its only way out is the proxy.`)
+    // Signed in, the sandbox carries a virtual key, which only a proxy with a
+    // control plane can check: `intutic start` runs one without.
+    log.dim(`Start one with \`intutic ${creds ? 'connect' : 'start'}\`, then run this again.`)
+    process.exit(1)
+  }
+  const { env, proxyUrl } = sandboxProxyEnv(creds, identity, String(route.port), opts.allow)
 
   let backend: SandboxBackend
   try {
@@ -397,6 +509,12 @@ async function runSandboxed(
 
   log.info(`Sandbox: ${backend.name} · image ${opts.image} · egress locked to the proxy`)
   log.dim(`Proxy (from sandbox): ${proxyUrl}`)
+  if (route.warning) log.warn(route.warning)
+  // Only for a port of its own for sandboxes. Without one the notice above
+  // already says to start the proxy again, and the variable this one names
+  // cannot be given the proxy's own port.
+  const offBridge = route.warning ? null : await sandboxBridgeWarning(route.port, backend.name)
+  if (offBridge) log.warn(offBridge)
   const [exe, ...rest] = commandAndArgs
   log.info(`Launching in sandbox: ${pc.bold(exe)} ${rest.join(' ')}`)
   console.log('')

@@ -15,13 +15,13 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
-import * as net from 'node:net'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pc from 'picocolors'
 import { FAULT_CATALOG, FAULT_IDS, type RunVerdict } from '@intutic/shared-types'
 import { deriveIdentity, type GraphIdentity } from '../lib/graphIdentity.js'
+import { freePort } from '../lib/localProxy.js'
 import { log } from '../lib/logger.js'
 import { dockerBridgeAddress, resolveProxyBinary, sandboxBindEnv } from '../lib/proxyBinary.js'
 import { resolveSnapshotRulesPath } from '../lib/policySnapshot.js'
@@ -222,6 +222,9 @@ function startProxy(port: number, env: Record<string, string>, logPath: string):
   const out = fs.openSync(logPath, 'a')
   const inherited = { ...process.env }
   delete inherited.CONTROL_PLANE_URL
+  // The long-running proxy's sandbox port, when the operator set one. Every
+  // repetition's proxy would try to listen on it too, and stop.
+  delete inherited.INTUTIC_SANDBOX_LISTEN
   const child = spawn(resolveProxyBinary(), [], {
     stdio: ['ignore', out, out],
     // The repetition's sandbox has to reach this proxy, and on Linux the
@@ -254,19 +257,6 @@ function startProxy(port: number, env: Record<string, string>, logPath: string):
       if ((await Promise.race([exited, timeout])) === 'timeout') child.kill('SIGKILL')
     },
   }
-}
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer()
-    server.unref()
-    server.on('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const addr = server.address()
-      const port = typeof addr === 'object' && addr ? addr.port : 0
-      server.close(() => (port ? resolve(port) : reject(new Error('no free port'))))
-    })
-  })
 }
 
 function git(cwd: string, args: string[]): Promise<string> {

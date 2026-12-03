@@ -10,6 +10,8 @@ import {
   buildProxyPlist,
   buildProxyUnit,
   proxyServiceEnv,
+  serviceEgressOptions,
+  proxySystemdSteps,
   resolveProxyServiceBinary,
   getPaths,
   getServicePaths,
@@ -131,8 +133,16 @@ describe('Daemon Installer Configuration Builder', () => {
       expect(getPaths(false, true, 'linux')).toEqual(getServicePaths(false, 'mcp', 'linux'))
     })
 
-    it('with no Valkey the environment is PORT + INTUTIC_STANDALONE=1, exactly as `intutic start` sets it', () => {
-      expect(proxyServiceEnv(proxyOpts)).toEqual({ PORT: '4000', INTUTIC_STANDALONE: '1' })
+    it('with no Valkey the environment is PORT, INTUTIC_STANDALONE=1 and the sandbox port, as `intutic start` sets it', () => {
+      expect(proxyServiceEnv(proxyOpts)).toEqual({
+        PORT: '4000',
+        INTUTIC_STANDALONE: '1',
+        // Without it `intutic exec --sandbox` points the sandbox at the proxy's
+        // own port, where on Docker Desktop it is taken for a program on this
+        // machine. Any free port: a named one that is taken, such as the 4001
+        // the docs put LiteLLM on, would stop the service on every restart.
+        INTUTIC_SANDBOX_LISTEN: '127.0.0.1:0',
+      })
     })
 
     it('naming a Valkey sets VALKEY_URL and drops INTUTIC_STANDALONE; an upstream adds UPSTREAM_URL', () => {
@@ -145,8 +155,44 @@ describe('Daemon Installer Configuration Builder', () => {
         PORT: '4000',
         VALKEY_URL: 'redis://127.0.0.1:6379',
         UPSTREAM_URL: 'https://api.anthropic.com',
+        INTUTIC_SANDBOX_LISTEN: '127.0.0.1:0',
       })
       expect(env).not.toHaveProperty('INTUTIC_STANDALONE')
+    })
+
+    // The proxy refuses a tunnel to its own machine or into a private network
+    // unless the address is on the allow list, and a service has no
+    // environment but the one this command writes.
+    it('writes --egress-mode and --egress-allow into the service environment', () => {
+      const given = serviceEgressOptions({ egressMode: ' Enforce ', egressAllow: ' 127.0.0.1,10.20.0.0/16,.internal.corp,fd12::/16 ' })
+      expect(given).toEqual({ egressMode: 'enforce', egressAllow: '127.0.0.1,10.20.0.0/16,.internal.corp,fd12::/16' })
+      expect(proxyServiceEnv({ ...proxyOpts, ...given })).toMatchObject({
+        PORT: '4000',
+        INTUTIC_EGRESS_MODE: 'enforce',
+        INTUTIC_EGRESS_ALLOW: '127.0.0.1,10.20.0.0/16,.internal.corp,fd12::/16',
+      })
+      expect(buildProxyUnit({ ...proxyOpts, ...given })).toContain('Environment=INTUTIC_EGRESS_ALLOW=127.0.0.1,10.20.0.0/16,.internal.corp,fd12::/16')
+      expect(buildProxyPlist({ ...proxyOpts, ...given })).toContain('<key>INTUTIC_EGRESS_MODE</key>\n    <string>enforce</string>')
+      // Not given: not written, and the proxy keeps its defaults.
+      expect(serviceEgressOptions({})).toEqual({ egressMode: undefined, egressAllow: undefined })
+      expect(serviceEgressOptions({ egressAllow: '  ' }).egressAllow).toBeUndefined()
+      expect(proxyServiceEnv(proxyOpts)).not.toHaveProperty('INTUTIC_EGRESS_MODE')
+    })
+
+    // A mode the proxy does not know stops it at every start, while the
+    // install has already said it worked.
+    it('refuses an egress mode the proxy does not know', () => {
+      expect(() => serviceEgressOptions({ egressMode: 'enforced' })).toThrow('is not off, monitor or enforce')
+    })
+
+    // A service file takes the value as written: a quote, a space or a line
+    // break would end it or start another setting.
+    // Nor a `*`, which the proxy does not read as a wildcard: the entry would
+    // be written and never match.
+    it('refuses an allow list a service file cannot carry, or the proxy cannot read', () => {
+      for (const value of ['127.0.0.1 10.0.0.1', '127.0.0.1"', 'a\nExecStart=/bin/sh', '<string>', '*.example.com']) {
+        expect(() => serviceEgressOptions({ egressAllow: value }), JSON.stringify(value)).toThrow('--egress-allow takes')
+      }
     })
 
     it('the plist runs the absolute binary with that environment and follows the RunAtLoad/log rules', () => {
@@ -155,6 +201,7 @@ describe('Daemon Installer Configuration Builder', () => {
       expect(userPlist).toContain('<string>/usr/local/bin/intutic-proxy</string>')
       expect(userPlist).toContain('<key>PORT</key>\n    <string>4000</string>')
       expect(userPlist).toContain('<key>INTUTIC_STANDALONE</key>\n    <string>1</string>')
+      expect(userPlist).toContain('<key>INTUTIC_SANDBOX_LISTEN</key>\n    <string>127.0.0.1:0</string>')
       expect(userPlist).not.toContain('VALKEY_URL')
       expect(userPlist).toContain('<key>RunAtLoad</key>')
       expect(userPlist).toContain('.intutic/logs/proxy.log')
@@ -173,6 +220,7 @@ describe('Daemon Installer Configuration Builder', () => {
       expect(userUnit).toContain('ExecStart=/usr/local/bin/intutic-proxy\n')
       expect(userUnit).toContain('Environment=PORT=4000')
       expect(userUnit).toContain('Environment=INTUTIC_STANDALONE=1')
+      expect(userUnit).toContain('Environment=INTUTIC_SANDBOX_LISTEN=127.0.0.1:0')
       expect(userUnit).toContain('Restart=always')
       expect(userUnit).toContain('WantedBy=default.target')
       expect(userUnit).toContain('.intutic/logs/proxy.log')
@@ -181,6 +229,17 @@ describe('Daemon Installer Configuration Builder', () => {
       expect(systemUnit).toContain('Environment=UPSTREAM_URL=https://api.openai.com')
       expect(systemUnit).toContain('WantedBy=multi-user.target')
       expect(systemUnit).toContain('/var/log/intutic/proxy.log')
+    })
+
+    // `enable --now` starts a unit that is stopped and leaves a running one on
+    // its old service file: installing again changed nothing until a reboot.
+    it('on Linux an install restarts the service, so installing again takes effect', () => {
+      expect(proxySystemdSteps(false, 'intutic-proxy.service')).toEqual([
+        ['--user', 'daemon-reload'],
+        ['--user', 'enable', 'intutic-proxy.service'],
+        ['--user', 'restart', 'intutic-proxy.service'],
+      ])
+      expect(proxySystemdSteps(true, 'intutic-proxy.service').at(-1)).toEqual(['restart', 'intutic-proxy.service'])
     })
 
     it('an explicit binary path is taken as given only when absolute', () => {

@@ -57,13 +57,57 @@ The isolation envelope:
 | `--pids-limit` / `--memory` / `--cpus` | Bounds on fork-bombs and resource exhaustion |
 | A default-deny egress firewall inside the container | Installed by the image's entrypoint before the agent starts; permits only the proxy (reached via `host.docker.internal`), DNS, and any CIDRs passed with `--sandbox-allow` |
 
-The proxy listens on loopback by default. Docker Desktop (macOS, Windows)
-delivers the container's `host.docker.internal` connections to the host's
-loopback, so nothing more is needed there. With Docker or Podman on Linux,
-`host.docker.internal` is the bridge's address on the host, so start the proxy
-listening there too, for example
-`INTUTIC_PROXY_BIND=127.0.0.1,172.17.0.1` (see
-[`INTUTIC_PROXY_BIND`](/reference/configuration#core)).
+The proxy listens on loopback by default, and `intutic start` and
+`intutic connect` open a second port there for sandboxes: the one after the
+proxy's own, `4001` by default.
+`intutic exec --sandbox` asks the proxy for that port and points the sandbox
+at it. A request that arrives on it gets a tunnel only to an AI provider or to
+a host on the [egress allow list](/reference/configuration#egress-control),
+whatever the egress mode, and none of the routes that are for this machine
+only, such as `/intutic/spend`. The proxy needs the separate port to tell the
+sandbox apart: on Docker Desktop a sandbox's requests arrive from loopback,
+like those of any program on the machine.
+
+On that port the sandbox is served on the key it brings. Signed in, that is
+your Intutic virtual key: a proxy started by `intutic connect` checks it with
+the control plane and serves the sandbox as it serves you. Not signed in, the
+sandbox carries your `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, and each goes
+out with the requests the agent makes in that provider's own format. The
+proxy does not add a key from its own environment, a cloud's configuration or
+the token it keeps from your session, so a request only one of those could
+serve gets a `403` (`sandbox_own_key`): another provider's model, a Claude
+model asked for in OpenAI's format, a model on Bedrock or Vertex AI. For
+those, sign in. The same `403` answers a virtual key the proxy cannot
+check, which is the case when you are signed in and the proxy was started
+with `intutic start`: use `intutic connect` there. The proxy's own port is not
+held to this.
+
+Docker Desktop (macOS, Windows) delivers the container's
+`host.docker.internal` connections to the host's loopback, so nothing more is
+needed there. With Docker on Linux, `host.docker.internal` is the address of
+the `docker0` bridge on the host. `intutic start` opens the sandbox port there
+when the bridge exists, which it does once Docker has started. If Docker
+starts after the proxy, start the proxy again, or set the port yourself, for
+example `INTUTIC_SANDBOX_LISTEN=127.0.0.1:4001,172.17.0.1:4001` (see
+[`INTUTIC_SANDBOX_LISTEN`](/reference/configuration#core)). With Podman or
+rootless Docker the host has no `docker0`: set the variable yourself, with the
+address your containers reach the host by in place of `172.17.0.1`. The
+proxy's own port stays on loopback. Pick another port than `4001` if something else is
+on it, such as a LiteLLM gateway. `intutic exec --sandbox` asks the port on
+the bridge before it starts a container and says so when the proxy does not
+answer there. A proxy installed as a service does not open the port on the bridge:
+for sandboxes on Linux, start the proxy with `intutic start`.
+
+A proxy with no sandbox port is used on its own port: one started by an older
+CLI, by hand, or by a service file written before `intutic daemon install
+--proxy` set the port. Install that service again with the options you
+installed it with: the command writes the service file from that run's options
+alone. `intutic exec --sandbox` says so on every
+run, because on Docker Desktop that proxy takes the sandbox for a program on
+the machine. It also warns when that proxy's egress policy is not enforcing,
+because it opens a tunnel to any host the sandboxed agent asks for. When no
+proxy answers at all, the sandbox is not started: its only way out is the
+proxy.
 
 **The image** must contain `nftables` and `capsh`, which the entrypoint uses
 to install the firewall and drop privilege, plus your agent. The default,
@@ -85,6 +129,10 @@ intutic exec --sandbox -- true    # builds intutic/sandbox:<CLI version> once
 docker build --build-arg INTUTIC_VERSION="$(intutic --version)" -t my-agent-sandbox .
 intutic exec --sandbox --sandbox-image my-agent-sandbox -- python3 my_agent.py
 ```
+
+Your image keeps the entrypoint, and so the firewall, of the sandbox image it
+was built from. After you upgrade the CLI, run the first line again and
+rebuild yours.
 
 For an agent that runs on Node — Claude Code, Codex, Gemini CLI — start from
 `intutic/sandbox:<CLI version>-node` instead: the default image plus Node.js
@@ -115,6 +163,8 @@ is a stronger isolation boundary. The egress model is the same in spirit
 (the microVM's only route out is the governing proxy) but enforced
 **outside the guest**, by a default-deny firewall on the host side of the
 guest's tap interface — the agent inside the VM cannot reach or alter it.
+On the host itself the guest reaches the proxy's port and DNS, and no other
+port.
 
 ::: warning Maturity status — read before relying on this in production
 The microVM genuinely **boots on real KVM** — this has been validated on
@@ -137,8 +187,18 @@ must name the private key it accepts for `root`. Without that key the run
 fails with exit `2` before the microVM is set up.
 
 The guest reaches the proxy at the host's address on the tap link, which
-exists only once the microVM starts, so the proxy has to listen on every
-interface: `INTUTIC_PROXY_BIND=0.0.0.0`.
+exists only once the microVM starts, so the proxy's port for sandboxes has to
+be open on every interface: `INTUTIC_SANDBOX_LISTEN=0.0.0.0:4001`. The proxy's
+own port can stay on loopback. The launcher asks the proxy there before it
+boots the guest, and stops with exit `93` when the proxy does not answer.
+
+The host holds the guest's firewall: whatever arrives on the guest's link
+reaches the proxy's port and DNS on the host, the host's resolvers on port
+53, the CIDRs passed with `--sandbox-allow`, and nothing else. The resolvers
+are read from the host (`/run/systemd/resolve/resolv.conf` when it is there,
+else `/etc/resolv.conf`); `INTUTIC_FC_RESOLV_CONF` names another file to read
+them from. If the host's `nft` does not load the rules, the launcher stops
+with exit `90` and the guest is not booted.
 
 ## Enforcement levels
 

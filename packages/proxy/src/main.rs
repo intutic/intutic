@@ -760,8 +760,16 @@ async fn main() -> anyhow::Result<()> {
     let bind = std::env::var("INTUTIC_PROXY_BIND").ok();
     let ips = listen::resolve_bind(bind.as_deref(), gateway::requires_vk_only())
         .map_err(|e| anyhow::anyhow!(e))?;
-    listen::set_listener_open(listen::is_open(&ips));
-    if listen::is_open(&ips) {
+    // Where sandboxes connect, if anywhere: see `listen::FromSandbox`. One on
+    // the Docker bridge is open beyond loopback like any other listener, so a
+    // sandbox there attests, and needs a key for CONNECT, as it did when it
+    // shared the proxy's own port.
+    let sandbox_listen =
+        listen::resolve_sandbox_listen(std::env::var("INTUTIC_SANDBOX_LISTEN").ok().as_deref())
+            .map_err(|e| anyhow::anyhow!(e))?;
+    let open = listen::is_open(&ips) || sandbox_listen.iter().any(|a| !a.ip().is_loopback());
+    listen::set_listener_open(open);
+    if open {
         tracing::info!(
             "Listener open beyond loopback: CONNECT from another machine needs an Intutic key \
              in Proxy-Authorization"
@@ -773,11 +781,90 @@ async fn main() -> anyhow::Result<()> {
     // (`/intutic/spend`, …), CONNECT admission and sandbox attestation need the
     // real peer address (via `ConnectInfo<SocketAddr>`).
     let mut servers = tokio::task::JoinSet::new();
-    for ip in ips {
-        let addr = SocketAddr::new(ip, port);
-        let listener = tokio::net::TcpListener::bind(addr).await?;
+    // The sandbox listener is not on the proxy's own port. On every interface
+    // it can share that port with the proxy's own listener on loopback
+    // (macOS), and a sandbox that arrives from loopback then lands there,
+    // unmarked. Asked before anything is bound, so the answer does not depend
+    // on what else has the port.
+    if let Some(addr) = sandbox_listen
+        .iter()
+        .find(|addr| addr.port() != 0 && addr.port() == port)
+    {
+        anyhow::bail!(
+            "INTUTIC_SANDBOX_LISTEN: {addr} is the proxy's own port. Give the sandbox \
+             listener a port of its own"
+        );
+    }
+    // Not a port something answers on already: see `listen::is_answered`.
+    // Every harness on this machine sends its model calls to the proxy's own
+    // port. Every address is asked before any is bound: none of this proxy's
+    // listeners is up yet, so whatever answers is another program. Asked one
+    // at a time as they were opened, an address that an every-interface one
+    // earlier in the list covers was answered by the proxy itself.
+    let own: Vec<SocketAddr> = ips.iter().map(|ip| SocketAddr::new(*ip, port)).collect();
+    for addr in &own {
+        if listen::is_answered(*addr).await {
+            anyhow::bail!(
+                "PORT: something already answers on {addr}. Stop it, or give the proxy \
+                 another port"
+            );
+        }
+    }
+    for addr in &sandbox_listen {
+        if listen::is_answered(*addr).await {
+            anyhow::bail!(
+                "INTUTIC_SANDBOX_LISTEN: something already answers on {addr}. \
+                 Give the sandbox listener a port nothing else uses"
+            );
+        }
+    }
+    let mut bound: Vec<SocketAddr> = Vec::new();
+    for addr in own {
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .map_err(|e| anyhow::anyhow!(listen::cannot_listen("PORT", addr, &e, &bound)))?;
+        bound.push(addr);
+        listen::serving(listener.local_addr()?.port());
         tracing::info!("Listening on {}", addr);
         let app = app.clone();
+        servers.spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+        });
+    }
+    let sandbox_app = router::for_sandbox(app.clone());
+    for addr in sandbox_listen {
+        let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| {
+            anyhow::anyhow!(listen::cannot_listen(
+                "INTUTIC_SANDBOX_LISTEN",
+                addr,
+                &e,
+                &bound
+            ))
+        })?;
+        bound.push(addr);
+        // The port it got, which is not the one asked for when that was 0.
+        // The first one is what `GET /intutic/egress` reports.
+        let addr = listener.local_addr()?;
+        listen::serving(addr.port());
+        listen::set_sandbox_port(addr.port());
+        tracing::info!("Listening for sandboxes on {}", addr);
+        let app = sandbox_app.clone();
+        servers.spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+        });
+    }
+    // Intercepted tunnels hand their decrypted requests to listeners of their
+    // own: see `listen::ViaTunnel`. Bound after the named ports: these take
+    // any free port, and must not take one the proxy was told to serve.
+    for (listener, app) in router::bind_tunnel_pipes(&app).await? {
         servers.spawn(async move {
             axum::serve(
                 listener,

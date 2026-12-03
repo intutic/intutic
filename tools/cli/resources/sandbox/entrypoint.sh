@@ -6,8 +6,10 @@
 #   1. Resolve the governing proxy's address (written into /etc/hosts by the
 #      launcher via --add-host).
 #   2. Apply a default-DROP egress firewall permitting outbound only to the
-#      proxy, DNS, loopback, and established return traffic — the same shape as
-#      the host-level L2 rules, scoped to this container's network namespace.
+#      proxy's port on its host, DNS to this container's own resolvers,
+#      loopback, and established return traffic
+#      — the same shape as the host-level L2 rules, scoped to this container's
+#      network namespace.
 #   3. Drop NET_ADMIN/NET_RAW and switch to the unprivileged `sandbox` user, so
 #      the agent cannot alter or remove the firewall it now runs behind.
 #   4. exec the agent command.
@@ -19,6 +21,20 @@ set -eu
 
 PROXY_HOST="${INTUTIC_SANDBOX_PROXY_HOST:-host.docker.internal}"
 
+# The one port the sandbox may reach on that host. The proxy's address is the
+# host itself: on Docker Desktop every port of it forwards to the host's
+# loopback, and on Linux it is the bridge gateway, where anything the host
+# binds to all interfaces answers. Allowing the address alone would hand the
+# agent every service on the host, with no proxy in between.
+# Not a value with a leading zero: nft reads `010` as octal, port 8.
+PROXY_PORT="${INTUTIC_SANDBOX_PROXY_PORT:-4000}"
+case "$PROXY_PORT" in
+  ''|0*|*[!0-9]*)
+    echo "intutic-sandbox: INTUTIC_SANDBOX_PROXY_PORT '$PROXY_PORT' is not a port — refusing to run ungoverned" >&2
+    exit 92
+    ;;
+esac
+
 # Resolve the proxy host. --add-host writes it to /etc/hosts, which is the most
 # reliable source inside a minimal image (busybox has no getent).
 PROXY_IP="$(awk -v h="$PROXY_HOST" '$2==h || $3==h {print $1; exit}' /etc/hosts 2>/dev/null || true)"
@@ -29,6 +45,23 @@ if [ -z "$PROXY_IP" ]; then
   echo "intutic-sandbox: cannot resolve proxy host '$PROXY_HOST' — refusing to run ungoverned" >&2
   exit 91
 fi
+
+# DNS goes to the resolvers this container was given, and to nothing else.
+# Port 53 open to every address would leave the host's own port 53, and any
+# other machine's, reachable with no proxy in between. Only the characters an
+# address is written in reach a rule. nft refuses what is still not an
+# address, and then the sandbox does not start.
+DNS_RULES=""
+for ns in $(awk '$1 == "nameserver" { print $2 }' /etc/resolv.conf 2>/dev/null); do
+  case "$ns" in
+    *[!0-9a-fA-F:.]*) continue ;;
+    *:*) DNS_RULES="$DNS_RULES
+    ip6 daddr $ns meta l4proto { tcp, udp } th dport 53 accept" ;;
+    *[!0-9.]*) continue ;;
+    *.*.*.*) DNS_RULES="$DNS_RULES
+    ip daddr $ns meta l4proto { tcp, udp } th dport 53 accept" ;;
+  esac
+done
 
 # Extra operator-allowed destinations (comma-separated CIDRs), e.g. a package
 # registry the build step needs. Rendered as additional accept rules.
@@ -52,9 +85,8 @@ table inet intutic_egress {
   chain output {
     type filter hook output priority 0; policy drop;
     oif "lo" accept
-    ct state established,related accept
-    meta l4proto { tcp, udp } th dport 53 accept
-    ip daddr $PROXY_IP accept$EXTRA_RULES
+    ct state established,related accept$DNS_RULES
+    ip daddr $PROXY_IP tcp dport $PROXY_PORT accept$EXTRA_RULES
   }
 }
 EOF
@@ -97,7 +129,7 @@ exec capsh \
   --drop=cap_net_admin,cap_net_raw,cap_setpcap,cap_setuid,cap_setgid \
   --user=sandbox -- -c '
     if [ -n "${INTUTIC_SESSION_ID:-}" ] && [ -n "${INTUTIC_API_KEY:-}" ]; then
-      curl -sf -m 3 -X POST "http://'"$PROXY_IP"':${INTUTIC_SANDBOX_PROXY_PORT:-4000}/intutic/attest-sandbox" \
+      curl -sf -m 3 -X POST "http://'"$PROXY_IP"':'"$PROXY_PORT"'/intutic/attest-sandbox" \
         -H "Authorization: Bearer ${INTUTIC_API_KEY}" \
         -H "Content-Type: application/json" \
         -d "{\"sessionId\":\"${INTUTIC_SESSION_ID}\"}" \

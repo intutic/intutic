@@ -26,6 +26,7 @@ use tower_http::trace::TraceLayer;
 #[cfg(feature = "control-plane")]
 use crate::credential::RequestCredential;
 use crate::credential::VirtualKey;
+use crate::listen::{FromSandbox, ViaTunnel};
 use crate::proxy::AppState;
 use crate::tls_mitm::handle_connect;
 
@@ -146,6 +147,8 @@ async fn egress_status() -> impl axum::response::IntoResponse {
         "mode": mode,
         "denied": denied_count(),
         "would_deny": would_deny_count(),
+        // Where `intutic exec --sandbox` points a sandbox; null without one.
+        "sandbox_port": crate::listen::sandbox_port(),
     }))
 }
 
@@ -160,8 +163,46 @@ async fn egress_status() -> impl axum::response::IntoResponse {
 /// authentication on this path (matching `/health` and `/intutic/egress`).
 /// Without this check, anyone on the same LAN or Wi-Fi could read a
 /// teammate's daily spend by hitting `<their-ip>:4000/intutic/spend`.
-fn spend_peer_allowed(addr: &SocketAddr) -> bool {
-    crate::listen::is_loopback_peer(addr.ip())
+fn spend_peer_allowed(addr: &SocketAddr, from_sandbox: bool, via_tunnel: bool) -> bool {
+    // Not `is_loopback_peer` alone: a request sent inside an intercepted
+    // tunnel also arrives from loopback, and its sender may be anywhere. So
+    // does a sandbox on Docker Desktop. Each arrives on a listener that marks
+    // it.
+    !from_sandbox && crate::listen::is_local_client(*addr, via_tunnel)
+}
+
+/// The app as the sandbox listener serves it (`INTUTIC_SANDBOX_LISTEN`): the
+/// same routes, with every request marked [`FromSandbox`].
+pub fn for_sandbox(app: Router) -> Router {
+    app.layer(axum::Extension(FromSandbox))
+}
+
+/// The app as the listeners for intercepted tunnels serve it: the same routes,
+/// with every request marked [`ViaTunnel`].
+pub fn for_tunnel(app: Router) -> Router {
+    app.layer(axum::Extension(ViaTunnel))
+}
+
+/// Bind the two loopback listeners intercepted tunnels hand their decrypted
+/// requests to, and record their ports: one serves `app` marked
+/// [`ViaTunnel`], the other marked [`FromSandbox`] as well, for tunnels asked
+/// for on the sandbox listener. The caller serves each pair, with connect
+/// info, as it serves the proxy's other listeners. Any free port: nothing but
+/// this process connects to them, and no tunnel is opened to them
+/// (`listen::is_own_port`).
+pub async fn bind_tunnel_pipes(
+    app: &Router,
+) -> std::io::Result<Vec<(tokio::net::TcpListener, Router)>> {
+    let bind = || tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0));
+    let (own, sandbox) = (bind().await?, bind().await?);
+    let (own_port, sandbox_port) = (own.local_addr()?.port(), sandbox.local_addr()?.port());
+    crate::listen::serving(own_port);
+    crate::listen::serving(sandbox_port);
+    crate::listen::set_pipe_ports(own_port, sandbox_port);
+    Ok(vec![
+        (own, for_tunnel(app.clone())),
+        (sandbox, for_tunnel(for_sandbox(app.clone()))),
+    ])
 }
 
 /// `GET /intutic/spend` — today's local-machine spend, loopback-only.
@@ -175,8 +216,10 @@ fn spend_peer_allowed(addr: &SocketAddr) -> bool {
 /// module docs for why the two numbers are not interchangeable).
 async fn spend_status(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    sandbox: Option<axum::Extension<FromSandbox>>,
+    tunnel: Option<axum::Extension<ViaTunnel>>,
 ) -> impl axum::response::IntoResponse {
-    if !spend_peer_allowed(&addr) {
+    if !spend_peer_allowed(&addr, sandbox.is_some(), tunnel.is_some()) {
         return (
             StatusCode::FORBIDDEN,
             axum::Json(json!({"error": "loopback only"})),
@@ -209,8 +252,10 @@ fn instance_body() -> serde_json::Value {
 /// `GET /intutic/instance` — this process's instance id, loopback-only.
 async fn instance_status(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    sandbox: Option<axum::Extension<FromSandbox>>,
+    tunnel: Option<axum::Extension<ViaTunnel>>,
 ) -> impl axum::response::IntoResponse {
-    if !spend_peer_allowed(&addr) {
+    if !spend_peer_allowed(&addr, sandbox.is_some(), tunnel.is_some()) {
         return (
             StatusCode::FORBIDDEN,
             axum::Json(json!({"error": "loopback only"})),
@@ -231,8 +276,10 @@ async fn instance_status(
 /// module exists to catch.
 async fn run_probes(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    sandbox: Option<axum::Extension<FromSandbox>>,
+    tunnel: Option<axum::Extension<ViaTunnel>>,
 ) -> impl axum::response::IntoResponse {
-    if !spend_peer_allowed(&addr) {
+    if !spend_peer_allowed(&addr, sandbox.is_some(), tunnel.is_some()) {
         return (
             StatusCode::FORBIDDEN,
             axum::Json(json!({"error": "loopback only"})),
@@ -283,7 +330,8 @@ async fn run_probes(
 /// the host CLI said so, whether or not the sandboxed process ever started.
 /// What must be true before this handler forwards anything: a configured
 /// control plane, a caller that is this machine or on a network the listener
-/// was opened to (`INTUTIC_PROXY_BIND`: a sandbox reaches the proxy through
+/// was opened to (`INTUTIC_PROXY_BIND`, or `INTUTIC_SANDBOX_LISTEN` on an
+/// address beyond loopback: a sandbox reaches the proxy through
 /// the host gateway, which Docker Desktop delivers from loopback and a Linux
 /// bridge from the bridge network), a `sessionId` in the body, and an Intutic
 /// virtual key as the bearer. The sandbox attests with its `INTUTIC_API_KEY`;
@@ -318,6 +366,20 @@ fn validate_attest_request(
             json!({"error": "sessionId required"}),
         ));
     };
+
+    // It becomes a path segment of the control plane's URL, and its sender is
+    // the sandboxed agent: `../` would aim the forwarded request elsewhere.
+    let is_id = !session_id.is_empty()
+        && session_id.len() <= 128
+        && session_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if !is_id {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            json!({"error": "sessionId is not a session id"}),
+        ));
+    }
 
     let auth = headers
         .get("authorization")
@@ -576,6 +638,39 @@ mod attest_sandbox_tests {
         }
     }
 
+    /// The id becomes a path segment of the control plane's URL, and its
+    /// sender is the sandboxed agent.
+    #[cfg(feature = "control-plane")]
+    #[test]
+    fn refuses_a_session_id_that_is_not_one() {
+        for id in [
+            "../../keys?x=",
+            "ses_1/../../keys",
+            "ses 1",
+            "",
+            "ses_1#",
+            &"a".repeat(129),
+        ] {
+            let err = validate(
+                Some("http://cp"),
+                &json!({"sessionId": id}),
+                &headers_with_auth("vk_x"),
+            )
+            .expect_err("not a session id");
+            assert_eq!(err.0, StatusCode::BAD_REQUEST, "{id:?}");
+        }
+        let (url, _) = validate(
+            Some("http://cp"),
+            &json!({"sessionId": "ses_V1StGXR8_Z5jdHi6B-myT"}),
+            &headers_with_auth("vk_x"),
+        )
+        .expect("a session id");
+        assert_eq!(
+            url,
+            "http://cp/api/v1/sessions/ses_V1StGXR8_Z5jdHi6B-myT/attest-sandbox"
+        );
+    }
+
     /// From another machine, attestation needs a listener opened to its
     /// network (a Linux sandbox's bridge); a loopback-only proxy refuses it.
     #[cfg(feature = "control-plane")]
@@ -633,13 +728,13 @@ mod spend_status_tests {
 
     #[test]
     fn allows_ipv4_loopback() {
-        assert!(spend_peer_allowed(&v4([127, 0, 0, 1], 54321)));
+        assert!(spend_peer_allowed(&v4([127, 0, 0, 1], 54321), false, false));
     }
 
     #[test]
     fn allows_ipv6_loopback() {
         let addr = SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 54321);
-        assert!(spend_peer_allowed(&addr));
+        assert!(spend_peer_allowed(&addr, false, false));
     }
 
     #[test]
@@ -647,13 +742,29 @@ mod spend_status_tests {
         // The exact scenario this guard exists for: a listener opened to
         // the network, so a laptop on the same Wi-Fi reaches this route unless
         // something besides "bound address" gates it.
-        assert!(!spend_peer_allowed(&v4([192, 168, 1, 42], 54321)));
+        assert!(!spend_peer_allowed(
+            &v4([192, 168, 1, 42], 54321),
+            false,
+            false
+        ));
+    }
+
+    #[test]
+    fn refuses_a_sandbox_even_from_loopback() {
+        // Docker Desktop delivers a sandbox's requests from loopback.
+        assert!(!spend_peer_allowed(&v4([127, 0, 0, 1], 54321), true, false));
+    }
+
+    #[test]
+    fn refuses_a_request_sent_through_a_tunnel_even_from_loopback() {
+        // The proxy pipes a tunnel's requests to itself over loopback.
+        assert!(!spend_peer_allowed(&v4([127, 0, 0, 1], 54321), false, true));
     }
 
     #[test]
     fn refuses_any_other_non_loopback_address() {
-        assert!(!spend_peer_allowed(&v4([10, 0, 0, 5], 1)));
-        assert!(!spend_peer_allowed(&v4([8, 8, 8, 8], 443)));
+        assert!(!spend_peer_allowed(&v4([10, 0, 0, 5], 1), false, false));
+        assert!(!spend_peer_allowed(&v4([8, 8, 8, 8], 443), false, false));
     }
 
     /// The handler itself, not just the pure predicate: a non-loopback peer
@@ -663,7 +774,9 @@ mod spend_status_tests {
     #[tokio::test]
     async fn handler_refuses_a_non_loopback_peer_with_403() {
         let addr = v4([192, 168, 1, 42], 54321);
-        let response = spend_status(ConnectInfo(addr)).await.into_response();
+        let response = spend_status(ConnectInfo(addr), None, None)
+            .await
+            .into_response();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
         let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
@@ -678,7 +791,9 @@ mod spend_status_tests {
     #[tokio::test]
     async fn handler_serves_loopback_peers_the_documented_shape() {
         let addr = v4([127, 0, 0, 1], 54321);
-        let response = spend_status(ConnectInfo(addr)).await.into_response();
+        let response = spend_status(ConnectInfo(addr), None, None)
+            .await
+            .into_response();
         assert_eq!(response.status(), StatusCode::OK);
 
         let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
@@ -711,7 +826,9 @@ mod run_probes_tests {
     #[tokio::test]
     async fn handler_refuses_a_non_loopback_peer_with_403() {
         let addr = v4([192, 168, 1, 42], 54321);
-        let response = run_probes(ConnectInfo(addr)).await.into_response();
+        let response = run_probes(ConnectInfo(addr), None, None)
+            .await
+            .into_response();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
         let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
@@ -732,7 +849,9 @@ mod run_probes_tests {
         let recorded = crate::probes::run_and_record(&registry, &[]);
 
         let addr = v4([127, 0, 0, 1], 54321);
-        let response = run_probes(ConnectInfo(addr)).await.into_response();
+        let response = run_probes(ConnectInfo(addr), None, None)
+            .await
+            .into_response();
         assert_eq!(response.status(), StatusCode::OK);
 
         let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
@@ -777,7 +896,7 @@ mod instance_status_tests {
             .find("instance_body()")
             .expect("handler answers with instance_body")];
         assert!(
-            head.contains("spend_peer_allowed(&addr)"),
+            head.contains("spend_peer_allowed(&addr, sandbox.is_some(), tunnel.is_some())"),
             "instance_status must check the peer before answering"
         );
     }

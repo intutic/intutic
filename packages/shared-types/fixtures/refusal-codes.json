@@ -38,7 +38,8 @@
       "unsupported_route",
       "byok_required",
       "no_upstream_credential",
-      "invalid_upstream_credential"
+      "invalid_upstream_credential",
+      "sandbox_own_key"
     ]
   },
   "gate": {

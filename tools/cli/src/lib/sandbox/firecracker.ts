@@ -6,9 +6,10 @@
  *
  * The egress model is identical in spirit — the microVM's only route out is the
  * governing proxy — but enforced on the *host* side, by a default-deny firewall
- * on the guest's tap interface (the L2 rule shape, scoped to the guest's
- * source address). That keeps the enforcement outside the guest, where the
- * agent cannot touch it, which is stronger than the in-container firewall.
+ * on the guest's tap interface (the L2 rule shape, matched on that link and
+ * not on a source address, which the guest sets). That keeps the enforcement
+ * outside the guest, where the agent cannot touch it, which is stronger than
+ * the in-container firewall.
  *
  * Honesty status: the microVM *boots on real KVM*
  * — validated on a GCE nested-virt host, where Firecracker loaded and ran the
@@ -103,6 +104,30 @@ function launchScriptPath(): string {
   return path.resolve(here, '../../../resources/sandbox/firecracker-launch.sh')
 }
 
+/** The launch script's arguments for one run. */
+export function firecrackerLaunchArgs(
+  script: string,
+  opts: FirecrackerOptions,
+  env: Record<string, string>,
+  spec: Pick<SandboxSpec, 'allowCidrs' | 'command'>,
+): string[] {
+  return [
+    script,
+    '--kernel', opts.kernelPath,
+    '--rootfs', opts.rootfsPath,
+    '--tap', opts.tapDevice,
+    '--guest-ip', opts.guestIp,
+    '--host-ip', opts.hostIp,
+    '--prefix', String(opts.prefixLen),
+    '--vcpus', String(opts.vcpus),
+    '--mem', String(opts.memMib),
+    '--allow', spec.allowCidrs.join(','),
+    // The one port on the host the guest may reach besides DNS.
+    '--proxy-port', env.INTUTIC_SANDBOX_PROXY_PORT ?? '4000',
+    '--', ...spec.command,
+  ]
+}
+
 export class FirecrackerBackend implements SandboxBackend {
   readonly name = 'firecracker'
   private readonly opts: FirecrackerOptions
@@ -147,19 +172,7 @@ export class FirecrackerBackend implements SandboxBackend {
       log.error(`firecracker launch script missing: ${script}`)
       return 1
     }
-    const args = [
-      script,
-      '--kernel', this.opts.kernelPath,
-      '--rootfs', this.opts.rootfsPath,
-      '--tap', this.opts.tapDevice,
-      '--guest-ip', this.opts.guestIp,
-      '--host-ip', this.opts.hostIp,
-      '--prefix', String(this.opts.prefixLen),
-      '--vcpus', String(this.opts.vcpus),
-      '--mem', String(this.opts.memMib),
-      '--allow', spec.allowCidrs.join(','),
-      '--', ...spec.command,
-    ]
+    const args = firecrackerLaunchArgs(script, this.opts, this.env, spec)
     return new Promise((resolve) => {
       const child = spawn('bash', args, {
         stdio: spec.onStdout ? ['inherit', 'pipe', 'inherit'] : 'inherit',
