@@ -288,29 +288,49 @@ fn free_port() -> u16 {
     probe.local_addr().unwrap().port()
 }
 
+/// Whether the proxy stopped because the port from `free_port` was gone:
+/// another process can take it before the proxy binds it. No test here is
+/// about that, so a start that ended this way is made again on another port.
+fn lost_its_own_port(said: &str) -> bool {
+    !said.contains("INTUTIC_SANDBOX_LISTEN")
+        && (said.contains("PORT: something already answers")
+            || said.contains("Address already in use"))
+}
+
 /// The sandbox listener is wired in `main`, which no test above runs.
 #[tokio::test]
 async fn the_built_proxy_serves_sandboxes_on_their_own_port() {
-    let port = free_port();
-    // Port 0: the proxy has to report the port it got, not the one asked for.
-    let (running, home) = built_proxy("sandbox-listen", port, "127.0.0.1:0");
-    let own: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
-
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let mut up = false;
-    for _ in 0..240 {
-        if client
-            .get(format!("http://{own}/health"))
-            .send()
-            .await
-            .is_ok()
-        {
-            up = true;
-            break;
+    let mut started = None;
+    'start: for attempt in 0..3 {
+        let port = free_port();
+        let name = format!("sandbox-listen-{attempt}");
+        // Port 0: the proxy has to report the port it got, not the one asked for.
+        let (mut running, home) = built_proxy(&name, port, "127.0.0.1:0");
+        let own: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+        for _ in 0..240 {
+            if running.0.try_wait().unwrap().is_some() {
+                break;
+            }
+            if client
+                .get(format!("http://{own}/health"))
+                .send()
+                .await
+                .is_ok()
+            {
+                started = Some((running, home, port, own));
+                break 'start;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        let said = std::fs::read_to_string(home.join("err.log")).unwrap_or_default();
+        assert!(
+            lost_its_own_port(&said),
+            "the proxy did not come up on {own}: {said}"
+        );
+        let _ = std::fs::remove_dir_all(&home);
     }
-    assert!(up, "the proxy did not come up on {own}");
+    let (running, home, port, own) = started.expect("no port for the proxy in three tries");
 
     let (_, status) = get(own, "/intutic/egress").await;
     let sandbox_port = status["sandbox_port"].as_u64().expect("a sandbox port");
@@ -371,10 +391,20 @@ async fn ended(
 async fn the_built_proxy_does_not_take_a_sandbox_port_another_program_answers_on() {
     let holder = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
     let taken = holder.local_addr().unwrap().port();
-    let (mut running, home) =
-        built_proxy("sandbox-taken", free_port(), &format!("127.0.0.1:{taken}"));
-
-    let (exit, said) = ended(&mut running, &home).await;
+    let mut last = None;
+    for attempt in 0..3 {
+        let name = format!("sandbox-taken-{attempt}");
+        let (mut running, home) = built_proxy(&name, free_port(), &format!("127.0.0.1:{taken}"));
+        let (exit, said) = ended(&mut running, &home).await;
+        drop(running);
+        let _ = std::fs::remove_dir_all(&home);
+        let again = lost_its_own_port(&said);
+        last = Some((exit, said));
+        if !again {
+            break;
+        }
+    }
+    let (exit, said) = last.unwrap();
     let exit = exit.expect("the proxy went on to serve on a port another program holds");
     assert!(!exit.success(), "{exit}");
     assert!(
@@ -383,7 +413,6 @@ async fn the_built_proxy_does_not_take_a_sandbox_port_another_program_answers_on
     );
 
     drop(holder);
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// The same for the proxy's own port: every harness on this machine sends its

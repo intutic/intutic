@@ -163,17 +163,26 @@ fn holds_address(ip: IpAddr) -> bool {
         }
         // The kernel could not be asked: out of descriptors or memory. Refuse
         // rather than guess that the address is someone else's.
-        Err(e)
-            if matches!(
-                e.raw_os_error(),
-                Some(libc::EMFILE | libc::ENFILE | libc::ENOBUFS | libc::ENOMEM)
-            ) =>
-        {
-            true
-        }
+        Err(e) if could_not_ask(&e) => true,
         // Not this machine's, or not an address a socket binds to at all.
         Err(_) => false,
     }
+}
+
+/// What a bind fails with when the system is out of descriptors or memory.
+/// Windows reports its own codes, not the C library's: `WSAEMFILE`,
+/// `WSAENOBUFS`, `ERROR_NOT_ENOUGH_MEMORY` and `ERROR_OUTOFMEMORY`. Matched
+/// against the C library's there, such a failure read as "not this machine's".
+#[cfg(not(windows))]
+const OUT_OF_RESOURCES: [i32; 4] = [libc::EMFILE, libc::ENFILE, libc::ENOBUFS, libc::ENOMEM];
+#[cfg(windows)]
+const OUT_OF_RESOURCES: [i32; 4] = [10024, 10055, 8, 14];
+
+/// Whether a bind failed for want of descriptors or memory, which says
+/// nothing about whose address it was.
+fn could_not_ask(e: &std::io::Error) -> bool {
+    e.raw_os_error()
+        .is_some_and(|code| OUT_OF_RESOURCES.contains(&code))
 }
 
 /// Deserialized config block: `intutic_settings.egress`.
@@ -886,6 +895,20 @@ mod tests {
         assert!(off.refuses_local(own));
         let listed = EgressPolicy::from_entries(EgressMode::Off, [own.to_string()]);
         assert!(!listed.refuses_local(own));
+    }
+
+    // A bind that fails for want of descriptors or memory says nothing about
+    // whose address it was, so the address is refused; one that fails because
+    // the machine does not hold the address is the answer "not mine".
+    #[cfg(unix)]
+    #[test]
+    fn a_bind_that_ran_out_of_resources_is_not_an_answer() {
+        for code in [libc::EMFILE, libc::ENFILE, libc::ENOBUFS, libc::ENOMEM] {
+            assert!(could_not_ask(&std::io::Error::from_raw_os_error(code)));
+        }
+        let not_mine = std::io::Error::from_raw_os_error(libc::EADDRNOTAVAIL);
+        assert!(!could_not_ask(&not_mine));
+        assert!(!could_not_ask(&std::io::Error::other("no code")));
     }
 
     // The proxy's neighbours: a database, a cache, a control plane. The

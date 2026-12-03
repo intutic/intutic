@@ -68,8 +68,8 @@ NFT="$(command -v nft || echo /usr/sbin/nft)"
 # table for both had the second guest's start delete the first one's rules.
 # Only the letters and digits of the tap's name go into the rule file.
 TABLE="intutic_vm_egress_$(printf %s "$TAP" | LC_ALL=C tr -c 'A-Za-z0-9' '_')"
-SOCK="$(mktemp -u /tmp/intutic-fc-XXXX.sock)"
-CONSOLE="$(mktemp /tmp/intutic-fc-console-XXXX.log)"
+SOCK="$(mktemp -u /tmp/intutic-fc-sock-XXXXXX)"
+CONSOLE="$(mktemp /tmp/intutic-fc-console-XXXXXX)"
 FCPID=""
 
 cleanup() {
@@ -97,16 +97,46 @@ sudo sysctl -w net.ipv4.ip_forward=1 >/dev/null
 # with no proxy in between. The input chain lets the guest's link reach the
 # proxy's port and DNS on the host, and the replies to what the host opened
 # (the ssh session the agent runs over).
+#
+# Both match on the link a packet arrived on, not on its source address: the
+# guest writes that address itself, and a rule for one address let through
+# whatever it sent from another.
 EXTRA=""
 if [ -n "$ALLOW" ]; then
   OLDIFS="$IFS"; IFS=','
   for c in $ALLOW; do [ -n "$c" ] && EXTRA="$EXTRA
-    ip saddr ${GUEST_IP} ip daddr ${c} accept"; done
+    iifname \"${TAP}\" ip daddr ${c} accept"; done
   IFS="$OLDIFS"
 fi
+# The guest's DNS goes on to the resolvers this host uses and nowhere else:
+# port 53 open to every address is a way out for anything that speaks it.
+# systemd-resolved keeps the real ones in its own file; the host's stub on
+# 127.0.0.53 is not reachable from the guest. Only an IPv4 address goes into
+# the rule file. INTUTIC_FC_RESOLV_CONF names another file to read them from.
+RESOLV="${INTUTIC_FC_RESOLV_CONF:-}"
+if [ -z "$RESOLV" ]; then
+  RESOLV=/etc/resolv.conf
+  [ -r /run/systemd/resolve/resolv.conf ] && RESOLV=/run/systemd/resolve/resolv.conf
+fi
+DNS=""
+for ns in $(awk '$1 == "nameserver" { print $2 }' "$RESOLV" 2>/dev/null); do
+  case "$ns" in
+    127.*|*[!0-9.]*) ;;
+    *.*.*.*) DNS="$DNS
+    iifname \"${TAP}\" ip daddr ${ns} meta l4proto { tcp, udp } th dport 53 accept";;
+  esac
+done
 # A run that was killed leaves its table behind. Loading onto it appends
 # these rules after the old `drop`, so the port given now would never open.
 sudo "$NFT" delete table inet "$TABLE" 2>/dev/null || true
+# Until 3.2.3 every run used one table, matched on the guest's address. One
+# left behind still drops what its rules did not allow, whatever the table
+# above says. It is removed when it is about this guest's address: the link
+# was just taken, so no guest is running with that address. A table for
+# another address may belong to a guest an older launcher still runs.
+if sudo "$NFT" list table inet intutic_vm_egress 2>/dev/null | grep -qF "ip saddr ${GUEST_IP} "; then
+  sudo "$NFT" delete table inet intutic_vm_egress 2>/dev/null || true
+fi
 sudo "$NFT" -f - <<EOF
 table inet ${TABLE} {
   chain input {
@@ -118,11 +148,8 @@ table inet ${TABLE} {
   }
   chain forward {
     type filter hook forward priority 0; policy accept;
-    ip saddr ${GUEST_IP} ct state established,related accept
-    ip saddr ${GUEST_IP} ip daddr ${HOST_IP} accept
-    ip saddr ${GUEST_IP} udp dport 53 accept
-    ip saddr ${GUEST_IP} tcp dport 53 accept$EXTRA
-    ip saddr ${GUEST_IP} drop
+    iifname "${TAP}" ct state established,related accept$DNS$EXTRA
+    iifname "${TAP}" drop
   }
 }
 EOF
@@ -132,6 +159,14 @@ EOF
 if [ "$?" -ne 0 ]; then
   echo "firecracker-launch: FAILED to apply the guest's egress firewall; refusing to boot it ungoverned" >&2
   exit 90
+fi
+# The guest's only way out is the proxy, at the host's address on this link.
+# A proxy listens for sandboxes on this machine's own address unless told
+# otherwise, and this link did not exist when it started. Asked from the host,
+# which reaches its own address without passing the rules above.
+if ! curl -s -o /dev/null --connect-timeout 3 --max-time 5 "http://${HOST_IP}:${PROXY_PORT}/health"; then
+  echo "firecracker-launch: the proxy does not answer on ${HOST_IP}:${PROXY_PORT}, where the guest would reach it; not booting a guest with no way out. Start the proxy with a port for sandboxes on every interface, for example INTUTIC_SANDBOX_LISTEN=0.0.0.0:4001, and run this again." >&2
+  exit 91
 fi
 
 NETMASK="$(python3 -c "import ipaddress;print(ipaddress.IPv4Network('0.0.0.0/${PREFIX}').netmask)" 2>/dev/null || echo 255.255.255.252)"

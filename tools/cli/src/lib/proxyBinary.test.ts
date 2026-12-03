@@ -101,6 +101,28 @@ describe('sandboxListenEnv', () => {
   it('leaves a listener the operator set alone', () => {
     expect(sandboxListenEnv(4123, { INTUTIC_SANDBOX_LISTEN: '127.0.0.1:9' }, 'linux', { docker0 })).toEqual({})
   })
+
+  // Node leaves out an interface that is not running, and docker0 is not
+  // running until a container is attached. Without the kernel's answer the
+  // port was on the bridge only if a container happened to be running as the
+  // proxy started.
+  it('takes the bridge from the kernel when Node does not list it', () => {
+    const kernel = () => '172.17.0.1'
+    expect(sandboxListenIps({}, 'linux', { lo: [] }, kernel)).toEqual(['127.0.0.1', '172.17.0.1'])
+    expect(sandboxListenEnv(4123, {}, 'linux', { lo: [] }, kernel)).toEqual({
+      INTUTIC_SANDBOX_LISTEN: '127.0.0.1:4123,172.17.0.1:4123',
+    })
+    expect(sandboxListenIps({}, 'linux', { lo: [] }, () => undefined)).toEqual(['127.0.0.1'])
+  })
+
+  it('does not ask the kernel off Linux, or when the operator chose the addresses', () => {
+    const never = () => {
+      throw new Error('asked the kernel')
+    }
+    expect(sandboxListenIps({}, 'darwin', {}, never)).toEqual(['127.0.0.1'])
+    expect(sandboxListenIps({ INTUTIC_PROXY_BIND: '::1' }, 'linux', {}, never)).toEqual(['::1'])
+    expect(sandboxListenIps({}, 'linux', { docker0 }, never)).toEqual(['127.0.0.1', '172.17.0.1'])
+  })
 })
 
 describe('bridgeAddressFrom', () => {

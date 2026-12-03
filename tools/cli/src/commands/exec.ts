@@ -34,7 +34,8 @@ import {
 import { log } from '../lib/logger.js'
 import { selectBackend, type SandboxBackend, type SandboxKind, type SandboxSpec } from '../lib/sandbox/index.js'
 import pc from 'picocolors'
-import { localProxyPort } from '../lib/localProxy.js'
+import { answers, localProxyPort } from '../lib/localProxy.js'
+import { dockerBridgeAddress } from '../lib/proxyBinary.js'
 
 /** Workspace requirement for whether agents must run sandboxed. */
 export type SandboxRequirement = 'off' | 'warn' | 'require'
@@ -405,6 +406,37 @@ export function sandboxRoute(status: unknown, mainPort: number): { port: number;
   return { port: mainPort, warning: egress ? `${NO_SANDBOX_PORT} ${egress}` : NO_SANDBOX_PORT }
 }
 
+/**
+ * What to tell the user when the proxy does not answer on the Docker bridge,
+ * where a container on Linux reaches it; null when it does, and when there is
+ * nothing to ask: off Linux, without the bridge, or for a microVM, whose
+ * launcher asks on its own link.
+ *
+ * The proxy opens its port for sandboxes on the bridge only when the bridge
+ * exists as the proxy starts, which it does once Docker has started, and one
+ * installed as a service never does. A warning, not a refusal: Docker can be
+ * told to hand containers another address than the bridge's, and then this
+ * asked the wrong one.
+ */
+export async function sandboxBridgeWarning(
+  port: number,
+  backend: string,
+  platform: NodeJS.Platform = process.platform,
+  bridge: () => string | undefined = dockerBridgeAddress,
+  ask: (port: number, host: string) => Promise<boolean> = answers,
+): Promise<string | null> {
+  if (platform !== 'linux' || backend === 'firecracker') return null
+  const ip = bridge()
+  if (!ip || (await ask(port, ip))) return null
+  return (
+    `The proxy does not answer on the Docker bridge (${ip}:${port}), where a sandbox on Linux reaches it, so the ` +
+    "agent's calls will not get through. The proxy opens its port for sandboxes there only when Docker has started " +
+    'before the proxy does, and a proxy installed as a service does not open it there. Stop the proxy and start it ' +
+    'with `intutic start` now that Docker is running. For a proxy started without this CLI, set ' +
+    `INTUTIC_SANDBOX_LISTEN=127.0.0.1:${port},${ip}:${port}.`
+  )
+}
+
 /** The running proxy's egress status, or null when it does not answer. */
 async function proxyEgressStatus(port: number): Promise<unknown> {
   try {
@@ -475,6 +507,8 @@ async function runSandboxed(
   log.info(`Sandbox: ${backend.name} · image ${opts.image} · egress locked to the proxy`)
   log.dim(`Proxy (from sandbox): ${proxyUrl}`)
   if (route.warning) log.warn(route.warning)
+  const offBridge = await sandboxBridgeWarning(route.port, backend.name)
+  if (offBridge) log.warn(offBridge)
   const [exe, ...rest] = commandAndArgs
   log.info(`Launching in sandbox: ${pc.bold(exe)} ${rest.join(' ')}`)
   console.log('')

@@ -35,7 +35,7 @@ export function localProxyProbeBase(): string {
 }
 
 /** Whether anything accepts a connection on `port` of `host`, an address of this machine. */
-function answers(port: number, host: string): Promise<boolean> {
+export function answers(port: number, host: string): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = net.connect({ port, host })
     const done = (answered: boolean) => {

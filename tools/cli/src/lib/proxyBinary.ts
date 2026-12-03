@@ -51,8 +51,8 @@ export function resolveProxyBinary(): string {
  *
  * This puts the proxy's own port on the bridge, which only a proxy started
  * for one sandbox should do: a chaos repetition's. The long-running proxy
- * (`intutic start`, `intutic connect`) opens a separate port for sandboxes
- * instead: see {@link sandboxListenEnv}.
+ * (`intutic start`, `intutic connect`) puts a separate port for sandboxes
+ * there instead: see {@link sandboxListenEnv}.
  */
 export function sandboxBindEnv(
   env: NodeJS.ProcessEnv = process.env,
@@ -75,22 +75,29 @@ export function sandboxBindEnv(
  * arrives there gets a tunnel only to a host on the egress allow list, and
  * none of the routes that are for this machine.
  *
- * Loopback, and on Linux the bridge's address too when Docker has it up: the
- * same rule that used to put the proxy's own port there, now for this port
- * only. It does not go looking for a bridge that is down, because a proxy on
- * the bridge answers every container on the host and lends it the
- * developer's provider key. An operator who opened the proxy on addresses of
- * their choosing (`INTUTIC_PROXY_BIND`) gets this port on those addresses
- * instead, and one who set `INTUTIC_SANDBOX_LISTEN` keeps it.
+ * Loopback, and on Linux the bridge's address too. Every container on the
+ * host reaches the bridge, which is why the proxy's own port is not put
+ * there. This port can be: what arrives on it is served on the key it brings
+ * and gets nothing the proxy holds. An operator who opened the proxy on
+ * addresses of their choosing (`INTUTIC_PROXY_BIND`) gets this port on those
+ * addresses instead, and one who set `INTUTIC_SANDBOX_LISTEN` keeps it.
+ *
+ * `kernelBridge` is asked when Node does not list `docker0`, which it leaves
+ * out until a container is attached: `intutic start` and `intutic connect`
+ * pass {@link dockerBridgeAddress}. Without it the port was on the bridge
+ * only if a container happened to be running as the proxy started.
  */
 export function sandboxListenEnv(
   port: number,
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
   interfaces: NodeJS.Dict<node_os.NetworkInterfaceInfo[]> = node_os.networkInterfaces(),
+  kernelBridge: () => string | undefined = () => undefined,
 ): Record<string, string> {
   if (env.INTUTIC_SANDBOX_LISTEN?.trim()) return {}
-  const listen = sandboxListenIps(env, platform, interfaces).map((ip) => (ip.includes(':') ? `[${ip}]:${port}` : `${ip}:${port}`))
+  const listen = sandboxListenIps(env, platform, interfaces, kernelBridge).map((ip) =>
+    ip.includes(':') ? `[${ip}]:${port}` : `${ip}:${port}`,
+  )
   return { INTUTIC_SANDBOX_LISTEN: listen.join(',') }
 }
 
@@ -99,10 +106,13 @@ export function sandboxListenIps(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
   interfaces: NodeJS.Dict<node_os.NetworkInterfaceInfo[]> = node_os.networkInterfaces(),
+  kernelBridge: () => string | undefined = () => undefined,
 ): string[] {
   const opened = (env.INTUTIC_PROXY_BIND ?? '').split(',').map((ip) => ip.trim()).filter(Boolean)
-  const bridge = platform === 'linux' ? interfaces.docker0?.find((a) => a.family === 'IPv4' && !a.internal)?.address : undefined
-  return [...new Set(opened.length ? opened : ['127.0.0.1', ...(bridge ? [bridge] : [])])]
+  if (opened.length) return [...new Set(opened)]
+  if (platform !== 'linux') return ['127.0.0.1']
+  const bridge = interfaces.docker0?.find((a) => a.family === 'IPv4' && !a.internal)?.address ?? kernelBridge()
+  return ['127.0.0.1', ...(bridge ? [bridge] : [])]
 }
 
 /** The IPv4 address in the output of `ip -4 -o addr show dev docker0`, if any. */

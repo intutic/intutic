@@ -150,7 +150,7 @@ intutic start [options]
    - with Valkey running: `VALKEY_URL`, taken from your environment if set, otherwise `redis://127.0.0.1:<valkey-port>`
    - without Valkey: `INTUTIC_STANDALONE=1` — unless `CONTROL_PLANE_URL` is set in your environment. That marks a managed deployment, where the proxy requires Valkey and refuses to start without it; `intutic start` leaves that decision to the proxy.
    - `UPSTREAM_URL` when `--upstream-url` is given
-   - [`INTUTIC_SANDBOX_LISTEN`](/reference/configuration#core), unless you set it: the port [`intutic exec --sandbox`](#intutic-exec) points a sandbox at. It is the port after `--port` (`4001` by default), or another free port when something already answers there, on any address the port goes on, or when one of the proxy's upstreams is on it (`UPSTREAM_URL`, or one for a single provider such as `OPENAI_UPSTREAM_URL`). On `127.0.0.1`, and on Linux on the Docker bridge too while Docker has the bridge up; on the addresses in `INTUTIC_PROXY_BIND` when that is set.
+   - [`INTUTIC_SANDBOX_LISTEN`](/reference/configuration#core), unless you set it: the port [`intutic exec --sandbox`](#intutic-exec) points a sandbox at. It is the port after `--port` (`4001` by default), or another free port when something already answers there, on any address the port goes on, or when one of the proxy's upstreams is on it (`UPSTREAM_URL`, or one for a single provider such as `OPENAI_UPSTREAM_URL`). On `127.0.0.1`, and on Linux on the Docker bridge too when the bridge exists as the proxy starts, which it does once Docker has started; on the addresses in `INTUTIC_PROXY_BIND` when that is set.
 
 `Ctrl+C` stops the proxy, and the command exits with the proxy's exit code.
 
@@ -5148,6 +5148,7 @@ Environment variables the CLI, and the hook gates and proxy it sets up, read. Co
 | `INTUTIC_FC_ROOTFS` | `intutic exec --sandbox firecracker` | Path to the guest root filesystem image containing your agent. Required; no default. |
 | `INTUTIC_FC_GUEST_KEY` | `intutic exec --sandbox firecracker` | Path to the private ssh key the rootfs's sshd accepts for `root`; the agent runs in the guest over ssh. Required: without it, or if the file cannot be read, the run fails with exit `2` before the microVM is set up. |
 | `INTUTIC_FC_TAP` | `intutic exec --sandbox firecracker` | Host tap device name. Default `tap-intutic`. |
+| `INTUTIC_FC_RESOLV_CONF` | `intutic exec --sandbox firecracker` | A `resolv.conf` whose `nameserver` lines are the only addresses the guest's DNS is forwarded to. Default: the host's (`/run/systemd/resolve/resolv.conf` when it is there, else `/etc/resolv.conf`). Only IPv4 addresses other than `127.*` are used. |
 | `INTUTIC_FC_GUEST_IP` | `intutic exec --sandbox firecracker` | Guest IP on the tap link. Default `172.16.0.2`. |
 | `INTUTIC_FC_HOST_IP` | `intutic exec --sandbox firecracker` | Host IP on the tap link; the guest reaches the proxy here. Default `172.16.0.1`. |
 | `INTUTIC_FC_PREFIX` | `intutic exec --sandbox firecracker` | Prefix length of the tap link. Default `30`. |

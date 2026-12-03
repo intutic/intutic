@@ -234,3 +234,37 @@ describe('sandboxRoute', () => {
     expect(sandboxRoute(null, 4000)).toBeNull()
   })
 })
+
+// On Linux a sandbox reaches the proxy on the Docker bridge. The proxy opens
+// its port there only if the bridge exists when the proxy starts.
+describe('sandboxBridgeWarning', () => {
+  const bridge = () => '172.17.0.1'
+
+  it('says what to do when the port does not answer on the bridge', async () => {
+    const { sandboxBridgeWarning } = await import('./exec.js')
+    const asked: Array<[number, string]> = []
+    const warning = await sandboxBridgeWarning(4001, 'docker', 'linux', bridge, async (port, host) => {
+      asked.push([port, host])
+      return false
+    })
+    expect(asked).toEqual([[4001, '172.17.0.1']])
+    expect(warning).toContain('172.17.0.1:4001')
+    expect(warning).toContain('`intutic start`')
+    expect(warning).toContain('INTUTIC_SANDBOX_LISTEN=127.0.0.1:4001,172.17.0.1:4001')
+  })
+
+  it('says nothing when the port answers there', async () => {
+    const { sandboxBridgeWarning } = await import('./exec.js')
+    expect(await sandboxBridgeWarning(4001, 'docker', 'linux', bridge, async () => true)).toBeNull()
+  })
+
+  it('asks nothing off Linux, without a bridge, or for a microVM', async () => {
+    const { sandboxBridgeWarning } = await import('./exec.js')
+    const never = async (): Promise<boolean> => {
+      throw new Error('asked')
+    }
+    expect(await sandboxBridgeWarning(4001, 'docker', 'darwin', bridge, never)).toBeNull()
+    expect(await sandboxBridgeWarning(4001, 'docker', 'linux', () => undefined, never)).toBeNull()
+    expect(await sandboxBridgeWarning(4001, 'firecracker', 'linux', bridge, never)).toBeNull()
+  })
+})

@@ -191,6 +191,18 @@ async fn connect_tunnels_intercepted_and_blind() {
     // The MITM path hands decrypted traffic to this process on PORT.
     std::env::set_var("PORT", proxy.port().to_string());
     let app = intutic_proxy::router::build_router(state);
+    // The listener for sandboxes, as `main` serves it beside the proxy's own.
+    let sandbox_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let sandbox = sandbox_listener.local_addr().unwrap();
+    let sandbox_app = intutic_proxy::router::for_sandbox(app.clone());
+    tokio::spawn(async move {
+        axum::serve(
+            sandbox_listener,
+            sandbox_app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .ok();
+    });
     tokio::spawn(async move {
         axum::serve(
             listener,
@@ -251,6 +263,30 @@ async fn connect_tunnels_intercepted_and_blind() {
     assert!(
         spend.starts_with("HTTP/1.1 403"),
         "a loopback-only page asked for inside an intercepted tunnel: {spend}"
+    );
+
+    // ── A tunnel asked for on the sandbox listener carries a sandbox's
+    // requests. They reach the proxy on its own listener, like the ones
+    // above, and are still a sandbox's: one that only the operator's key
+    // could serve is refused. The upstream is a closed port, so a request
+    // that got past the refusal would fail here and not reach a provider.
+    std::env::set_var("ANTHROPIC_API_KEY", "operator-anthropic-key");
+    std::env::set_var("ANTHROPIC_UPSTREAM_URL", "http://127.0.0.1:9");
+    let tunnel = connect_through(sandbox, "api.openai.com:443")
+        .await
+        .expect("CONNECT to an intercepted host is answered 200");
+    let mut inner = tls(tunnel, "api.openai.com", pem_cert(&ca.cert_pem)).await;
+    let body = r#"{"model":"claude-sonnet-4","messages":[{"role":"user","content":"hello"}]}"#;
+    let request = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: api.openai.com\r\n\
+         Authorization: Bearer callers-other-token\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let response = exchange(&mut inner, request.as_bytes()).await;
+    assert!(
+        response.starts_with("HTTP/1.1 403") && response.contains("sandbox_own_key"),
+        "the operator's key asked for inside a sandbox's tunnel: {response}"
     );
 
     // ── Blind: a host the proxy does not intercept is tunnelled as is, and

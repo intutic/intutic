@@ -360,7 +360,7 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
             Ok(upgraded) => {
                 let client_io = TokioIo::new(upgraded);
                 if should_mitm {
-                    if let Err(e) = run_mitm_tunnel(client_io, &host).await {
+                    if let Err(e) = run_mitm_tunnel(client_io, &host, sandbox).await {
                         tracing::warn!(host = %host, err = %e, "MITM tunnel error");
                     }
                 } else {
@@ -399,6 +399,7 @@ pub async fn handle_connect(mut req: Request<Body>) -> Response<Body> {
 async fn run_mitm_tunnel(
     client_io: TokioIo<hyper::upgrade::Upgraded>,
     hostname: &str,
+    sandbox: bool,
 ) -> Result<()> {
     // 1. Load CA keypair
     let ca = ensure_ca_exists().await?;
@@ -436,8 +437,10 @@ async fn run_mitm_tunnel(
     let local_addr = format!("127.0.0.1:{}", local_port);
     let local_stream = TcpStream::connect(local_addr).await?;
     // Known before a byte goes through: what arrives from this address is the
-    // tunnel's client, not this machine. Forgotten when the tunnel ends.
-    let _pipe = intercepted_pipe(local_stream.local_addr()?);
+    // tunnel's client, not this machine, and a sandbox's when the tunnel was
+    // asked for on the sandbox listener. Forgotten a moment after the tunnel
+    // ends.
+    let _pipe = intercepted_pipe(local_stream.local_addr()?, sandbox);
 
     // 7. Pipe decrypted client_tls and local_stream bidirectionally
     let (mut client_read, mut client_write) = tokio::io::split(client_tls);

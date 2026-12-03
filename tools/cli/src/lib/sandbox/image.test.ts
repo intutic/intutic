@@ -1,9 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { spawn } from 'node:child_process'
-import { DEFAULT_SANDBOX_IMAGE, NODE_SANDBOX_IMAGE, ensureSandboxImage, sandboxBuildContext, type RuntimeRunner } from './image.js'
+import { DEFAULT_SANDBOX_IMAGE, NODE_SANDBOX_IMAGE, ensureSandboxImage, sandboxBuildContext, sandboxContextTag, type RuntimeRunner } from './image.js'
 
 const pkg = createRequire(import.meta.url)('../../../package.json') as { version: string; files: string[] }
 
@@ -76,16 +77,37 @@ describe('ensureSandboxImage', () => {
     expect(run.calls).toEqual([])
   })
 
-  it('does nothing more when the default image already exists', async () => {
+  // What an image built from this build's files is also tagged.
+  const built = (image: string) => `${image}-${sandboxContextTag()}`
+
+  it('does nothing more when the default image was built from these files', async () => {
     const run = runner({ image: 0 })
     await ensureSandboxImage('docker', DEFAULT_SANDBOX_IMAGE, run)
-    expect(run.calls).toEqual([['image', 'inspect', DEFAULT_SANDBOX_IMAGE]])
+    expect(run.calls).toEqual([['image', 'inspect', built(DEFAULT_SANDBOX_IMAGE)]])
   })
 
   it('builds the default image from the shipped context when it is missing', async () => {
     const run = runner({ image: 1, build: 0 })
     await ensureSandboxImage('podman', DEFAULT_SANDBOX_IMAGE, run)
-    expect(run.calls[1]).toEqual(['build', '-t', DEFAULT_SANDBOX_IMAGE, sandboxBuildContext()])
+    expect(run.calls[1]).toEqual(['build', '-t', DEFAULT_SANDBOX_IMAGE, '-t', built(DEFAULT_SANDBOX_IMAGE), sandboxBuildContext()])
+  })
+
+  // The image is named after the CLI version alone. An image an earlier build
+  // of that version made keeps that build's firewall until something says the
+  // files it was built from have changed.
+  it('tags an image with what it was built from, so other build files build again', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'intutic-sandbox-context-'))
+    try {
+      writeFileSync(join(dir, 'Dockerfile'), 'FROM scratch\n')
+      writeFileSync(join(dir, 'entrypoint.sh'), 'echo one\n')
+      const first = sandboxContextTag(dir)
+      expect(first).toMatch(/^[0-9a-f]{12}$/)
+      expect(sandboxContextTag(dir)).toBe(first)
+      writeFileSync(join(dir, 'entrypoint.sh'), 'echo two\n')
+      expect(sandboxContextTag(dir)).not.toBe(first)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('throws when the build fails', async () => {
@@ -99,10 +121,13 @@ describe('ensureSandboxImage', () => {
     await ensureSandboxImage('docker', NODE_SANDBOX_IMAGE, run)
     const context = sandboxBuildContext()
     expect(run.calls).toEqual([
-      ['image', 'inspect', NODE_SANDBOX_IMAGE],
-      ['image', 'inspect', DEFAULT_SANDBOX_IMAGE],
-      ['build', '-t', DEFAULT_SANDBOX_IMAGE, context],
-      ['build', '-f', join(context, 'Dockerfile.node'), '--build-arg', `INTUTIC_SANDBOX_BASE=${DEFAULT_SANDBOX_IMAGE}`, '-t', NODE_SANDBOX_IMAGE, context],
+      ['image', 'inspect', built(NODE_SANDBOX_IMAGE)],
+      ['image', 'inspect', built(DEFAULT_SANDBOX_IMAGE)],
+      ['build', '-t', DEFAULT_SANDBOX_IMAGE, '-t', built(DEFAULT_SANDBOX_IMAGE), context],
+      [
+        'build', '-f', join(context, 'Dockerfile.node'), '--build-arg', `INTUTIC_SANDBOX_BASE=${DEFAULT_SANDBOX_IMAGE}`,
+        '-t', NODE_SANDBOX_IMAGE, '-t', built(NODE_SANDBOX_IMAGE), context,
+      ],
     ])
   })
 
@@ -110,10 +135,10 @@ describe('ensureSandboxImage', () => {
     const calls: string[][] = []
     const run: RuntimeRunner = async (_runtime, args) => {
       calls.push(args)
-      return args[0] === 'image' ? (args[2] === DEFAULT_SANDBOX_IMAGE ? 0 : 1) : 0
+      return args[0] === 'image' ? (args[2] === built(DEFAULT_SANDBOX_IMAGE) ? 0 : 1) : 0
     }
     await ensureSandboxImage('podman', NODE_SANDBOX_IMAGE, run)
-    expect(calls.filter((c) => c[0] === 'build').map((c) => c[c.length - 2])).toEqual([NODE_SANDBOX_IMAGE])
+    expect(calls.filter((c) => c[0] === 'build').map((c) => c[c.indexOf('-t') + 1])).toEqual([NODE_SANDBOX_IMAGE])
   })
 
   it('does not build the Node image when the default one fails to build', async () => {

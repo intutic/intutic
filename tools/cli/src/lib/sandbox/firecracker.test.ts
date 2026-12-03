@@ -81,7 +81,11 @@ describe('firecracker-launch.sh', () => {
   /**
    * Runs the script with a `sudo` that records its calls instead of running
    * them, and the rules it is given to load; `FAKE_NFT_STATUS` is how that
-   * load exits. `ssh` answers at once, as a booted guest would.
+   * load exits, and `FAKE_LEGACY_RULES` is what an earlier release's table
+   * holds, if there is one. `ssh` answers at once, as a booted guest would.
+   * `curl` stands in for the proxy on the host's end of the link, and exits
+   * `FAKE_PROXY_STATUS`. The guest's resolvers come from an empty file unless
+   * the test names one.
    */
   // Async spawn, not spawnSync: a blocking child starves Vitest's worker RPC.
   async function launch(
@@ -95,13 +99,16 @@ describe('firecracker-launch.sh', () => {
       writeFileSync(log, '')
       writeFileSync(
         join(dir, 'sudo'),
-        `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in *" -f -") cat >> "${log}"; exit "\${FAKE_NFT_STATUS:-0}";; esac\n`,
+        `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in\n` +
+          `  *" -f -") cat >> "${log}"; exit "\${FAKE_NFT_STATUS:-0}";;\n` +
+          `  *" list table inet intutic_vm_egress") [ -n "\${FAKE_LEGACY_RULES:-}" ] || exit 1; printf '%s\\n' "$FAKE_LEGACY_RULES";;\n` +
+          `esac\n`,
       )
       writeFileSync(join(dir, 'ssh'), '#!/bin/sh\nexit 0\n')
-      chmodSync(join(dir, 'sudo'), 0o755)
-      chmodSync(join(dir, 'ssh'), 0o755)
+      writeFileSync(join(dir, 'curl'), '#!/bin/sh\nexit "${FAKE_PROXY_STATUS:-0}"\n')
+      for (const name of ['sudo', 'ssh', 'curl']) chmodSync(join(dir, name), 0o755)
       const child = spawn('bash', [script, '--kernel', '/img/vmlinux', '--rootfs', '/img/rootfs.ext4', ...args, '--', 'true'], {
-        env: { PATH: `${dir}:${process.env.PATH}`, ...env },
+        env: { PATH: `${dir}:${process.env.PATH}`, INTUTIC_FC_RESOLV_CONF: '/dev/null', ...env },
       })
       let stderr = ''
       child.stderr.on('data', (d) => (stderr += String(d)))
@@ -160,8 +167,68 @@ describe('firecracker-launch.sh', () => {
     const res = await launch(withKey, ['--tap', 'tap-b.2'])
     expect(res.status).toBe(0)
     expect(res.sudoCalls).toContain('table inet intutic_vm_egress_tap_b_2 {')
-    const tables = [...res.sudoCalls.matchAll(/table inet (\S+)/g)].map((m) => m[1])
+    // Loaded or deleted. It also reads the table an earlier release used.
+    const tables = [...res.sudoCalls.matchAll(/(?:delete |^)table inet (\S+)/gm)].map((m) => m[1])
     expect(new Set(tables)).toEqual(new Set(['intutic_vm_egress_tap_b_2']))
+  })
+
+  /** The rules of the forward chain, as given to nft. */
+  const forwardChain = (sudoCalls: string): string[] =>
+    (sudoCalls.match(/chain forward \{\n([\s\S]*?)\n\s*\}/)?.[1] ?? '').split('\n').map((l) => l.trim()).filter(Boolean)
+
+  // The guest sets the source address of what it sends. A chain that matched
+  // on it let anything sent from another address through.
+  it('holds whatever arrives on the guest\'s link to its rules, whatever address it claims', async () => {
+    const res = await launch(withKey, ['--allow', '10.20.0.0/16'])
+    expect(res.status).toBe(0)
+    const forward = forwardChain(res.sudoCalls)
+    expect(forward).toContain('iifname "tap-intutic" ip daddr 10.20.0.0/16 accept')
+    expect(forward.at(-1)).toBe('iifname "tap-intutic" drop')
+    for (const rule of forward.slice(1)) expect(rule, rule).toMatch(/^iifname "tap-intutic" /)
+    expect(res.sudoCalls).not.toContain('ip saddr')
+  })
+
+  // Port 53 open to every address is a way out for anything that speaks it.
+  it('forwards the guest\'s DNS to the host\'s resolvers and nowhere else', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'intutic-fc-resolv-'))
+    try {
+      const resolv = join(dir, 'resolv.conf')
+      writeFileSync(resolv, '# comment\nnameserver 10.0.0.53\nnameserver 127.0.0.53\nnameserver fe80::1\nnameserver 1.1.1.1;drop\nsearch example\n')
+      const res = await launch({ ...withKey, INTUTIC_FC_RESOLV_CONF: resolv })
+      expect(res.status).toBe(0)
+      const dns = forwardChain(res.sudoCalls).filter((rule) => rule.includes('53'))
+      expect(dns).toEqual(['iifname "tap-intutic" ip daddr 10.0.0.53 meta l4proto { tcp, udp } th dport 53 accept'])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // Until 3.2.3 every run used one table name. One left by a killed run still
+  // drops what its rules did not allow, whatever this run's table says.
+  it('removes the table an earlier release left for this guest, and no other guest\'s', async () => {
+    const left = (ip: string) => `table inet intutic_vm_egress {\n chain forward {\n  ip saddr ${ip} drop\n }\n}`
+    const mine = await launch({ ...withKey, FAKE_LEGACY_RULES: left('172.16.0.2') })
+    expect(mine.status).toBe(0)
+    const removed = mine.sudoCalls.indexOf('delete table inet intutic_vm_egress\n')
+    expect(removed).toBeGreaterThan(-1)
+    expect(removed).toBeLessThan(mine.sudoCalls.indexOf(' -f -'))
+
+    for (const other of ['172.16.0.6', '172.16.0.20']) {
+      const res = await launch({ ...withKey, FAKE_LEGACY_RULES: left(other) })
+      expect(res.status).toBe(0)
+      expect(res.sudoCalls, other).not.toContain('delete table inet intutic_vm_egress\n')
+    }
+  })
+
+  // The guest's only way out is the proxy, and a proxy listens for sandboxes
+  // on this machine's own address unless it is told otherwise.
+  it('does not boot the guest when the proxy does not answer where the guest reaches it', async () => {
+    const res = await launch({ ...withKey, FAKE_PROXY_STATUS: '7' }, ['--proxy-port', '4123'])
+    expect(res.status).toBe(91)
+    expect(res.stderr).toContain('172.16.0.1:4123')
+    expect(res.stderr).toContain('INTUTIC_SANDBOX_LISTEN=0.0.0.0:')
+    expect(res.sudoCalls).toContain(' -f -')
+    expect(res.sudoCalls).not.toContain('firecracker')
   })
 
   it('does not boot the guest when its firewall does not load', async () => {

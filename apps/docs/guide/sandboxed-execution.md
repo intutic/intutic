@@ -68,15 +68,27 @@ only, such as `/intutic/spend`. The proxy needs the separate port to tell the
 sandbox apart: on Docker Desktop a sandbox's requests arrive from loopback,
 like those of any program on the machine.
 
+On that port the sandbox is served on the key it brings. Signed in, that is
+your Intutic virtual key, and the proxy serves it as it serves you. Not signed
+in, the sandbox carries your `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, and
+each goes to its own provider and nowhere else: the proxy does not add a key
+from its own environment, a cloud's configuration or the token it keeps from
+your session, and a request only one of those could serve gets a `403`
+(`sandbox_own_key`). The proxy's own port is not held to this.
+
 Docker Desktop (macOS, Windows) delivers the container's
 `host.docker.internal` connections to the host's loopback, so nothing more is
 needed there. With Docker or Podman on Linux, `host.docker.internal` is the
 bridge's address on the host. `intutic start` opens the sandbox port there
-when Docker has the bridge up, which it does while a container is running. To
-have it there in any case, set it yourself, for example
+when the bridge exists, which it does once Docker has started. If Docker
+starts after the proxy, start the proxy again, or set the port yourself, for
+example
 `INTUTIC_SANDBOX_LISTEN=127.0.0.1:4001,172.17.0.1:4001` (see
 [`INTUTIC_SANDBOX_LISTEN`](/reference/configuration#core)). The proxy's own
-port stays on loopback.
+port stays on loopback. `intutic exec --sandbox` asks the port on the bridge
+before it starts a container and says so when the proxy does not answer
+there. A proxy installed as a service does not open the port on the bridge:
+for sandboxes on Linux, start the proxy with `intutic start`.
 
 A proxy with no sandbox port is used on its own port: one started by an older
 CLI, by hand, or by a service file written before `intutic daemon install
@@ -165,7 +177,16 @@ fails with exit `2` before the microVM is set up.
 The guest reaches the proxy at the host's address on the tap link, which
 exists only once the microVM starts, so the proxy's port for sandboxes has to
 be open on every interface: `INTUTIC_SANDBOX_LISTEN=0.0.0.0:4001`. The proxy's
-own port can stay on loopback.
+own port can stay on loopback. The launcher asks the proxy there before it
+boots the guest, and stops with exit `91` when the proxy does not answer.
+
+The host holds the guest's firewall: whatever arrives on the guest's link
+reaches the proxy's port and DNS on the host, the host's resolvers on port
+53, the CIDRs passed with `--sandbox-allow`, and nothing else. The resolvers
+are read from the host (`/run/systemd/resolve/resolv.conf` when it is there,
+else `/etc/resolv.conf`); `INTUTIC_FC_RESOLV_CONF` names another file to read
+them from. If the host's `nft` does not load the rules, the launcher stops
+with exit `90` and the guest is not booted.
 
 ## Enforcement levels
 

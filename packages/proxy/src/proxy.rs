@@ -2547,6 +2547,20 @@ fn insert_provider_credential(
     }
 }
 
+/// What a sandbox is told when only a credential of the proxy's could serve
+/// its request (`own_key_only` in `handle_proxy`).
+fn sandbox_key_refusal(provider: &str) -> Response {
+    json_error(
+        StatusCode::FORBIDDEN,
+        "sandbox_own_key",
+        &format!(
+            "This request needs a {provider} credential the proxy holds, and a sandbox is \
+             served on the key it brings and no other. Give the sandbox a key for the \
+             provider of the model it asks for, or an Intutic virtual key (`intutic login`)."
+        ),
+    )
+}
+
 /// Human-readable provider name for the BYO-key refusal message.
 fn provider_display_name(provider: &Provider) -> &'static str {
     match provider {
@@ -2674,6 +2688,10 @@ struct TargetPolicy<'a> {
     /// The request carries a `vk_` — a target then uses the workspace's
     /// stored credential, never the caller's.
     virtual_key: bool,
+    /// The caller is served on the key it brought and nothing else
+    /// (`own_key_only` in `handle_proxy`): a target that needs a credential
+    /// of the proxy's has none.
+    own_key_only: bool,
     allowed_models: Option<&'a [String]>,
     key_models: &'a [String],
     /// What the pre-request spend checks need to price a target: the key
@@ -2726,6 +2744,9 @@ impl TargetPolicy<'_> {
         &self,
         cloud: crate::cloud::CloudProvider,
     ) -> Option<crate::cloud::CloudConfig> {
+        if self.own_key_only {
+            return None;
+        }
         if cloud == crate::cloud::CloudProvider::GoogleAi {
             google_ai_config(
                 &self.state.store,
@@ -2905,6 +2926,9 @@ async fn candidate_refusal(
         && provider == *requested_provider;
     if callers_key {
         return None;
+    }
+    if policy.own_key_only {
+        return Some("no_credential");
     }
     let has_credential = match provider {
         Provider::Cloud(cloud) => policy.cloud_config(cloud).await.is_some(),
@@ -3148,6 +3172,8 @@ async fn resolve_target(
         req.base_headers.clone()
     } else if provider == *req.primary_provider {
         req.primary_headers.clone()
+    } else if policy.own_key_only {
+        return Err(skip(&model, &provider, "no_credential"));
     } else {
         match fetch_provider_credential(
             &policy.state.store,
@@ -3652,6 +3678,16 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
         .extensions()
         .get::<crate::plugins::response_gate::RefusalRound>()
         .map_or(0, |r| r.0);
+    // A sandbox's request: it arrived on the sandbox listener, or through a
+    // tunnel that was asked for there. See `own_key_only` below.
+    let from_sandbox = request
+        .extensions()
+        .get::<crate::listen::FromSandbox>()
+        .is_some()
+        || request
+            .extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .is_some_and(|peer| crate::listen::is_sandbox_pipe(peer.0));
     let request_uri = request.uri().clone();
     let (path_identity, uri_path) = crate::graph::split_identity_path(request.uri().path());
     let provider = Provider::from_path(&uri_path);
@@ -4364,9 +4400,13 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
     // implicitly — this function is thousands of lines long, and "an earlier
     // return makes this safe" is exactly the kind of invariant that breaks
     // silently if the two blocks are ever reordered.
+    //
+    // Not from a sandbox: its token would replace the developer's own in the
+    // store that requests from this machine are then served on.
     if !crate::gateway::requires_vk_only()
         && credential.virtual_key().is_none()
         && workspace_id != "unknown"
+        && !from_sandbox
     {
         if let Some(field) = session_credential_field(raw_token) {
             let store = Arc::clone(&state.store);
@@ -4377,6 +4417,15 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
             });
         }
     }
+
+    // A sandbox whose key no control plane vouched for is served on the key it
+    // brought and nothing else. What the proxy holds (the operator's keys, a
+    // workspace's stored ones, a cloud's configuration) is for a program on
+    // this machine or a caller Intutic authenticated. Whatever can reach the
+    // sandbox listener is neither: on Linux that is every container on the
+    // bridge. A token that only looks like a virtual key does not count,
+    // which is every `vk_` on a proxy with no control plane.
+    let own_key_only = from_sandbox && key_record.is_none();
 
     // ── Step 2.6: bind the request to the identity we just authenticated ─────
     //
@@ -4841,6 +4890,11 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
     // the upstream, the version pin, floors and the decision-traffic log) is
     // `decision_traffic::handle`, which answers it.
     if let Some(format) = protocol.decision_format() {
+        // A decision call with a `vk_` is answered on the proxy's credential
+        // for the model's provider (`decision_traffic::provider_credential`).
+        if own_key_only && credential.virtual_key().is_some() {
+            return sandbox_key_refusal("decision model");
+        }
         return crate::decision_traffic::handle(crate::decision_traffic::Call {
             state: &state,
             format,
@@ -6893,6 +6947,7 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                 key_record.as_ref().and_then(|k| k.byok_required),
             ),
         virtual_key: raw_token.starts_with("vk_"),
+        own_key_only,
         allowed_models: allowed_models.as_deref(),
         key_models,
         key_record: key_record.as_ref(),
@@ -7232,6 +7287,17 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                 );
             };
             let virtual_key = raw_token.starts_with("vk_");
+            // Every cloud credential is the proxy's, except a Gemini key the
+            // caller sent itself.
+            let callers_own = cloud == crate::cloud::CloudProvider::GoogleAi
+                && !virtual_key
+                && headers.contains_key("x-goog-api-key");
+            if own_key_only && !callers_own {
+                if bandit_active {
+                    release_routing_lock(&state, &tool_scope_id).await;
+                }
+                return sandbox_key_refusal(cloud.display_name());
+            }
             let require_provisioned = virtual_key
                 && crate::gateway::provisioned_key_required_for(
                     key_record.as_ref().and_then(|k| k.byok_required),
@@ -7309,6 +7375,15 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
 
     // Inject credentials
     let mut creds_injected = false;
+    // The two branches below that attach a credential the caller did not
+    // bring: any `vk_`, and a provider key sent for another provider's model.
+    if own_key_only && cloud_target.is_none() && (raw_token.starts_with("vk_") || !is_same_provider)
+    {
+        if bandit_active {
+            release_routing_lock(&state, &tool_scope_id).await;
+        }
+        return sandbox_key_refusal(provider_display_name(&target_provider));
+    }
     if raw_token.starts_with("vk_") && cloud_target.is_none() {
         // Under `paid`, the workspace's own answer (the key record's
         // `byokRequired`) decides; under `true`, every workspace is enforced.
@@ -15497,6 +15572,7 @@ mod tests {
                 protocol: &Protocol::Anthropic,
                 require_provisioned: true,
                 virtual_key: true,
+                own_key_only: false,
                 allowed_models: None,
                 key_models: &[],
                 key_record: None,
