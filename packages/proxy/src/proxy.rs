@@ -2548,26 +2548,43 @@ fn insert_provider_credential(
 }
 
 /// What a sandbox is told when only a credential of the proxy's could serve
-/// its request (`own_key_only` in `handle_proxy`). `virtual_key`: it sent a
-/// `vk_`, which is the case of a signed-in CLI in front of a proxy with no
-/// control plane to check the key with (`intutic start`).
-pub(crate) fn sandbox_key_refusal(provider: &str, virtual_key: bool) -> Response {
-    let message = if virtual_key {
+/// its request (`own_key_only` in `handle_proxy`).
+///
+/// `own_key` is what the sandbox could bring instead, when there is such a
+/// thing: nothing serves a Bedrock, Vertex AI or Azure model, or a decision
+/// model, but a credential the proxy holds. `virtual_key`: the caller sent a
+/// `vk_`, which is a signed-in CLI in front of a proxy with no control plane
+/// to check the key with (`intutic start`).
+pub(crate) fn sandbox_key_refusal(
+    provider: &str,
+    own_key: Option<&str>,
+    virtual_key: bool,
+) -> Response {
+    let why = if virtual_key {
         format!(
             "A sandbox is served on the proxy's own {provider} credential only when a control \
-             plane has checked its virtual key, and this proxy has none to ask. Use a proxy \
-             started by `intutic connect`, or give the sandbox a {provider} key of its own."
+             plane has checked its virtual key, and this proxy has none to ask."
         )
     } else {
         format!(
             "This request needs a {provider} credential the proxy holds, and a sandbox is \
-             served on the key it brings and no other. A model is served on the sandbox's \
-             own key when it is asked for in its provider's own request format, with that \
-             provider's key. For anything else, sign in and use a proxy started by \
-             `intutic connect`."
+             served on the key it brings and no other."
         )
     };
-    json_error(StatusCode::FORBIDDEN, "sandbox_own_key", &message)
+    let connect = if virtual_key {
+        "Use a proxy started by `intutic connect`"
+    } else {
+        "Sign in and use a proxy started by `intutic connect`"
+    };
+    let what = match own_key {
+        Some(own_key) => format!("{connect}, or give the sandbox {own_key}."),
+        None => format!("{connect}: nothing the sandbox can bring serves this."),
+    };
+    json_error(
+        StatusCode::FORBIDDEN,
+        "sandbox_own_key",
+        &format!("{why} {what}"),
+    )
 }
 
 /// Human-readable provider name for the BYO-key refusal message.
@@ -7304,7 +7321,11 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                 if bandit_active {
                     release_routing_lock(&state, &tool_scope_id).await;
                 }
-                return sandbox_key_refusal(cloud.display_name(), virtual_key);
+                // A Gemini model is served on a key the caller names itself;
+                // every other cloud's credential is the proxy's.
+                let own_key = (cloud == crate::cloud::CloudProvider::GoogleAi)
+                    .then_some("its own Gemini key in the `x-goog-api-key` header");
+                return sandbox_key_refusal(cloud.display_name(), own_key, virtual_key);
             }
             let require_provisioned = virtual_key
                 && crate::gateway::provisioned_key_required_for(
@@ -7390,10 +7411,17 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
         if bandit_active {
             release_routing_lock(&state, &tool_scope_id).await;
         }
-        return sandbox_key_refusal(
-            provider_display_name(&target_provider),
-            raw_token.starts_with("vk_"),
-        );
+        let name = provider_display_name(&target_provider);
+        let virtual_key = raw_token.starts_with("vk_");
+        // A provider key that came with a request in another provider's
+        // format is not sent on to this one: it is not known to be this
+        // provider's, and would be handed to a third party.
+        let own_key = if virtual_key {
+            format!("a {name} key of its own")
+        } else {
+            format!("a {name} key, with the model asked for in {name}'s own request format")
+        };
+        return sandbox_key_refusal(name, Some(&own_key), virtual_key);
     }
     if raw_token.starts_with("vk_") && cloud_target.is_none() {
         // Under `paid`, the workspace's own answer (the key record's
@@ -15739,6 +15767,30 @@ mod tests {
             assert_eq!(
                 header(&same, "x-api-key"),
                 Some("callers-own-key".to_string())
+            );
+        }
+
+        /// The round after a refused tool call is built from the parts of the
+        /// first, which leaves its marks behind: without the sandbox's, round
+        /// two is served as a program on this machine.
+        #[test]
+        fn the_round_after_a_refusal_is_still_a_sandboxs() {
+            let src = include_str!("proxy.rs");
+            let src = src
+                .split(&["#[cfg(test)]", "\nmod tests"].concat())
+                .next()
+                .unwrap();
+            let built = src
+                .find("response_gate::continuation_request(")
+                .expect("the next round is built");
+            let sent = built
+                + src[built..]
+                    .find("handle_proxy_boxed(state.clone(), next)")
+                    .expect("and sent through every step again");
+            assert!(
+                src[built..sent]
+                    .contains("next.extensions_mut().insert(crate::listen::FromSandbox)"),
+                "the next round must carry the sandbox mark of the first"
             );
         }
 

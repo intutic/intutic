@@ -42,21 +42,20 @@ pub fn resolve_bind(value: Option<&str>, gateway: bool) -> Result<Vec<IpAddr>, S
     if addrs.is_empty() {
         return Err("INTUTIC_PROXY_BIND names no address".to_string());
     }
-    // An every-interface address already listens on the others of its kind.
-    // Listed together, the second to be opened finds the first one answering
-    // (or, on Linux, the port taken) and the proxy stops without saying that
-    // the two are its own.
-    for any in addrs.iter().filter(|ip| ip.is_unspecified()) {
-        if let Some(covered) = addrs
-            .iter()
-            .find(|ip| !ip.is_unspecified() && ip.is_ipv4() == any.is_ipv4())
-        {
-            return Err(format!(
-                "INTUTIC_PROXY_BIND: {any} already covers {covered}. Name one or the other"
-            ));
-        }
-    }
     Ok(addrs)
+}
+
+/// Whether a listener on `any` already answers for `other`: an
+/// every-interface address does for the addresses of its own family, and
+/// `::` for IPv4 too wherever a listener on it is not IPv6-only by default,
+/// which is everywhere but Windows.
+pub fn covers(any: IpAddr, other: IpAddr) -> bool {
+    match (any, other) {
+        (IpAddr::V4(any), IpAddr::V4(_)) => any.is_unspecified(),
+        (IpAddr::V6(any), IpAddr::V6(_)) => any.is_unspecified(),
+        (IpAddr::V6(any), IpAddr::V4(_)) => any.is_unspecified() && !cfg!(windows),
+        (IpAddr::V4(_), IpAddr::V6(_)) => false,
+    }
 }
 
 /// Whether listening on `addrs` lets peers other than this machine connect.
@@ -232,14 +231,17 @@ mod tests {
     }
 
     #[test]
-    fn an_every_interface_address_is_not_listed_beside_one_it_covers() {
-        for both in ["0.0.0.0,127.0.0.1", "127.0.0.1, 0.0.0.0", "::1,::"] {
-            let refused = resolve_bind(Some(both), false).unwrap_err();
-            assert!(refused.contains("already covers"), "{both}: {refused}");
-        }
-        // Another family is another listener.
-        assert!(resolve_bind(Some("0.0.0.0,::1"), false).is_ok());
-        assert!(resolve_bind(Some("0.0.0.0,::"), false).is_ok());
+    fn an_every_interface_listener_covers_the_addresses_it_answers_for() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert!(covers(ip("0.0.0.0"), ip("127.0.0.1")));
+        assert!(covers(ip("::"), ip("::1")));
+        // A listener on `::` takes IPv4 connections too, except on Windows.
+        assert_eq!(covers(ip("::"), ip("127.0.0.1")), !cfg!(windows));
+        assert_eq!(covers(ip("::"), ip("0.0.0.0")), !cfg!(windows));
+        // The other way round, and a specific address, cover nothing.
+        assert!(!covers(ip("0.0.0.0"), ip("::1")));
+        assert!(!covers(ip("127.0.0.1"), ip("127.0.0.1")));
+        assert!(!covers(ip("::1"), ip("::1")));
     }
 
     #[test]

@@ -10,6 +10,7 @@ import {
   buildProxyPlist,
   buildProxyUnit,
   proxyServiceEnv,
+  serviceEgressEnv,
   proxySystemdSteps,
   resolveProxyServiceBinary,
   getPaths,
@@ -133,7 +134,7 @@ describe('Daemon Installer Configuration Builder', () => {
     })
 
     it('with no Valkey the environment is PORT, INTUTIC_STANDALONE=1 and the sandbox port, as `intutic start` sets it', () => {
-      expect(proxyServiceEnv(proxyOpts)).toEqual({
+      expect(proxyServiceEnv(proxyOpts, {})).toEqual({
         PORT: '4000',
         INTUTIC_STANDALONE: '1',
         // Without it `intutic exec --sandbox` points the sandbox at the proxy's
@@ -145,11 +146,14 @@ describe('Daemon Installer Configuration Builder', () => {
     })
 
     it('naming a Valkey sets VALKEY_URL and drops INTUTIC_STANDALONE; an upstream adds UPSTREAM_URL', () => {
-      const env = proxyServiceEnv({
-        ...proxyOpts,
-        valkeyUrl: 'redis://127.0.0.1:6379',
-        upstreamUrl: 'https://api.anthropic.com',
-      })
+      const env = proxyServiceEnv(
+        {
+          ...proxyOpts,
+          valkeyUrl: 'redis://127.0.0.1:6379',
+          upstreamUrl: 'https://api.anthropic.com',
+        },
+        {},
+      )
       expect(env).toEqual({
         PORT: '4000',
         VALKEY_URL: 'redis://127.0.0.1:6379',
@@ -157,6 +161,28 @@ describe('Daemon Installer Configuration Builder', () => {
         INTUTIC_SANDBOX_LISTEN: '127.0.0.1:0',
       })
       expect(env).not.toHaveProperty('INTUTIC_STANDALONE')
+    })
+
+    // The proxy refuses a tunnel to its own machine or into a private network
+    // unless the address is on the allow list, and a service has no
+    // environment but the one this command writes.
+    it('carries the egress settings of the shell that installs the service', () => {
+      const shell = { INTUTIC_EGRESS_MODE: 'enforce', INTUTIC_EGRESS_ALLOW: ' 127.0.0.1,10.20.0.0/16,.internal.corp,fd12::/16 ' }
+      expect(serviceEgressEnv(shell)).toEqual({
+        INTUTIC_EGRESS_MODE: 'enforce',
+        INTUTIC_EGRESS_ALLOW: '127.0.0.1,10.20.0.0/16,.internal.corp,fd12::/16',
+      })
+      expect(proxyServiceEnv(proxyOpts, shell)).toMatchObject({ PORT: '4000', INTUTIC_EGRESS_ALLOW: '127.0.0.1,10.20.0.0/16,.internal.corp,fd12::/16' })
+      expect(serviceEgressEnv({})).toEqual({})
+      expect(serviceEgressEnv({ INTUTIC_EGRESS_ALLOW: '  ' })).toEqual({})
+    })
+
+    // A service file takes the value as written: a quote, a space or a line
+    // break would end it or start another setting.
+    it('refuses an egress setting a service file cannot carry', () => {
+      for (const value of ['127.0.0.1 10.0.0.1', '127.0.0.1"', 'a\nExecStart=/bin/sh', '<string>']) {
+        expect(() => serviceEgressEnv({ INTUTIC_EGRESS_ALLOW: value }), JSON.stringify(value)).toThrow('service file cannot carry')
+      }
     })
 
     it('the plist runs the absolute binary with that environment and follows the RunAtLoad/log rules', () => {

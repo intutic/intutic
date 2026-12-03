@@ -441,14 +441,35 @@ WantedBy=${system ? 'multi-user.target' : 'default.target'}
  * service that needed the bridge would not start on a boot where Docker comes
  * up later, or not at all.
  */
-export function proxyServiceEnv(opts: ResolvedProxyOptions): Record<string, string> {
+export function proxyServiceEnv(opts: ResolvedProxyOptions, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   return {
     PORT: opts.port,
     ...(opts.valkeyUrl ? { VALKEY_URL: opts.valkeyUrl } : { INTUTIC_STANDALONE: '1' }),
     ...(opts.upstreamUrl ? { UPSTREAM_URL: opts.upstreamUrl } : {}),
     // shortcut: the port changes when the service restarts, so a sandbox still running loses the proxy; fix the port here if runs must outlive a restart
     INTUTIC_SANDBOX_LISTEN: '127.0.0.1:0',
+    ...serviceEgressEnv(env),
   }
+}
+
+/**
+ * `INTUTIC_EGRESS_MODE` and `INTUTIC_EGRESS_ALLOW` as they are set where the
+ * install command runs. A service has no other environment, and the allow
+ * list is the one way to open a tunnel to a local service or a private
+ * network, which the proxy refuses otherwise. The service file takes a value
+ * as it is written, so only the characters an allow list is made of go in.
+ */
+export function serviceEgressEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const name of ['INTUTIC_EGRESS_MODE', 'INTUTIC_EGRESS_ALLOW']) {
+    const value = env[name]?.trim()
+    if (!value) continue
+    if (!/^[A-Za-z0-9.,:/_*-]+$/.test(value)) {
+      throw new Error(`${name} has a character a service file cannot carry. Use letters, digits and . , : / _ * - only, with no spaces.`)
+    }
+    out[name] = value
+  }
+  return out
 }
 
 /**
@@ -1158,6 +1179,7 @@ export async function installProxyService(opts: ProxyServiceOptions = {}): Promi
       const plist = buildProxyPlist(resolved, system)
       console.log(`\n📦 Installing proxy macOS Launch${system ? 'Daemon' : 'Agent'}: ${paths.targetPath}`)
       console.log(`   Binary : ${resolved.binaryPath}`)
+      for (const [name, value] of Object.entries(serviceEgressEnv())) console.log(`   ${name} : ${value} (from this shell)`)
       console.log(`   Port   : ${resolved.port} — ${mode}`)
       if (opts.dryRun) {
         console.log('\n[dry-run] Would write plist:')
@@ -1187,6 +1209,7 @@ export async function installProxyService(opts: ProxyServiceOptions = {}): Promi
       const unit = buildProxyUnit(resolved, system)
       console.log(`\n📦 Installing proxy systemd ${system ? 'system' : 'user'} unit: ${paths.targetPath}`)
       console.log(`   Binary : ${resolved.binaryPath}`)
+      for (const [name, value] of Object.entries(serviceEgressEnv())) console.log(`   ${name} : ${value} (from this shell)`)
       console.log(`   Port   : ${resolved.port} — ${mode}`)
       if (opts.dryRun) {
         console.log('\n[dry-run] Would write unit:')

@@ -146,6 +146,9 @@ async fn a_sandbox_without_a_virtual_key_is_served_on_its_own_key_only() {
     .await;
     assert_eq!(status, 403, "a sandbox: {body}");
     assert!(body.contains("sandbox_own_key"), "{body}");
+    // What would work: the model in its own provider's format, with its key.
+    assert!(body.contains("the key it brings"), "{body}");
+    assert!(body.contains("own request format"), "{body}");
     assert_eq!(
         keys_sent_upstream(&upstream).await.len(),
         1,
@@ -166,9 +169,14 @@ async fn a_sandbox_without_a_virtual_key_is_served_on_its_own_key_only() {
     let (status, body) = send(sandbox, "/v1/messages", &unissued, "claude-sonnet-4").await;
     assert_eq!(status, 403, "a sandbox: {body}");
     assert!(body.contains("sandbox_own_key"), "{body}");
-    // A signed-in CLI in front of `intutic start`: say which proxy can check
-    // the key, not to sign in.
-    assert!(body.contains("intutic connect"), "{body}");
+    // A signed-in CLI in front of `intutic start`: say that this proxy cannot
+    // check the key and which one can, not to sign in.
+    assert!(body.contains("has none to ask"), "{body}");
+    assert!(
+        body.contains("Use a proxy started by `intutic connect`"),
+        "{body}"
+    );
+    assert!(!body.contains("Sign in"), "{body}");
     assert_eq!(keys_sent_upstream(&upstream).await.len(), 2);
 
     // A Gemini model on this route is served by Google's API on a key of the
@@ -197,6 +205,8 @@ async fn a_sandbox_without_a_virtual_key_is_served_on_its_own_key_only() {
         let (status, body) = (res.status().as_u16(), res.text().await.unwrap_or_default());
         assert_eq!(status, 403, "x-goog-api-key {goog_key:?}: {body}");
         assert!(body.contains("sandbox_own_key"), "{body}");
+        // The one thing a sandbox can bring for a Gemini model.
+        assert!(body.contains("x-goog-api-key"), "{body}");
     }
 
     // A call to a decision model with such a token is answered on the
@@ -215,6 +225,7 @@ async fn a_sandbox_without_a_virtual_key_is_served_on_its_own_key_only() {
     let (status, body) = (res.status().as_u16(), res.text().await.unwrap_or_default());
     assert_eq!(status, 403, "a sandbox's decision call: {body}");
     assert!(body.contains("sandbox_own_key"), "{body}");
+    assert!(body.contains("nothing the sandbox can bring"), "{body}");
 
     // Its own key, for the provider that key is for: served, on that key, and
     // the key is not kept.

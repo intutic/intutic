@@ -87,12 +87,12 @@ Docker Desktop (macOS, Windows) delivers the container's
 needed there. With Docker on Linux, `host.docker.internal` is the address of
 the `docker0` bridge on the host. `intutic start` opens the sandbox port there
 when the bridge exists, which it does once Docker has started. If Docker
-starts after the proxy, start the proxy again. With Podman or rootless Docker
-the host has no `docker0`, and you set the port yourself on the address the
-container reaches the host by, for example
-`INTUTIC_SANDBOX_LISTEN=127.0.0.1:4001,172.17.0.1:4001` (see
-[`INTUTIC_SANDBOX_LISTEN`](/reference/configuration#core)). The proxy's own
-port stays on loopback. Pick another port than `4001` if something else is
+starts after the proxy, start the proxy again, or set the port yourself, for
+example `INTUTIC_SANDBOX_LISTEN=127.0.0.1:4001,172.17.0.1:4001` (see
+[`INTUTIC_SANDBOX_LISTEN`](/reference/configuration#core)). With Podman or
+rootless Docker the host has no `docker0`: set the variable yourself, with the
+address your containers reach the host by in place of `172.17.0.1`. The
+proxy's own port stays on loopback. Pick another port than `4001` if something else is
 on it, such as a LiteLLM gateway. `intutic exec --sandbox` asks the port on
 the bridge before it starts a container and says so when the proxy does not
 answer there. A proxy installed as a service does not open the port on the bridge:

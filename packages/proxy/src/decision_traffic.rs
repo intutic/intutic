@@ -813,7 +813,7 @@ pub(crate) async fn handle(call: Call<'_>) -> Response {
             // The credential below is the proxy's. A self-hosted upstream
             // (`other`) gets none, so there is nothing to withhold.
             if own_key_only && route.provider != "other" {
-                return crate::proxy::sandbox_key_refusal(route.provider, true);
+                return crate::proxy::sandbox_key_refusal(route.provider, None, true);
             }
             let require_provisioned = crate::gateway::provisioned_key_required_for(
                 key_record.and_then(|k| k.byok_required),

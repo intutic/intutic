@@ -781,28 +781,42 @@ async fn main() -> anyhow::Result<()> {
     // (`/intutic/spend`, …), CONNECT admission and sandbox attestation need the
     // real peer address (via `ConnectInfo<SocketAddr>`).
     let mut servers = tokio::task::JoinSet::new();
-    // Intercepted tunnels hand their decrypted requests to listeners of their
-    // own: see `listen::ViaTunnel`.
-    for (listener, app) in router::bind_tunnel_pipes(&app).await? {
-        servers.spawn(async move {
-            axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .await
-        });
+    // The sandbox listener is not on the proxy's own port. On every interface
+    // it can share that port with the proxy's own listener on loopback
+    // (macOS), and a sandbox that arrives from loopback then lands there,
+    // unmarked. Asked before anything is bound, so the answer does not depend
+    // on what else has the port.
+    if let Some(addr) = sandbox_listen.iter().find(|addr| addr.port() == port) {
+        anyhow::bail!(
+            "INTUTIC_SANDBOX_LISTEN: {addr} is the proxy's own port. Give the sandbox \
+             listener a port of its own"
+        );
     }
+    let mut bound: Vec<std::net::IpAddr> = Vec::new();
     for ip in ips {
         let addr = SocketAddr::new(ip, port);
+        // An every-interface address earlier in the list listens here already.
+        // What answers is then this proxy, not another program.
+        let covered = bound.iter().any(|any| listen::covers(*any, ip));
         // Not a port something answers on already: see `listen::is_answered`.
         // Every harness on this machine sends its model calls here.
-        if listen::is_answered(addr).await {
+        if !covered && listen::is_answered(addr).await {
             anyhow::bail!(
                 "PORT: something already answers on {addr}. Stop it, or give the proxy \
                  another port"
             );
         }
-        let listener = tokio::net::TcpListener::bind(addr).await?;
+        let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| {
+            if covered {
+                anyhow::anyhow!(
+                    "INTUTIC_PROXY_BIND: cannot listen on {addr}, which an every-interface \
+                     address earlier in the list already covers: {e}. Name one or the other"
+                )
+            } else {
+                anyhow::anyhow!("PORT: cannot listen on {addr}: {e}")
+            }
+        })?;
+        bound.push(ip);
         listen::serving(listener.local_addr()?.port());
         tracing::info!("Listening on {}", addr);
         let app = app.clone();
@@ -814,17 +828,8 @@ async fn main() -> anyhow::Result<()> {
             .await
         });
     }
-    let sandbox_app = router::for_sandbox(app);
+    let sandbox_app = router::for_sandbox(app.clone());
     for addr in sandbox_listen {
-        // Not the proxy's own port. On every interface it can share that port
-        // with the proxy's own listener on loopback (macOS), and a sandbox
-        // that arrives from loopback then lands there, unmarked.
-        if addr.port() == port {
-            anyhow::bail!(
-                "INTUTIC_SANDBOX_LISTEN: {addr} is the proxy's own port. Give the sandbox \
-                 listener a port of its own"
-            );
-        }
         // Not a port something answers on already, another program or this
         // proxy's own listener: see `listen::is_answered`.
         if listen::is_answered(addr).await {
@@ -843,6 +848,18 @@ async fn main() -> anyhow::Result<()> {
         listen::set_sandbox_port(addr.port());
         tracing::info!("Listening for sandboxes on {}", addr);
         let app = sandbox_app.clone();
+        servers.spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+        });
+    }
+    // Intercepted tunnels hand their decrypted requests to listeners of their
+    // own: see `listen::ViaTunnel`. Bound after the named ports: these take
+    // any free port, and must not take one the proxy was told to serve.
+    for (listener, app) in router::bind_tunnel_pipes(&app).await? {
         servers.spawn(async move {
             axum::serve(
                 listener,

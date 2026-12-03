@@ -10,8 +10,8 @@
 //! - **Any other host**: a blind tunnel to a local TLS server, whose own
 //!   certificate the client trusts.
 //!
-//! ONE `#[tokio::test]`: `HOME` (where the CA lives) and `PORT` (where the
-//! MITM path sends decrypted traffic) are process-global.
+//! ONE `#[tokio::test]`: `HOME` (where the CA lives) and the ports of the
+//! listeners the MITM path sends decrypted traffic to are process-global.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -278,9 +278,9 @@ async fn connect_tunnels_intercepted_and_blind() {
     );
 
     // ── A tunnel asked for on the sandbox listener carries a sandbox's
-    // requests. They reach the proxy on its own listener, like the ones
-    // above, and are still a sandbox's: one that only the operator's key
-    // could serve is refused. The upstream is a closed port, so a request
+    // requests. They reach the proxy over loopback, like the ones above, on
+    // the listener for sandbox tunnels, and are still a sandbox's: one that
+    // only the operator's key could serve is refused. The upstream is a closed port, so a request
     // that got past the refusal would fail here and not reach a provider.
     std::env::set_var("ANTHROPIC_API_KEY", "operator-anthropic-key");
     std::env::set_var("ANTHROPIC_UPSTREAM_URL", "http://127.0.0.1:9");
