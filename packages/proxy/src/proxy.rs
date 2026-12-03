@@ -7321,11 +7321,17 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                 if bandit_active {
                     release_routing_lock(&state, &tool_scope_id).await;
                 }
-                // A Gemini model is served on a key the caller names itself,
-                // unless it came with a `vk_`, whose header is not read.
-                // Every other cloud's credential is the proxy's.
-                let own_key = (cloud == crate::cloud::CloudProvider::GoogleAi && !virtual_key)
-                    .then_some("its own Gemini key in the `x-goog-api-key` header");
+                // A Gemini model is served on a key the caller names itself.
+                // Beside a `vk_` that header is not read, so the key has to
+                // come with a provider key. Every other cloud's credential is
+                // the proxy's.
+                let own_key =
+                    (cloud == crate::cloud::CloudProvider::GoogleAi).then_some(if virtual_key {
+                        "its own Gemini key in the `x-goog-api-key` header, sent with a \
+                         provider key and not the virtual key"
+                    } else {
+                        "its own Gemini key in the `x-goog-api-key` header"
+                    });
                 return sandbox_key_refusal(cloud.display_name(), own_key, virtual_key);
             }
             let require_provisioned = virtual_key

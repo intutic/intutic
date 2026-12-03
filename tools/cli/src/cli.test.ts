@@ -95,6 +95,25 @@ describe('intutic CLI parsing', () => {
     expect(res.code).toBe(0)
     expect(res.stdout).toContain('/opt/intutic/bin/intutic-proxy')
   }, 30_000)
+
+  // From the command line to the service file: dropped anywhere on the way,
+  // an `enforce` would be left out and nothing would say so.
+  it('puts --egress-mode and --egress-allow into the proxy service file', async () => {
+    const res = await run([
+      'daemon', 'install', '--proxy', '--dry-run', '--binary-path', '/opt/intutic/bin/intutic-proxy',
+      '--egress-mode', 'enforce', '--egress-allow', '127.0.0.1,.internal.corp',
+    ])
+    expect(res.code).toBe(0)
+    expect(res.stdout).toContain('INTUTIC_EGRESS_MODE')
+    expect(res.stdout).toContain('enforce')
+    expect(res.stdout).toContain('127.0.0.1,.internal.corp')
+  }, 30_000)
+
+  it('refuses an egress mode the proxy does not know', async () => {
+    const res = await run(['daemon', 'install', '--proxy', '--dry-run', '--binary-path', '/opt/intutic/bin/intutic-proxy', '--egress-mode', 'enforced'])
+    expect(res.code).not.toBe(0)
+    expect(res.stderr + res.stdout).toContain('is not off, monitor or enforce')
+  }, 30_000)
 })
 
 describe('intutic init without a terminal', () => {

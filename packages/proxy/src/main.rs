@@ -786,7 +786,10 @@ async fn main() -> anyhow::Result<()> {
     // (macOS), and a sandbox that arrives from loopback then lands there,
     // unmarked. Asked before anything is bound, so the answer does not depend
     // on what else has the port.
-    if let Some(addr) = sandbox_listen.iter().find(|addr| addr.port() == port) {
+    if let Some(addr) = sandbox_listen
+        .iter()
+        .find(|addr| addr.port() != 0 && addr.port() == port)
+    {
         anyhow::bail!(
             "INTUTIC_SANDBOX_LISTEN: {addr} is the proxy's own port. Give the sandbox \
              listener a port of its own"

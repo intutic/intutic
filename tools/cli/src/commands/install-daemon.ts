@@ -467,7 +467,8 @@ export function proxyServiceEnv(opts: ResolvedProxyOptions): Record<string, stri
  * knows: anything else stops it at every start, while the install reports
  * success. The service file takes the list as it is written, so only the
  * characters an allow list is made of go in: a space, a quote or a line break
- * would end the value or start another setting.
+ * would end the value or start another setting. No `*`: the proxy has no
+ * wildcard, and `.example.com` is how a whole domain is written.
  */
 export function serviceEgressOptions(
   opts: Pick<ProxyServiceOptions, 'egressMode' | 'egressAllow'>,
@@ -477,8 +478,11 @@ export function serviceEgressOptions(
     throw new Error(`--egress-mode '${opts.egressMode}' is not off, monitor or enforce`)
   }
   const egressAllow = opts.egressAllow?.trim() || undefined
-  if (egressAllow && !/^[A-Za-z0-9.,:/_*-]+$/.test(egressAllow)) {
-    throw new Error("--egress-allow has a character a service file cannot carry. Use letters, digits and . , : / _ * - only, with no spaces.")
+  if (egressAllow && !/^[A-Za-z0-9.,:/_-]+$/.test(egressAllow)) {
+    throw new Error(
+      '--egress-allow takes host names, addresses and ranges separated by commas, with no spaces: letters, digits and . , : / _ - only. ' +
+        'Write a whole domain as .example.com; the proxy has no * wildcard.',
+    )
   }
   return { egressMode, egressAllow }
 }

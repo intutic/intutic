@@ -209,6 +209,38 @@ async fn a_sandbox_without_a_virtual_key_is_served_on_its_own_key_only() {
         assert!(body.contains("x-goog-api-key"), "{body}");
     }
 
+    // The same two requests with the unissued virtual key: the refusal names
+    // what would work for that caller, which is not what works beside a
+    // provider key.
+    let res = reqwest::Client::new()
+        .post(format!("http://{sandbox}/v1/messages"))
+        .header("authorization", format!("Bearer {unissued}"))
+        .header("x-goog-api-key", "callers-gemini-key")
+        .header("x-workspace-id", WORKSPACE)
+        .json(&json!({
+            "model": "gemini-3.8-flash", "max_tokens": 16,
+            "messages": [{"role": "user", "content": "hello"}]
+        }))
+        .send()
+        .await
+        .expect("proxy reachable");
+    let (status, body) = (res.status().as_u16(), res.text().await.unwrap_or_default());
+    assert_eq!(status, 403, "a Gemini key beside a virtual key: {body}");
+    assert!(body.contains("not the virtual key"), "{body}");
+    let (status, body) = send(
+        sandbox,
+        "/v1/chat/completions",
+        &unissued,
+        "claude-sonnet-4",
+    )
+    .await;
+    assert_eq!(
+        status, 403,
+        "a virtual key, another provider's format: {body}"
+    );
+    assert!(body.contains("has none to ask"), "{body}");
+    assert!(body.contains("own request format"), "{body}");
+
     // A call to a decision model with such a token is answered on the
     // proxy's credential for that model's provider, so it is refused too.
     let res = reqwest::Client::new()

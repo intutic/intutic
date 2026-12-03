@@ -187,9 +187,11 @@ describe('Daemon Installer Configuration Builder', () => {
 
     // A service file takes the value as written: a quote, a space or a line
     // break would end it or start another setting.
-    it('refuses an allow list a service file cannot carry', () => {
-      for (const value of ['127.0.0.1 10.0.0.1', '127.0.0.1"', 'a\nExecStart=/bin/sh', '<string>']) {
-        expect(() => serviceEgressOptions({ egressAllow: value }), JSON.stringify(value)).toThrow('service file cannot carry')
+    // Nor a `*`, which the proxy does not read as a wildcard: the entry would
+    // be written and never match.
+    it('refuses an allow list a service file cannot carry, or the proxy cannot read', () => {
+      for (const value of ['127.0.0.1 10.0.0.1', '127.0.0.1"', 'a\nExecStart=/bin/sh', '<string>', '*.example.com']) {
+        expect(() => serviceEgressOptions({ egressAllow: value }), JSON.stringify(value)).toThrow('--egress-allow takes')
       }
     })
 

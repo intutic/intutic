@@ -4961,7 +4961,7 @@ Install sync-daemon as a system service (auto-starts on login, restarts on any e
 
 ```bash
 intutic daemon install --workspace-id <id> --api-key <key> [options]
-intutic daemon install --proxy [--port <port>] [--valkey-url <url>] [--upstream-url <url>]
+intutic daemon install --proxy [--port <port>] [--valkey-url <url>] [--upstream-url <url>] [--egress-mode <mode>] [--egress-allow <list>]
 ```
 
 Also available as the top-level shortcut `intutic install-daemon`, with the same options and defaults.
@@ -4982,7 +4982,7 @@ Also available as the top-level shortcut `intutic install-daemon`, with the same
 | `--valkey-url <url>` | With `--proxy`: Valkey to attach to (`VALKEY_URL`); omitted, the unit sets `INTUTIC_STANDALONE=1` | — |
 | `--upstream-url <url>` | With `--proxy`: upstream LLM provider base URL (`UPSTREAM_URL`) | — |
 | `--egress-mode <mode>` | With `--proxy`: the egress mode, `off`, `monitor` or `enforce` (`INTUTIC_EGRESS_MODE`) | _(proxy default: off)_ |
-| `--egress-allow <list>` | With `--proxy`: the egress allow list, comma-separated hosts and addresses with no spaces (`INTUTIC_EGRESS_ALLOW`) | — |
+| `--egress-allow <list>` | With `--proxy`: the egress allow list, comma-separated hosts, addresses and ranges with no spaces; a whole domain is `.example.com`, with no `*` (`INTUTIC_EGRESS_ALLOW`) | — |
 
 **Service files written:**
 - macOS: `~/Library/LaunchAgents/ai.intutic.sync-daemon.plist` (`KeepAlive: true`)
