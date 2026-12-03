@@ -452,6 +452,16 @@ export function proxyServiceEnv(opts: ResolvedProxyOptions): Record<string, stri
 }
 
 /**
+ * The `systemctl` calls that put a proxy unit file into effect. `restart`, not
+ * `enable --now`: that starts a stopped unit and leaves a running one on the
+ * file it was started from, so installing again changed nothing until a reboot.
+ */
+export function proxySystemdSteps(system: boolean, unitName: string): string[][] {
+  const scope = system ? [] : ['--user']
+  return [[...scope, 'daemon-reload'], [...scope, 'enable', unitName], [...scope, 'restart', unitName]]
+}
+
+/**
  * Resolve the absolute `intutic-proxy` path a service file may reference.
  *
  * Same rule as `resolveMcpDaemonExec`: launchd and systemd exec the program
@@ -1186,9 +1196,7 @@ export async function installProxyService(opts: ProxyServiceOptions = {}): Promi
       await fs.mkdir(paths.targetDir, { recursive: true })
       await fs.mkdir(paths.logsDir, { recursive: true })
       await fs.writeFile(paths.targetPath, unit, 'utf-8')
-      const cmdArgs = system ? [] : ['--user']
-      execFileSync('systemctl', [...cmdArgs, 'daemon-reload'])
-      execFileSync('systemctl', [...cmdArgs, 'enable', '--now', paths.unitName!])
+      for (const step of proxySystemdSteps(system, paths.unitName!)) execFileSync('systemctl', step)
       console.log(`\n✅ Proxy systemd ${system ? 'system' : 'user'} unit installed and started.`)
       break
     }

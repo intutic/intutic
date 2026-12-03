@@ -64,6 +64,10 @@ fi
 [ -r "$GUEST_KEY" ] || { echo "firecracker-launch: INTUTIC_FC_GUEST_KEY ($GUEST_KEY) is not a readable file" >&2; exit 2; }
 
 NFT="$(command -v nft || echo /usr/sbin/nft)"
+# A table per tap: two guests on their own taps run side by side, and one
+# table for both had the second guest's start delete the first one's rules.
+# Only the letters and digits of the tap's name go into the rule file.
+TABLE="intutic_vm_egress_$(printf %s "$TAP" | LC_ALL=C tr -c 'A-Za-z0-9' '_')"
 SOCK="$(mktemp -u /tmp/intutic-fc-XXXX.sock)"
 CONSOLE="$(mktemp /tmp/intutic-fc-console-XXXX.log)"
 FCPID=""
@@ -71,7 +75,7 @@ FCPID=""
 cleanup() {
   [ -n "$FCPID" ] && sudo kill "$FCPID" 2>/dev/null
   sudo ip link del "$TAP" 2>/dev/null || true
-  sudo "$NFT" delete table inet intutic_vm_egress 2>/dev/null || true
+  sudo "$NFT" delete table inet "$TABLE" 2>/dev/null || true
   rm -f "$SOCK"
 }
 trap cleanup EXIT
@@ -102,9 +106,9 @@ if [ -n "$ALLOW" ]; then
 fi
 # A run that was killed leaves its table behind. Loading onto it appends
 # these rules after the old `drop`, so the port given now would never open.
-sudo "$NFT" delete table inet intutic_vm_egress 2>/dev/null || true
+sudo "$NFT" delete table inet "$TABLE" 2>/dev/null || true
 sudo "$NFT" -f - <<EOF
-table inet intutic_vm_egress {
+table inet ${TABLE} {
   chain input {
     type filter hook input priority 0; policy accept;
     iifname "${TAP}" ct state established,related accept

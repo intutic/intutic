@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { NetworkInterfaceInfo } from 'node:os'
 import { spawnSync } from 'node:child_process'
-import { bridgeAddressFrom, dockerBridgeAddress, sandboxBindEnv, sandboxListenEnv } from './proxyBinary.js'
+import { bridgeAddressFrom, dockerBridgeAddress, sandboxBindEnv, sandboxListenEnv, sandboxListenIps } from './proxyBinary.js'
 
 // `ip -4 -o addr show dev docker0`, as it answers on a Linux host whose bridge
 // has no container attached. Faked so the tests say the same on every OS.
@@ -91,6 +91,11 @@ describe('sandboxListenEnv', () => {
     expect(sandboxListenEnv(4123, { INTUTIC_PROXY_BIND: '::1' }, 'linux', { docker0 })).toEqual({
       INTUTIC_SANDBOX_LISTEN: '[::1]:4123',
     })
+  })
+
+  it('names those addresses, for the CLI to ask each one before it picks the port', () => {
+    expect(sandboxListenIps({}, 'linux', { docker0 })).toEqual(['127.0.0.1', '172.17.0.1'])
+    expect(sandboxListenIps({ INTUTIC_PROXY_BIND: '::1' }, 'linux', { docker0 })).toEqual(['::1'])
   })
 
   it('leaves a listener the operator set alone', () => {

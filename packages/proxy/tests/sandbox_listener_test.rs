@@ -364,7 +364,9 @@ async fn ended(
 
 /// macOS lets a second program listen on 127.0.0.1 of a port another holds on
 /// every interface, and then hands it that program's loopback connections.
-/// Linux refuses the bind. Either way the proxy stops and says why.
+/// Linux refuses the bind. Either way the proxy stops and says why: in the
+/// words of its own check, which on Linux is all that tells the check from
+/// the refused bind.
 #[tokio::test]
 async fn the_built_proxy_does_not_take_a_sandbox_port_another_program_answers_on() {
     let holder = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
@@ -375,7 +377,10 @@ async fn the_built_proxy_does_not_take_a_sandbox_port_another_program_answers_on
     let (exit, said) = ended(&mut running, &home).await;
     let exit = exit.expect("the proxy went on to serve on a port another program holds");
     assert!(!exit.success(), "{exit}");
-    assert!(said.contains("INTUTIC_SANDBOX_LISTEN"), "{said}");
+    assert!(
+        said.contains("INTUTIC_SANDBOX_LISTEN: something already answers"),
+        "{said}"
+    );
 
     drop(holder);
     let _ = std::fs::remove_dir_all(&home);

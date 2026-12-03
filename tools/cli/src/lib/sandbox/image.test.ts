@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
+import { spawn } from 'node:child_process'
 import { DEFAULT_SANDBOX_IMAGE, NODE_SANDBOX_IMAGE, ensureSandboxImage, sandboxBuildContext, type RuntimeRunner } from './image.js'
 
 const pkg = createRequire(import.meta.url)('../../../package.json') as { version: string; files: string[] }
@@ -40,6 +41,22 @@ describe('the Node sandbox image', () => {
       .split('\n')
       .filter((l) => l.trim() && !l.trim().startsWith('#'))
     expect(lines).toEqual(['ARG INTUTIC_SANDBOX_BASE', 'FROM ${INTUTIC_SANDBOX_BASE}', 'RUN apk add --no-cache nodejs npm'])
+  })
+})
+
+describe('the sandbox entrypoint', () => {
+  // The port goes into a firewall rule, and nft reads a leading zero as octal:
+  // `010` would open port 8. The Firecracker launcher refuses the same values.
+  it('takes only a port for INTUTIC_SANDBOX_PROXY_PORT, before anything else', async () => {
+    for (const port of ['abc', '0', '010', '4000; drop']) {
+      const exit = await new Promise<number | null>((done) =>
+        spawn('sh', [join(sandboxBuildContext(), 'entrypoint.sh')], {
+          // No /etc/hosts names this host, so a value that got past the port check stops at the next one, with 91.
+          env: { PATH: process.env.PATH, INTUTIC_SANDBOX_PROXY_PORT: port, INTUTIC_SANDBOX_PROXY_HOST: 'no-such-host.invalid' },
+        }).on('close', done),
+      )
+      expect(exit, port).toBe(92)
+    }
   })
 })
 

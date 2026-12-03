@@ -10,6 +10,7 @@ import {
   buildProxyPlist,
   buildProxyUnit,
   proxyServiceEnv,
+  proxySystemdSteps,
   resolveProxyServiceBinary,
   getPaths,
   getServicePaths,
@@ -192,6 +193,17 @@ describe('Daemon Installer Configuration Builder', () => {
       expect(systemUnit).toContain('Environment=UPSTREAM_URL=https://api.openai.com')
       expect(systemUnit).toContain('WantedBy=multi-user.target')
       expect(systemUnit).toContain('/var/log/intutic/proxy.log')
+    })
+
+    // `enable --now` starts a unit that is stopped and leaves a running one on
+    // its old service file: installing again changed nothing until a reboot.
+    it('on Linux an install restarts the service, so installing again takes effect', () => {
+      expect(proxySystemdSteps(false, 'intutic-proxy.service')).toEqual([
+        ['--user', 'daemon-reload'],
+        ['--user', 'enable', 'intutic-proxy.service'],
+        ['--user', 'restart', 'intutic-proxy.service'],
+      ])
+      expect(proxySystemdSteps(true, 'intutic-proxy.service').at(-1)).toEqual(['restart', 'intutic-proxy.service'])
     })
 
     it('an explicit binary path is taken as given only when absolute', () => {

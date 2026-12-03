@@ -379,8 +379,9 @@ export function sandboxPort(status: unknown): number | null {
 const NO_SANDBOX_PORT =
   "This proxy has no port for sandboxes, so the sandbox uses the proxy's own port. On Docker Desktop the proxy " +
   'takes it there for a program on this machine, and answers it /intutic/spend, /intutic/instance and ' +
-  '/intutic/probes. To give the proxy the port, restart it with this CLI: `intutic start`, or ' +
-  '`intutic daemon install --proxy` for the service.'
+  '/intutic/probes. To give the proxy the port, start it again with this CLI and the options you used before: ' +
+  '`intutic start`, or `intutic daemon install --proxy` for the service, which writes the service file from ' +
+  "that run's options alone. For a proxy you start without this CLI, set INTUTIC_SANDBOX_LISTEN."
 
 /**
  * Where to point a sandbox, and what to say about it. The proxy's sandbox

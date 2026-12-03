@@ -149,9 +149,19 @@ describe('firecracker-launch.sh', () => {
     const res = await launch(withKey, ['--proxy-port', '4123'])
     expect(res.status).toBe(0)
     expect(res.sudoCalls).toContain('iifname "tap-intutic" tcp dport 4123 accept')
-    const cleared = res.sudoCalls.indexOf('delete table inet intutic_vm_egress')
+    const cleared = res.sudoCalls.indexOf('delete table inet intutic_vm_egress_tap_intutic\n')
     expect(cleared).toBeGreaterThan(-1)
     expect(cleared).toBeLessThan(res.sudoCalls.indexOf(' -f -'))
+  })
+
+  // Two guests run side by side, each on its own tap. With one table name for
+  // every run, the second guest's start removed the first one's rules.
+  it('keeps its rules in a table named after its tap, and touches no other', async () => {
+    const res = await launch(withKey, ['--tap', 'tap-b.2'])
+    expect(res.status).toBe(0)
+    expect(res.sudoCalls).toContain('table inet intutic_vm_egress_tap_b_2 {')
+    const tables = [...res.sudoCalls.matchAll(/table inet (\S+)/g)].map((m) => m[1])
+    expect(new Set(tables)).toEqual(new Set(['intutic_vm_egress_tap_b_2']))
   })
 
   it('does not boot the guest when its firewall does not load', async () => {

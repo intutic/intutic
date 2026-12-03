@@ -90,11 +90,19 @@ export function sandboxListenEnv(
   interfaces: NodeJS.Dict<node_os.NetworkInterfaceInfo[]> = node_os.networkInterfaces(),
 ): Record<string, string> {
   if (env.INTUTIC_SANDBOX_LISTEN?.trim()) return {}
+  const listen = sandboxListenIps(env, platform, interfaces).map((ip) => (ip.includes(':') ? `[${ip}]:${port}` : `${ip}:${port}`))
+  return { INTUTIC_SANDBOX_LISTEN: listen.join(',') }
+}
+
+/** The addresses {@link sandboxListenEnv} puts the sandbox listener on. */
+export function sandboxListenIps(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  interfaces: NodeJS.Dict<node_os.NetworkInterfaceInfo[]> = node_os.networkInterfaces(),
+): string[] {
   const opened = (env.INTUTIC_PROXY_BIND ?? '').split(',').map((ip) => ip.trim()).filter(Boolean)
   const bridge = platform === 'linux' ? interfaces.docker0?.find((a) => a.family === 'IPv4' && !a.internal)?.address : undefined
-  const ips = opened.length ? opened : ['127.0.0.1', ...(bridge ? [bridge] : [])]
-  const listen = [...new Set(ips)].map((ip) => (ip.includes(':') ? `[${ip}]:${port}` : `${ip}:${port}`))
-  return { INTUTIC_SANDBOX_LISTEN: listen.join(',') }
+  return [...new Set(opened.length ? opened : ['127.0.0.1', ...(bridge ? [bridge] : [])])]
 }
 
 /** The IPv4 address in the output of `ip -4 -o addr show dev docker0`, if any. */

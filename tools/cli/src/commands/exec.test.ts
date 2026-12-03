@@ -219,6 +219,15 @@ describe('sandboxRoute', () => {
     expect(route?.warning).not.toContain('INTUTIC_EGRESS_MODE=enforce')
   })
 
+  // The install command writes the service file from that run's options alone:
+  // run bare, it drops the gateway a service was installed with.
+  it('says to keep the options the proxy was started with, and names the variable for one started by hand', async () => {
+    const { sandboxRoute } = await import('./exec.js')
+    const warning = sandboxRoute({ mode: 'enforce' }, 4000)?.warning
+    expect(warning).toContain('the options you used before')
+    expect(warning).toContain('INTUTIC_SANDBOX_LISTEN')
+  })
+
   it('has no route when no proxy answered', async () => {
     // Its own port would make the sandbox a program on this machine to a proxy started later.
     const { sandboxRoute } = await import('./exec.js')

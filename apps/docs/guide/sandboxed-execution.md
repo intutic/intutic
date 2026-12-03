@@ -80,7 +80,9 @@ port stays on loopback.
 
 A proxy with no sandbox port is used on its own port: one started by an older
 CLI, by hand, or by a service file written before `intutic daemon install
---proxy` set the port (run it again). `intutic exec --sandbox` says so on every
+--proxy` set the port. Install that service again with the options you
+installed it with: the command writes the service file from that run's options
+alone. `intutic exec --sandbox` says so on every
 run, because on Docker Desktop that proxy takes the sandbox for a program on
 the machine. It also warns when that proxy's egress policy is not enforcing,
 because it opens a tunnel to any host the sandboxed agent asks for. When no

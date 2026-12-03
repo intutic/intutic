@@ -26,9 +26,10 @@ PROXY_HOST="${INTUTIC_SANDBOX_PROXY_HOST:-host.docker.internal}"
 # loopback, and on Linux it is the bridge gateway, where anything the host
 # binds to all interfaces answers. Allowing the address alone would hand the
 # agent every service on the host, with no proxy in between.
+# Not a value with a leading zero: nft reads `010` as octal, port 8.
 PROXY_PORT="${INTUTIC_SANDBOX_PROXY_PORT:-4000}"
 case "$PROXY_PORT" in
-  ''|*[!0-9]*)
+  ''|0*|*[!0-9]*)
     echo "intutic-sandbox: INTUTIC_SANDBOX_PROXY_PORT '$PROXY_PORT' is not a port — refusing to run ungoverned" >&2
     exit 92
     ;;
