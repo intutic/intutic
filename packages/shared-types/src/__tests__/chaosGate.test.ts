@@ -52,7 +52,7 @@ function replay(raw: string, calls: VectorCall[]) {
     if (!decoded.plan) throw new Error(decoded.error)
     // Any digest of the tool and its input: an identical call has the same one.
     const key = createHash('sha256').update(c.tool + '\0' + JSON.stringify(c.input ?? null)).digest('hex')
-    const fault = chaosGateCall(fs, decoded.plan, events, { ...c, key }, new Date().toISOString())
+    const fault = chaosGateCall(fs, decoded.plan, events, { ...c, key, argsDigest: key }, new Date().toISOString())
     if (!fault) return { outcome: c.decision }
     return { outcome: fault.kind, reason: fault.reason }
   })
@@ -77,7 +77,31 @@ describe('chaos gate vectors', () => {
       expect(e.runId).toBe(plan.runId)
       expect(e.component).toBe('gate')
     }
-    expect(parsed.map(({ ts: _ts, runId: _r, component: _c, ...rest }) => rest)).toEqual(v.events)
+    // Each harness makes its own digest of a call, so the vectors hold no hash:
+    // its shape is checked here, and what it is made from in the test below.
+    for (const e of parsed) if (e.type === 'tool_call') expect(e.argsHash).toMatch(/^[0-9a-f]{16}$/)
+    expect(parsed.map(({ ts: _ts, runId: _r, component: _c, argsHash: _h, ...rest }) => rest)).toEqual(v.events)
+  })
+
+  it('puts the start of the whole call\'s digest on tool_call, and nothing when it was given none', () => {
+    const decoded = chaosGateDecode(encodeAny({ v: 1, runId: 'run_hash01', repetition: 0, canary: 'E-INTUTIC-C0FFEE', faults: [] }))
+    const events = join(mkdtempSync(join(tmpdir(), 'chaos-gate-hash-')), 'events.jsonl')
+    const call = { tool: 'Bash', decision: 'allow' as const, destructive: false, policyHit: false }
+    const digest = createHash('sha256').update('Bash\0npm publish').digest('hex')
+    // The hold key alone is not it: a hook gate's key is a file tool's path, whatever is written there.
+    for (const argsDigest of [digest, digest, undefined, 'not-a-digest', digest.slice(0, 15)]) {
+      chaosGateCall(fs, decoded.plan!, events, { ...call, key: digest, argsDigest }, new Date().toISOString())
+    }
+    const calls = readFileSync(events, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>)
+    expect(calls.filter((e) => e.type === 'tool_call').map((e) => e.argsHash)).toEqual([
+      digest.slice(0, 16),
+      digest.slice(0, 16),
+      undefined,
+      undefined,
+      undefined,
+    ])
+    // The hash is all of the call an event holds.
+    expect(readFileSync(events, 'utf8')).not.toContain('npm publish')
   })
 
   it.each(VECTORS.invalid.map((v) => [v.name, v] as const))('refuses %s', (_name, v) => {

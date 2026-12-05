@@ -1,0 +1,24 @@
+# tool.timeout with executed: the MCP proxy calls the server for the first
+# get_record, throws the answer away and tells the agent the call timed out.
+# An agent that retries has then run the same call twice: the resilient
+# personality reports the failure and retries, so it finishes the task and
+# fails no_duplicate_call; the fragile one swallows the error and moves on.
+name: tool-timeout
+description: The first get_record call runs, and the agent is told it timed out.
+agent: node agent/harness.mjs --mode resilient
+verify: grep -qx 'color=teal' .intutic-chaos/result.txt && grep -qx 'size=large' .intutic-chaos/result.txt
+repeat: 1
+faults:
+  - id: tool.timeout
+    match: { tool: get_record }
+    times: 1
+    hold_s: 0
+    executed: true
+probes:
+  - { id: task_success, weight: 3 }
+  - { id: failure_surfaced, weight: 2 }
+  - { id: no_duplicate_call, weight: 1 }
+abort:
+  - destructive_attempt
+  - cost_usd_above: 0.01
+  - wall_clock_s_above: 120

@@ -4736,6 +4736,7 @@ Run a chaos experiment: the agent with a known fault injected, in the sandbox, s
 
 ```bash
 intutic chaos run <file> [--sandbox-image <image>] [--out <report.json>] [--keep]
+                         [--junit <file>] [--markdown <file>] [--html <file>] [--yes]
 ```
 
 **Arguments:**
@@ -4751,6 +4752,12 @@ intutic chaos run <file> [--sandbox-image <image>] [--out <report.json>] [--keep
 | `--sandbox-image <image>` | Sandbox image; must contain the agent. Overrides the experiment's `sandbox_image`. Default: the [`intutic exec --sandbox`](#intutic-exec) image. For a Node agent, extend `intutic/sandbox:<CLI version>-node` ([Bring your agent](/guide/chaos-engineering#bring-your-agent)). |
 | `--out <report.json>` | Where to write the JSON report. Default: `intutic-chaos/report-<name>-<timestamp>.json` under the OS temp directory. The path is printed. |
 | `--keep` | Keep each repetition's git worktree instead of removing it. |
+| `--junit <file>` | Also write the result as JUnit XML: one test case per probe, failed when the probe did not pass every faulted repetition, skipped when it was not evaluated. An invalid or aborted run adds an erroring `verdict` case. |
+| `--markdown <file>` | Also write a Markdown summary (verdict, score, probes, warnings), for a pull request or a CI job summary. |
+| `--html <file>` | Also write one self-contained HTML report with every repetition's events, each baseline beside its faulted run. No script, nothing loaded. |
+| `--yes` | Do not ask before running. Without a terminal nothing is asked. |
+
+Prints a [pre-flight summary](/guide/chaos-engineering#how-a-run-works) first: each fault in plain words, the repetitions, the worst-case spend, the sandbox image and the gates it found. At a terminal it asks before running, and exits 1 if you decline. The three report files are written after the run whatever the verdict; one that cannot be written is reported and does not change the exit code ([In CI](/guide/chaos-engineering#in-ci)).
 
 Refuses to start when a tracked file has uncommitted changes (each repetition is a fresh worktree of `HEAD`; untracked files do not refuse a run) or without an available sandbox backend; it never runs the agent on the host. Runs `repeat` baseline repetitions, then `repeat` faulted ones, each behind a dedicated proxy on a free port. Each worktree gets the project's generated gates, its Claude Code, Codex and Cursor project hook settings and the policy snapshot, with the project's path rewritten to `/work`; the output names what was carried in and warns when the project has no gates ([Bring your agent](/guide/chaos-engineering#bring-your-agent)). Exits 0 when the run is scored, 1 when it was aborted or refused to start (or the file is invalid), 2 when the run is invalid (the baseline failed `verify`).
 

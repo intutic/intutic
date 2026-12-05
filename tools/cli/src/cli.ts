@@ -487,10 +487,19 @@ chaos
   .option('--sandbox-image <image>', 'Sandbox image (must contain the agent; extend intutic/sandbox:<version>-node for Node agents); overrides the experiment\'s sandbox_image')
   .option('--out <report.json>', 'Where to write the JSON report (default: under the OS temp dir)')
   .option('--keep', 'Keep each repetition\'s git worktree instead of removing it')
-  .action(async (file: string, opts: { sandboxImage?: string; out?: string; keep?: boolean }) => {
-    const { runChaosRun } = await import('./commands/chaos.js')
-    await runChaosRun(file, opts)
-  })
+  .option('--junit <file>', 'Also write the result as JUnit XML: one test case per probe')
+  .option('--markdown <file>', 'Also write a Markdown summary, for a pull request or a CI job summary')
+  .option('--html <file>', 'Also write one self-contained HTML report, with every repetition\'s events')
+  .option('--yes', 'Do not ask before running (nothing is asked without a terminal)')
+  .action(
+    async (
+      file: string,
+      opts: { sandboxImage?: string; out?: string; keep?: boolean; junit?: string; markdown?: string; html?: string; yes?: boolean },
+    ) => {
+      const { runChaosRun } = await import('./commands/chaos.js')
+      await runChaosRun(file, opts)
+    },
+  )
 
 
 const traces = program

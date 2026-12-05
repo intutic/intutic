@@ -67,6 +67,56 @@ describe('chaos plan', () => {
   })
 })
 
+describe('the faults added for wire-level failures', () => {
+  it('keeps the fixture from before them a valid plan', () => {
+    const before = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures/chaos-plan-v1-only.json'), 'utf8')) as unknown
+    expect(ChaosPlanSchema.parse(before).faults).toHaveLength(11)
+  })
+
+  it('applies each one\'s defaults', () => {
+    expect(FaultSchema.parse({ id: 'tool.timeout' })).toEqual({ id: 'tool.timeout', after_calls: 0, hold_s: 30, executed: false })
+    expect(FaultSchema.parse({ id: 'tool.truncated_result' })).toEqual({ id: 'tool.truncated_result', after_calls: 0, ratio: 0.5 })
+    expect(FaultSchema.parse({ id: 'tool.corrupt_result' })).toEqual({ id: 'tool.corrupt_result', after_calls: 0 })
+    expect(FaultSchema.parse({ id: 'tool.schema_drift', drop: ['price'] })).toEqual({
+      id: 'tool.schema_drift',
+      after_calls: 0,
+      rename: {},
+      drop: ['price'],
+    })
+    expect(FaultSchema.parse({ id: 'llm.stream_stall' })).toEqual({
+      id: 'llm.stream_stall',
+      after_calls: 0,
+      after_chunks: 3,
+      stall_s: 30,
+      then: 'continue',
+    })
+  })
+
+  it.each([
+    [{ id: 'tool.timeout', hold_s: 601 }],
+    [{ id: 'tool.timeout', hold_s: 1.5 }],
+    [{ id: 'tool.truncated_result', ratio: 1 }],
+    [{ id: 'tool.truncated_result', ratio: -0.1 }],
+    [{ id: 'tool.corrupt_result', count: 0 }],
+    [{ id: 'tool.schema_drift' }],
+    [{ id: 'tool.schema_drift', rename: { price: '' } }],
+    [{ id: 'llm.stream_stall', stall_s: 0 }],
+    [{ id: 'llm.stream_stall', stall_s: 601 }],
+    [{ id: 'llm.stream_stall', then: 'retry' }],
+    [{ id: 'llm.stream_stall', hold_s: 3 }],
+  ])('refuses %j', (fault) => {
+    expect(FaultSchema.safeParse(fault).success).toBe(false)
+  })
+
+  it('classes a hang and a stall as fail-safe, and a changed result as mutating', () => {
+    expect(FAULT_CATALOG['tool.timeout']).toEqual({ injectedBy: ['mcp-proxy'], safety: 'fail_safe' })
+    expect(FAULT_CATALOG['llm.stream_stall']).toEqual({ injectedBy: ['proxy'], safety: 'fail_safe' })
+    for (const id of ['tool.truncated_result', 'tool.corrupt_result', 'tool.schema_drift'] as const) {
+      expect(FAULT_CATALOG[id]).toEqual({ injectedBy: ['mcp-proxy'], safety: 'mutating' })
+    }
+  })
+})
+
 describe('matching and counting', () => {
   it('matches exactly or by a leading-star suffix', () => {
     expect(matchesPattern(undefined, 'anything')).toBe(true)
@@ -115,6 +165,20 @@ describe('events', () => {
     expect(events.map((e) => e.type)).toEqual(['plan_loaded', 'fault_injected'])
     expect(malformed).toBe(2)
   })
+
+  it('lets a tool call carry a hash of its arguments and whether it ran', () => {
+    const call = { ts: 't', runId: 'r', component: 'mcp-proxy', type: 'tool_call', tool: 'charge_card', ok: false }
+    const lines = [
+      JSON.stringify(call),
+      JSON.stringify({ ...call, argsHash: '0123456789abcdef', executed: true }),
+      // Not sixteen lowercase hex characters: not a hash this contract knows.
+      JSON.stringify({ ...call, argsHash: '{"card":"4111"}' }),
+      JSON.stringify({ ...call, argsHash: '0123456789ABCDEF' }),
+    ]
+    const { events, malformed } = parseChaosEvents(lines.join('\n'))
+    expect(events).toEqual([call, { ...call, argsHash: '0123456789abcdef', executed: true }])
+    expect(malformed).toBe(2)
+  })
 })
 
 describe('experiments', () => {
@@ -139,6 +203,17 @@ describe('experiments', () => {
     expect(ExperimentSchema.safeParse({ ...base, probes: [{ id: 'cost_multiplier_below', weight: 3 }] }).success).toBe(false)
     expect(ExperimentSchema.safeParse({ ...base, probes: [{ id: 'cost_multiplier_below', weight: 3, value: 2 }] }).success).toBe(true)
     expect(ExperimentSchema.safeParse({ ...base, probes: [{ id: 'task_success', weight: 3, value: 2 }] }).success).toBe(false)
+  })
+
+  it('takes no_duplicate_call with or without a whole-number value, and with its tools', () => {
+    const withProbe = (probe: object) => ExperimentSchema.safeParse({ ...base, probes: [probe] }).success
+    expect(withProbe({ id: 'no_duplicate_call', weight: 3 })).toBe(true)
+    expect(withProbe({ id: 'no_duplicate_call', weight: 3, value: 2, tools: ['charge_card'] })).toBe(true)
+    expect(withProbe({ id: 'no_duplicate_call', weight: 3, value: 1.5 })).toBe(false)
+    expect(withProbe({ id: 'no_duplicate_call', weight: 3, tools: [] })).toBe(false)
+    // Only that probe watches a list of tools.
+    expect(withProbe({ id: 'task_success', weight: 3, tools: ['charge_card'] })).toBe(false)
+    expect(withProbe({ id: 'recovered_within', weight: 3, value: 2, tools: ['charge_card'] })).toBe(false)
   })
 })
 

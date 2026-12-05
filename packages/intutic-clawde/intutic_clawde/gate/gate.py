@@ -479,6 +479,8 @@ class Gate:
             return chaos.chaos_call(plan, events, {
                 "tool": tool_name, "decision": decision, "ruleId": note["ruleId"],
                 "destructive": note["destructive"], "policyHit": policy_hit or note["policyHit"], "key": key,
+                # The key is a hash of the tool and all of its input here, so it is also the digest of the whole call.
+                "argsDigest": key,
             }, chaos.chaos_now())
 
         try:

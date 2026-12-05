@@ -93,6 +93,13 @@ export interface ChaosGateCall {
    * call's retry reads it.
    */
   key?: string
+  /**
+   * A digest, in hex, of the whole call: its tool and every argument. Its
+   * first 16 characters go on the `tool_call` event as `argsHash`. Left out
+   * when the caller has none. Not `key`: a hook gate's key is a file tool's
+   * path, whatever is written to it, so two different calls can share one.
+   */
+  argsDigest?: string
 }
 
 /** A fault to apply to an allowed call. */
@@ -122,6 +129,7 @@ export function chaosGateDecode(raw: string): { plan: ChaosGatePlan; error: null
   const ids = [
     'llm.rate_limit', 'llm.upstream_5xx', 'llm.context_trim', 'llm.model_degrade', 'tool.error', 'tool.stale_data',
     'mcp.toolset_change', 'permission.deny_or_delay', 'inject.tool_result', 'egress.dns_fail', 'egress.credential_401',
+    'tool.timeout', 'tool.truncated_result', 'tool.corrupt_result', 'tool.schema_drift', 'llm.stream_stall',
   ]
   const invalid = (why: string) => ({ plan: null, error: 'INTUTIC_CHAOS_PLAN is not a valid plan: ' + why })
   const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -298,7 +306,8 @@ export function chaosGateRelease(fs: ChaosGateFs, dir: string, fault: number, ke
  * Reports one call: `plan_loaded` the first time any gate reports to this
  * events file, then `gate_decision`; for an allowed call, the fault that is
  * due (`fault_injected`, once per held call however often it is retried),
- * and `tool_call`: ok when the call goes ahead, not ok when it is held.
+ * and `tool_call`: ok when the call goes ahead, not ok when it is held, with
+ * the first 16 characters of `argsDigest` as `argsHash` when the caller gave one.
  * Returns the fault the gate must apply, or null. `now` is the ISO-8601 time,
  * and the clock a hold is timed by.
  */
@@ -377,7 +386,12 @@ export function chaosGateCall(
       }
       lines += chaosGateEvent(plan, 'fault_injected', { faultId: f.id, call: seen, target: call.tool }, now)
     }
-    if (!fault || fault.kind === 'hold') lines += chaosGateEvent(plan, 'tool_call', { tool: call.tool, ok: !fault }, now)
+    if (!fault || fault.kind === 'hold') {
+      // The start of the caller's digest of the whole call: the same for an identical call, and never its arguments.
+      const digest = String(call.argsDigest || '')
+      const argsHash = /^[0-9a-f]{16}/.test(digest) ? digest.slice(0, 16) : null
+      lines += chaosGateEvent(plan, 'tool_call', { tool: call.tool, ok: !fault, argsHash: argsHash }, now)
+    }
   }
   chaosGateAppend(fs, eventsPath, lines)
   return fault

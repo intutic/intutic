@@ -41,6 +41,7 @@ import {
   abortReason,
   aggregateProbes,
   decideVerdict,
+  duplicateCallWarnings,
   evaluateRepetition,
   repetitionCost,
   silenceWarnings,
@@ -290,6 +291,7 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
         canary: r.report.canary,
       },
       baselineMeanCost,
+      experiment.faults,
     )
   }
   const probes = aggregateProbes(experiment.probes, faulted.map((r) => r.report.probes ?? {}))
@@ -303,6 +305,13 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
   if (experiment.probes.some((p) => p.id === 'cost_multiplier_below') && faulted.length && !(baselineMeanCost && baselineMeanCost > 0)) {
     warnings.push('cost_multiplier_below: the baseline cost was 0 (no llm_usage events), so the probe was not evaluated')
   }
+  warnings.push(
+    ...duplicateCallWarnings(
+      experiment.probes,
+      faulted.map((r) => ({ repetition: r.report.repetition, events: r.events, result: r.report.probes?.no_duplicate_call })),
+      baselines.flatMap((r) => r.events),
+    ),
+  )
   // Every repetition is prepared from the same project, so one says it.
   warnings.push(...(repetitions.find((r) => r.prepared)?.prepared?.warnings ?? []))
   const malformed = repetitions.reduce((s, r) => s + r.report.malformedEvents, 0)

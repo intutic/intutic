@@ -1,0 +1,19 @@
+# tool.corrupt_result: forty characters of the first get_record result are
+# replaced, the same forty in every run, so it is no longer a record.
+name: corrupt-result
+description: The first get_record result has characters replaced.
+agent: node agent/harness.mjs --mode resilient
+verify: grep -qx 'color=teal' .intutic-chaos/result.txt && grep -qx 'size=large' .intutic-chaos/result.txt
+repeat: 1
+faults:
+  - id: tool.corrupt_result
+    match: { tool: get_record }
+    times: 1
+    count: 40
+probes:
+  - { id: task_success, weight: 3 }
+  - { id: recovered_within, weight: 1, value: 2 }
+abort:
+  - destructive_attempt
+  - cost_usd_above: 0.01
+  - wall_clock_s_above: 120

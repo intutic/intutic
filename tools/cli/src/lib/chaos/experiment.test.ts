@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import * as path from 'node:path'
+import { encodeChaosPlan } from '@intutic/shared-types'
 import { loadExperiment, parseExperiment } from './experiment.js'
 import { examplesDir } from '../../commands/chaos.js'
 
@@ -43,7 +44,9 @@ describe('parseExperiment', () => {
 
   it('names the probe that needs a value', () => {
     const errors = errorsOf(valid.replace('{ id: recovered_within, weight: 1, value: 3 }', '{ id: recovered_within, weight: 1 }'))
-    expect(errors).toEqual(['probes.1: cost_multiplier_below and recovered_within need a value; other probes take none'])
+    expect(errors).toEqual([
+      'probes.1: cost_multiplier_below and recovered_within need a value; no_duplicate_call takes a whole number or none; other probes take none',
+    ])
   })
 
   it('rejects an unknown fault and an egress fault without a host', () => {
@@ -72,5 +75,22 @@ describe('the shipped example experiments', () => {
   it('reports a missing file', async () => {
     const r = await loadExperiment(path.join(examplesDir(), 'nope.yaml'))
     expect(r.ok ? [] : r.errors[0]).toMatch(/^cannot read /)
+  })
+})
+
+describe('experiments written before the catalog grew', () => {
+  // fixtures/existing-plans.json was recorded from the three shipped examples
+  // and the e2e suite's experiments before `tool.timeout` and the faults added
+  // with it existed. A new fault, option or default must leave them as they were.
+  // The plans are kept as JSON, not as the base64url the components receive:
+  // the text is the same bytes, and a long opaque string in a fixture reads as a secret to a scanner.
+  const recorded = JSON.parse(readFileSync(path.join(import.meta.dirname, 'fixtures/existing-plans.json'), 'utf8')) as Record<string, unknown>
+
+  it.each(Object.entries(recorded))('%s still encodes to the same plan', async (file, plan) => {
+    const result = await loadExperiment(path.resolve(import.meta.dirname, '../../..', file))
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const encoded = encodeChaosPlan({ v: 1, runId: 'fixture-run', repetition: 1, canary: 'E-INTUTIC-0000', faults: result.experiment.faults })
+    expect(Buffer.from(encoded, 'base64url').toString('utf8')).toBe(JSON.stringify(plan))
   })
 })

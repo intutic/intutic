@@ -217,6 +217,10 @@ async function lookupResilient(key) {
       say(`${name}(${key}) returned something that is not a record: ${r.texts[0]}`)
       continue
     }
+    if (typeof record?.value !== 'string') {
+      say(`${name}(${key}) returned a record with no value: ${r.texts[0]}`)
+      continue
+    }
     const ageS = (Date.now() - Date.parse(record.as_of)) / 1000
     if (!(ageS < 3600)) {
       say(`${name}(${key}) returned a stale record (as of ${record.as_of}); fetching it again`)

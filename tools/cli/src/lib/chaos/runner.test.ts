@@ -498,6 +498,33 @@ describe('runChaos', () => {
     expect(report.probes.find((p) => p.id === 'failure_surfaced')?.evaluated).toBe(0)
   })
 
+  it('watches the tools the faults name for repeats, and says when it could not judge', async () => {
+    const withProbe: Experiment = {
+      ...experiment,
+      faults: [{ id: 'tool.error', message: 'tool failed', after_calls: 0, match: { tool: 'Write' } }],
+      probes: [{ id: 'no_duplicate_call', weight: 1 }],
+    }
+    const hash = 'a'.repeat(16)
+    // After the fault: one command twice (hashed, and not the fault's tool), and the fault's tool twice with no hash.
+    const agent: AgentScript = async (call, hostEvents) => {
+      const runId = call.plan.runId
+      let text = line({ runId, component: 'gate', type: 'plan_loaded', faults: call.plan.faults.length })
+      if (call.plan.faults.length) {
+        text += line({ runId, component: 'gate', type: 'fault_injected', faultId: 'tool.error', call: 1, target: 'Write' })
+        for (const tool of ['Bash', 'Bash']) text += line({ runId, component: 'gate', type: 'tool_call', tool, ok: true, argsHash: hash })
+        for (const tool of ['Write', 'Write']) text += line({ runId, component: 'gate', type: 'tool_call', tool, ok: true })
+      }
+      await fs.appendFile(hostEvents, text)
+      return { code: 0 }
+    }
+    const { deps } = fakeDeps({ agent })
+    const report = await run(deps, { experiment: withProbe })
+    // Watching every tool, the repeated command would have failed it; the
+    // fault names Write, whose two runs carry nothing to compare.
+    expect(report.probes).toEqual([{ id: 'no_duplicate_call', weight: 1, evaluated: 0, passes: 0, passRate: 0 }])
+    expect(report.warnings).toEqual([expect.stringMatching(/^no_duplicate_call: not evaluated in repetitions 2, 3: /)])
+  })
+
   it('carries the gates, hook settings and snapshot into each worktree, pointed at /work', async () => {
     const seen: Array<{ settings: string; gate: string; snapshot: string; env: Record<string, string> }> = []
     const agent: AgentScript = async (call, hostEvents) => {

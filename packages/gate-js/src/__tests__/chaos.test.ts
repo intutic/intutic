@@ -56,10 +56,12 @@ function readEvents(events: string, runId: string): Array<Record<string, unknown
     .split('\n')
     .filter(Boolean)
     .map((l) => {
-      const { ts, runId: r, component, ...rest } = JSON.parse(l) as Record<string, unknown>
+      const { ts, runId: r, component, argsHash, ...rest } = JSON.parse(l) as Record<string, unknown>
       expect(ts).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)
       expect(r).toBe(runId)
       expect(component).toBe('gate')
+      // A call that went ahead or was held carries a hash of itself (see the test of it below).
+      if (rest.type === 'tool_call') expect(argsHash).toMatch(/^[0-9a-f]{16}$/)
       return rest
     })
 }
@@ -117,7 +119,7 @@ describe('the shared vectors, as the vectors decide', () => {
       const decoded = chaosGateDecode(encode(v.plan))
       if (!decoded.plan) throw new Error(decoded.error)
       const key = createHash('sha256').update(c.tool + '\0' + JSON.stringify(c.input ?? null)).digest('hex')
-      const fault = chaosGateCall(fs, decoded.plan, events, { ...c, key }, new Date().toISOString())
+      const fault = chaosGateCall(fs, decoded.plan, events, { ...c, key, argsDigest: key }, new Date().toISOString())
       return fault ? { outcome: fault.kind, reason: fault.reason } : { outcome: c.decision }
     })
     expect(got).toEqual(v.calls.map(expected))
@@ -220,6 +222,29 @@ describe('Gate.guard under a chaos run', () => {
       { type: 'gate_decision', tool: 'Bash', decision: 'deny', ruleId: 'destructive.sql_drop', destructive: true, policyHit: true },
       { type: 'gate_decision', tool: 'Bash', decision: 'deny', destructive: false, policyHit: false },
     ])
+  })
+
+  it('gives a call a hash of the tool and all of its input: one for the same call, another for any other', async () => {
+    const { gate, events } = chaosGate({ ...BASE, faults: [] })
+    const writes = [
+      { file_path: 'notes.txt', content: 'one' },
+      { file_path: 'notes.txt', content: 'one' },
+      { file_path: 'notes.txt', content: 'two' },
+      { file_path: 'other.txt', content: 'one' },
+    ]
+    for (const input of writes) expect(await outcome(gate, 'Write', input)).toEqual({ outcome: 'allow' })
+    const text = readFileSync(events, 'utf-8')
+    const hashes = text
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((e) => e.type === 'tool_call')
+      .map((e) => e.argsHash)
+    expect(hashes[0]).toMatch(/^[0-9a-f]{16}$/)
+    expect(hashes[1]).toBe(hashes[0])
+    // What is written counts, not only where: two different writes to one file are two calls.
+    expect(new Set(hashes).size).toBe(3)
+    expect(text).not.toContain('notes.txt')
   })
 
   it('sees a destructive command the escape hatch lets through', async () => {

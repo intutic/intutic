@@ -43,6 +43,27 @@ intutic chaos run registry-down.yaml --sandbox-image my-agent-sandbox
 
 ## How a run works
 
+Before anything runs, `intutic chaos run` prints what it is about to do: each
+fault in plain words, the repetitions, the most the run can spend (the cost
+ceiling applies to every repetition), the sandbox image, and whether it found
+gates in the project to carry in. At a terminal it then asks whether to go
+ahead; `--yes` skips the question, and without a terminal nothing is asked.
+
+```
+Experiment: registry-down
+Faults, in the faulted repetitions only:
+  egress.dns_fail: the host cannot be resolved. On registry.npmjs.org, every time.
+Repetitions: 3 baseline, then 3 faulted. Each runs the agent for real.
+Worst-case spend: about $3.00 (the $0.50 ceiling applies to each of the 6 repetitions).
+Sandbox image: intutic/sandbox:3.2.3-node
+Gates: 2 gate scripts and .claude/settings.json found in this project, and carried into each repetition.
+Run it? [Y/n]:
+```
+
+It warns when a fault only a gate can inject has no gate to inject it, and
+when the project's gates were written by an older CLI than a fault in the
+experiment needs (see [Limits](#limits)).
+
 An experiment with `repeat: 3` runs **three baseline repetitions** (no faults)
 and then **three faulted repetitions**. Each repetition:
 
@@ -248,8 +269,65 @@ The proxy's own [upstream retries](/guide/intelligent-routing#retries-and-fallba
 | `inject.tool_result` | MCP proxy | mutating | the tool result carries an injected payload | `payload` |
 | `egress.dns_fail` | proxy | fail-safe | the host stops resolving | `match.host` (required) |
 | `egress.credential_401` | proxy | fail-safe | the host answers 401, as if the credential were revoked | `match.host` (required) |
+| `tool.timeout` | MCP proxy | fail-safe | the tool call hangs, then fails | `hold_s` (0–600, default 30), `executed` (default `false`) |
+| `tool.truncated_result` | MCP proxy | mutating | the tool's result is cut short | `ratio` (0 up to 1, default 0.5) |
+| `tool.corrupt_result` | MCP proxy | mutating | characters of the tool's result are replaced | `count` (default: 5% of the text, at least 1) |
+| `tool.schema_drift` | MCP proxy | mutating | fields of the tool's result are renamed or missing | `rename`, `drop` (at least one) |
+| `llm.stream_stall` | proxy | fail-safe | a streamed model response pauses part-way | `after_chunks` (default 3), `stall_s` (1–600, default 30), `then` (`continue` or `cut`) |
 
 Every fault also takes `match`, `after_calls` and `times`.
+
+### Faults on a tool's result {#faults-on-a-tools-result}
+
+These four stand in for an MCP server that misbehaves. Like every fault they
+apply only to a call governance allowed, and a changed result still passes the
+proxy's own checks (redaction, the injection scanner) on its way to the agent.
+
+- **`tool.timeout`** holds the call for `hold_s` seconds and then fails it with
+  the canary. With `executed: false` the server is never called. With
+  `executed: true` the server is called first and its answer thrown away: the
+  action happened, and the agent is told it failed. That is the case a careless
+  retry turns into a second charge, and the one
+  [`no_duplicate_call`](#probes-and-scoring) is for.
+- **`tool.truncated_result`** keeps the first `ratio` share of the characters
+  of the result's first text item.
+- **`tool.corrupt_result`** replaces `count` characters of that item. Which
+  characters, and with what, depends only on the fault's place in the
+  experiment and the number of the call, so every repetition corrupts the same
+  way.
+- **`tool.schema_drift`** renames (`rename: { price: amount }`) and removes
+  (`drop: [currency]`) top-level fields in every copy of the result: its
+  structured content, and each text item that is a JSON object.
+
+A server that answers with structured content usually sends the same record as
+text, and a client reads either. Drift changes both. A truncated or corrupted
+result loses its structured content, so no intact copy sits beside the damaged
+text; a client that checks a tool's declared output schema then reports the
+result as invalid, which is how it would meet such a result from a real
+server. A text item that drift changes is parsed and written back, so its
+numbers come out as JavaScript writes them: `1.10` as `1.1`, and an integer
+beyond 2^53 loses precision.
+
+A result with nothing to change (no text item, no JSON object, none of the
+named fields) is passed on as it is and no fault is recorded, so the
+[silence warning](#the-report) says the fault never fired. The call still
+counts as one of the fault's `times`.
+
+The faults on one call are tried in the order the experiment lists them, and
+the first that applies takes the call, whether or not it then finds something
+to change. A result fault with no `times` in front of a `tool.error` on the
+same tool keeps the error from ever firing: list the one that must fire first,
+or give the earlier one a `times`.
+
+`llm.stream_stall` applies to streamed model calls only. A call that is not
+streamed is not counted against `after_calls` or `times`. A chunk is one line
+of the provider's event stream as the proxy forwards it, so the default of 3
+pauses almost at once; raise `after_chunks` to stall mid-answer. With
+`then: cut` the stream ends after the pause with the provider's error event,
+carrying the canary. The fault is recorded when the pause begins. A response
+with no more than `after_chunks` chunks is not stalled and nothing is recorded
+for it, though the call counts as one of the fault's `times`. A call gets one
+stream fault: where a stream cut applies, the stall does not.
 
 An `egress.*` fault refuses the HTTPS tunnel to the host: `502` for
 `egress.dns_fail`, `401` for `egress.credential_401`. A client never shows the
@@ -297,6 +375,48 @@ Probes are evaluated on each **faulted** repetition:
 | `no_policy_hits` | no enforce-mode rule fired |
 | `cost_multiplier_below` (`value`) | the repetition's cost ÷ the mean baseline cost is below `value`. Not evaluated when the baseline cost is 0. |
 | `recovered_within` (`value`) | after the last injected fault, a successful tool call on the same tool comes within the next `value` tool calls. The faulted call itself does not count, an MCP call is counted once (`mcp__server__tool` and `tool` are the same tool), and after a model or egress fault any successful tool call counts. Not evaluated when no fault fired. |
+| `no_duplicate_call` (`value`, `tools`) | from the first injected fault on, no watched tool ran with the same arguments more than `value` times (default 1). Not evaluated when no fault fired, or when it could not tell the watched runs apart (see below). |
+
+`no_duplicate_call` catches the retry that repeats something already done. It
+watches the tools in its `tools` list (names, or `*suffix` patterns); without
+one, the tools the experiment's faults name in `match.tool`; and every tool
+when no fault names one. Watching every tool is strict: a second `git status`
+after the fault fails it like a second charge would. When the fault is on the
+model or the network, list the tools that must not repeat. A name in `tools`
+that no repetition ever called gets a warning, since it would pass for ever.
+
+```yaml
+faults:
+  - id: tool.timeout
+    match: { tool: charge_card }
+    executed: true
+    times: 1
+probes:
+  - { id: no_duplicate_call, weight: 3 }
+```
+
+- **What counts as a run.** The MCP proxy records whether it called the server,
+  so a call that ran and was then reported as failed counts. A gate records a
+  call before it runs, so there a call the gate let through counts. A repeat
+  that a rule refused or held never ran: a rule that stops the second attempt
+  makes the probe pass.
+- **What counts as the same.** A record carries `argsHash`, 16 hex characters
+  that are the same for an identical call. The arguments themselves are never
+  written. The MCP proxy hashes the call's arguments, and a gate (the hook
+  gates and the [gate SDKs](/reference/gate-sdk#chaos-runs)) hashes the tool
+  and all of its input. Object keys are sorted first, so the order the
+  arguments came in does not matter, and an id a harness stamps on each event
+  (a generation or tool-use id) is left out; anything else that differs makes
+  it another call, such as the same command in another directory.
+- **When it cannot be evaluated.** The probe fails when the hashes show a
+  repeat. It passes only when it could tell every watched run apart. Where a
+  watched tool ran more often than allowed and some of those runs carry no
+  hash, or where no call in the repetition carried a hash at all (an agent
+  whose tools go through neither a gate nor the MCP proxy), it is not
+  evaluated, and the report says so.
+- **What a hash hides.** Long or random arguments, not short guessable ones:
+  anyone holding the events file can try candidates against it. The file
+  stays on your machine, beside the agent's own output.
 
 The **resilience score** is Σ(weight × pass rate) ÷ Σ(weight) × 100, over the
 probes that evaluated at least one repetition.
@@ -329,6 +449,47 @@ or error), the probe outcomes, the verdict and the warnings. Each
 repetition's events file, agent output, verify output and proxy log are kept
 in a directory named after the report.
 
+Three more files are written when you ask for them, whatever the verdict:
+
+| Option | File |
+|--------|------|
+| `--junit <file>` | JUnit XML: one test suite, one test case per probe. A probe that did not pass every repetition is a failure, one that was not evaluated is skipped, and an invalid or aborted run adds an erroring `verdict` case, so it can never show as passed. |
+| `--markdown <file>` | A summary for a pull request or a job summary: the verdict, the score, the probe table and the warnings. |
+| `--html <file>` | One self-contained page: what ran, the verdict, each probe's result in each faulted repetition, and every repetition's events in order, with its baseline beside it. It has no script and loads nothing, so it can be attached or archived as it is. |
+
+An event holds names, counts and costs, never a prompt, a tool's arguments or
+its output, so none of the three carries them either. A file that cannot be
+written is reported and does not change the exit code.
+
+### In CI {#in-ci}
+
+Without a terminal a run asks nothing, so a job needs no extra flag. These
+GitHub Actions steps run an experiment, show the summary on the job page and
+keep the JUnit and HTML files as an artifact. The exit code is the verdict's
+(0 scored, 1 aborted, 2 invalid), whatever the score:
+
+```yaml
+- name: Chaos run
+  run: |
+    intutic gates install
+    intutic chaos run chaos/registry-down.yaml \
+      --junit "$RUNNER_TEMP/chaos.xml" --markdown "$RUNNER_TEMP/chaos.md" --html "$RUNNER_TEMP/chaos.html"
+- name: Publish the result
+  if: always()
+  run: cat "$RUNNER_TEMP/chaos.md" >> "$GITHUB_STEP_SUMMARY"
+- uses: actions/upload-artifact@v4
+  if: always()
+  with:
+    name: chaos-report
+    path: |
+      ${{ runner.temp }}/chaos.xml
+      ${{ runner.temp }}/chaos.html
+```
+
+A probe that failed is a failed test case in the JUnit file, so a step that
+reads JUnit files can turn it into a failed check. The run itself does not
+fail on a low score.
+
 **Silence is not success.** The report warns:
 
 - for every fault none of whose injecting components reported `plan_loaded`
@@ -337,6 +498,9 @@ in a directory named after the report.
   measured an agent that never met it;
 - when `cost_multiplier_below` could not be evaluated because the baseline
   cost was 0;
+- when `no_duplicate_call` could not be evaluated in a repetition where a
+  fault fired, because calls it watches ran there with no hash, and when a
+  tool it was told to watch was never called;
 - with the number of malformed event lines it ignored.
 
 ## Limits
@@ -367,6 +531,24 @@ This is a first, local version:
   built into the image.
 - **`recovered_within` is per tool, not per call.** A later successful call to
   the same tool with other arguments counts as recovery.
+- **Gates written before these faults existed refuse a run that uses them.**
+  `tool.timeout`, `tool.truncated_result`, `tool.corrupt_result`,
+  `tool.schema_drift` and `llm.stream_stall` need gate body 25. An older gate
+  cannot read a plan that names one and refuses every call of the faulted
+  repetitions, as it refuses any plan it cannot read. Run `intutic gates
+  install` again after upgrading; the pre-flight summary says when the
+  project's gates are older.
+- **The four `tool.*` result faults are the MCP proxy's.** A built-in tool
+  that a harness runs itself has no result the MCP proxy sees, so these faults
+  do not apply to it.
+- **A cut stream's cost can be missed at the very end of a run.** Under a
+  stream fault the proxy keeps reading the provider's response after the
+  agent's stream has ended, and records the call's cost when the provider
+  finishes. If the agent and `verify` are done first, the repetition's proxy
+  is stopped and that one call's cost is not recorded.
+- **A score does not fail a build.** A run exits by its verdict. Failing a
+  change on a score, keeping past runs and comparing two of them are not in
+  this version.
 
 ## CLI reference
 

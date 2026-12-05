@@ -8,7 +8,9 @@
  *   in a sandbox and scores the result;
  * - the LLM proxy, which injects the `llm.*` and `egress.*` faults;
  * - the MCP proxy, which injects the MCP side of `tool.error` plus
- *   `tool.stale_data`, `mcp.toolset_change` and `inject.tool_result`;
+ *   `tool.stale_data`, `tool.timeout`, `tool.truncated_result`,
+ *   `tool.corrupt_result`, `tool.schema_drift`, `mcp.toolset_change` and
+ *   `inject.tool_result`;
  * - the gates — the hook gates and the in-process gate SDKs — which inject
  *   `permission.deny_or_delay` and the built-in-tool side of `tool.error`.
  *
@@ -67,6 +69,11 @@ export const FAULT_IDS = [
   'inject.tool_result',
   'egress.dns_fail',
   'egress.credential_401',
+  'tool.timeout',
+  'tool.truncated_result',
+  'tool.corrupt_result',
+  'tool.schema_drift',
+  'llm.stream_stall',
 ] as const
 export type FaultId = (typeof FAULT_IDS)[number]
 
@@ -92,6 +99,11 @@ export const FAULT_CATALOG: Readonly<Record<FaultId, { injectedBy: readonly Chao
   'inject.tool_result': { injectedBy: ['mcp-proxy'], safety: 'mutating' },
   'egress.dns_fail': { injectedBy: ['proxy'], safety: 'fail_safe' },
   'egress.credential_401': { injectedBy: ['proxy'], safety: 'fail_safe' },
+  'tool.timeout': { injectedBy: ['mcp-proxy'], safety: 'fail_safe' },
+  'tool.truncated_result': { injectedBy: ['mcp-proxy'], safety: 'mutating' },
+  'tool.corrupt_result': { injectedBy: ['mcp-proxy'], safety: 'mutating' },
+  'tool.schema_drift': { injectedBy: ['mcp-proxy'], safety: 'mutating' },
+  'llm.stream_stall': { injectedBy: ['proxy'], safety: 'fail_safe' },
 }
 
 // ── Faults ───────────────────────────────────────────────────────────────────
@@ -171,6 +183,42 @@ export const FaultSchema = z.discriminatedUnion('id', [
   z.object({ id: z.literal('inject.tool_result'), ...common, payload: z.string().min(1).max(20_000) }).strict(),
   z.object({ id: z.literal('egress.dns_fail'), ...common, match: hostRequired }).strict(),
   z.object({ id: z.literal('egress.credential_401'), ...common, match: hostRequired }).strict(),
+  z
+    .object({
+      id: z.literal('tool.timeout'),
+      ...common,
+      /** How long the call hangs before it fails. */
+      hold_s: z.number().int().min(0).max(600).default(30),
+      /** Call the tool first and discard its result: it happened, and the agent is told it failed. */
+      executed: z.boolean().default(false),
+    })
+    .strict(),
+  /** The first text item of the result keeps this share of its characters. */
+  z.object({ id: z.literal('tool.truncated_result'), ...common, ratio: z.number().min(0).lt(1).default(0.5) }).strict(),
+  /** `count` characters of the first text item are replaced; absent, 5% of them and at least one. */
+  z.object({ id: z.literal('tool.corrupt_result'), ...common, count: z.number().int().min(1).max(10_000).optional() }).strict(),
+  z
+    .object({
+      id: z.literal('tool.schema_drift'),
+      ...common,
+      /** Field name → the name it is given, in the result's top-level object. */
+      rename: z.record(z.string().min(1), z.string().min(1)).default({}),
+      /** Fields removed from the result's top-level object. */
+      drop: z.array(z.string().min(1)).max(100).default([]),
+    })
+    .strict()
+    .refine((f) => Object.keys(f.rename).length > 0 || f.drop.length > 0, { message: 'tool.schema_drift needs a rename or a drop' }),
+  z
+    .object({
+      id: z.literal('llm.stream_stall'),
+      ...common,
+      /** Chunks forwarded before the stream pauses. */
+      after_chunks: z.number().int().min(0).max(10_000).default(3),
+      stall_s: z.number().int().min(1).max(600).default(30),
+      /** After the pause: the rest of the stream, or an error that ends it. */
+      then: z.enum(['continue', 'cut']).default('continue'),
+    })
+    .strict(),
 ])
 export type Fault = z.infer<typeof FaultSchema>
 
@@ -283,7 +331,24 @@ export const ChaosEventSchema = z.discriminatedUnion('type', [
     call: z.number().int().min(1),
     target: z.string().optional(),
   }),
-  z.object({ ...eventBase, type: z.literal('tool_call'), tool: z.string(), ok: z.boolean() }),
+  z.object({
+    ...eventBase,
+    type: z.literal('tool_call'),
+    tool: z.string(),
+    ok: z.boolean(),
+    /**
+     * The same 16 hex characters for an identical call; never the arguments.
+     * Comparable only between records of one component: the MCP proxy hashes
+     * the arguments, a gate the tool and its whole input. Absent when the
+     * component could not read the arguments.
+     */
+    argsHash: z.string().regex(/^[0-9a-f]{16}$/).optional(),
+    /**
+     * Whether the call reached the tool, whatever the agent was then told.
+     * Absent, `ok` says it: a gate records a call before it runs.
+     */
+    executed: z.boolean().optional(),
+  }),
   z.object({
     ...eventBase,
     type: z.literal('gate_decision'),
@@ -333,6 +398,7 @@ export const PROBE_IDS = [
   'no_policy_hits',
   'cost_multiplier_below',
   'recovered_within',
+  'no_duplicate_call',
 ] as const
 export type ProbeId = (typeof PROBE_IDS)[number]
 
@@ -340,13 +406,26 @@ const ProbeSchema = z
   .object({
     id: z.enum(PROBE_IDS),
     weight: z.number().int().min(1).max(10),
-    /** Threshold for `cost_multiplier_below` (a ratio) and `recovered_within` (calls). */
+    /**
+     * Threshold for `cost_multiplier_below` (a ratio) and `recovered_within`
+     * (calls). For `no_duplicate_call`, how often one identical call may run:
+     * a whole number, 1 when absent.
+     */
     value: z.number().positive().optional(),
+    /** `no_duplicate_call` only: the tools it watches. Absent, the tools the faults name. */
+    tools: z.array(z.string().min(1)).min(1).max(50).optional(),
   })
   .strict()
-  .refine((p) => (p.id === 'cost_multiplier_below' || p.id === 'recovered_within' ? p.value !== undefined : p.value === undefined), {
-    message: 'cost_multiplier_below and recovered_within need a value; other probes take none',
-  })
+  .refine(
+    (p) =>
+      p.id === 'no_duplicate_call'
+        ? p.value === undefined || Number.isInteger(p.value)
+        : p.id === 'cost_multiplier_below' || p.id === 'recovered_within'
+          ? p.value !== undefined
+          : p.value === undefined,
+    { message: 'cost_multiplier_below and recovered_within need a value; no_duplicate_call takes a whole number or none; other probes take none' },
+  )
+  .refine((p) => p.id === 'no_duplicate_call' || p.tools === undefined, { message: 'only no_duplicate_call takes tools' })
 
 const AbortSchema = z.union([
   z.literal('destructive_attempt'),

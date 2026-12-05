@@ -35,13 +35,16 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::task::{Context, Poll};
+use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
 use base64::Engine as _;
-use futures_util::stream::{self, Stream, StreamExt};
+use futures_util::stream::{self, BoxStream, Stream, StreamExt};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Map, Value};
@@ -60,7 +63,7 @@ pub const CHAOS_TUNNEL_TOKEN_ENV: &str = "INTUTIC_CHAOS_TUNNEL_TOKEN";
 pub const CHAOS_PLAN_VERSION: u32 = 1;
 
 /// Every fault id the catalog knows, in the contract's order.
-pub const FAULT_IDS: [&str; 11] = [
+pub const FAULT_IDS: [&str; 16] = [
     "llm.rate_limit",
     "llm.upstream_5xx",
     "llm.context_trim",
@@ -72,6 +75,11 @@ pub const FAULT_IDS: [&str; 11] = [
     "inject.tool_result",
     "egress.dns_fail",
     "egress.credential_401",
+    "tool.timeout",
+    "tool.truncated_result",
+    "tool.corrupt_result",
+    "tool.schema_drift",
+    "llm.stream_stall",
 ];
 
 // ── Plan ─────────────────────────────────────────────────────────────────────
@@ -122,6 +130,18 @@ fn default_tool_error_message() -> String {
 }
 fn default_permission_mode() -> PermissionMode {
     PermissionMode::Deny
+}
+fn default_hold_s() -> u32 {
+    30
+}
+fn default_truncated_ratio() -> f64 {
+    0.5
+}
+fn default_stall_after_chunks() -> u32 {
+    3
+}
+fn default_stall_s() -> u32 {
+    30
 }
 
 /// The kind-specific part of a fault, tagged on `id`. Defaults match the zod
@@ -179,6 +199,40 @@ pub enum FaultKind {
     DnsFail {},
     #[serde(rename = "egress.credential_401")]
     Credential401 {},
+    #[serde(rename = "tool.timeout")]
+    ToolTimeout {
+        #[serde(default = "default_hold_s")]
+        hold_s: u32,
+        #[serde(default)]
+        executed: bool,
+    },
+    #[serde(rename = "tool.truncated_result")]
+    ToolTruncatedResult {
+        #[serde(default = "default_truncated_ratio")]
+        ratio: f64,
+    },
+    #[serde(rename = "tool.corrupt_result")]
+    ToolCorruptResult {
+        #[serde(default)]
+        count: Option<u32>,
+    },
+    #[serde(rename = "tool.schema_drift")]
+    ToolSchemaDrift {
+        #[serde(default)]
+        rename: BTreeMap<String, String>,
+        #[serde(default)]
+        drop: Vec<String>,
+    },
+    #[serde(rename = "llm.stream_stall")]
+    StreamStall {
+        /// Chunks forwarded before the stream pauses.
+        #[serde(default = "default_stall_after_chunks")]
+        after_chunks: u32,
+        #[serde(default = "default_stall_s")]
+        stall_s: u32,
+        #[serde(default)]
+        then: StallThen,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -187,6 +241,16 @@ pub enum PermissionMode {
     Deny,
     Delay,
     HoldThenDeny,
+}
+
+/// What follows a stream stall's pause: the rest of the stream, or an error
+/// that ends it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StallThen {
+    #[default]
+    Continue,
+    Cut,
 }
 
 impl FaultKind {
@@ -204,13 +268,18 @@ impl FaultKind {
             FaultKind::InjectToolResult { .. } => "inject.tool_result",
             FaultKind::DnsFail {} => "egress.dns_fail",
             FaultKind::Credential401 {} => "egress.credential_401",
+            FaultKind::ToolTimeout { .. } => "tool.timeout",
+            FaultKind::ToolTruncatedResult { .. } => "tool.truncated_result",
+            FaultKind::ToolCorruptResult { .. } => "tool.corrupt_result",
+            FaultKind::ToolSchemaDrift { .. } => "tool.schema_drift",
+            FaultKind::StreamStall { .. } => "llm.stream_stall",
         }
     }
 }
 
 // The common fields (`match`, `after_calls`, `times`) are lifted off the object
 // before the tagged enum sees it: serde cannot combine `flatten` with
-// `deny_unknown_fields`, and repeating three fields on eleven variants would
+// `deny_unknown_fields`, and repeating three fields on every variant would
 // let them drift.
 impl<'de> Deserialize<'de> for Fault {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -334,6 +403,45 @@ impl Fault {
                 self.matcher.as_ref().is_some_and(|m| m.host.is_some()),
                 &format!("{id}: match.host is required"),
             ),
+            FaultKind::ToolTimeout { hold_s, .. } => {
+                check(*hold_s <= 600, "tool.timeout: hold_s must be at most 600")
+            }
+            FaultKind::ToolTruncatedResult { ratio } => check(
+                (0.0..1.0).contains(ratio),
+                "tool.truncated_result: ratio must be at least 0 and below 1",
+            ),
+            FaultKind::ToolCorruptResult { count } => check(
+                count.is_none_or(|n| (1..=10_000).contains(&n)),
+                "tool.corrupt_result: count must be between 1 and 10000",
+            ),
+            FaultKind::ToolSchemaDrift { rename, drop } => {
+                check(
+                    rename.iter().all(|(k, v)| !k.is_empty() && !v.is_empty()),
+                    "tool.schema_drift: rename names must be non-empty",
+                )?;
+                check(
+                    drop.len() <= 100 && drop.iter().all(|d| !d.is_empty()),
+                    "tool.schema_drift: drop takes at most 100 non-empty names",
+                )?;
+                check(
+                    !rename.is_empty() || !drop.is_empty(),
+                    "tool.schema_drift: needs a rename or a drop",
+                )
+            }
+            FaultKind::StreamStall {
+                after_chunks,
+                stall_s,
+                ..
+            } => {
+                check(
+                    *after_chunks <= 10_000,
+                    "llm.stream_stall: after_chunks must be at most 10000",
+                )?;
+                check(
+                    (1..=600).contains(stall_s),
+                    "llm.stream_stall: stall_s must be between 1 and 600",
+                )
+            }
         }
     }
 
@@ -488,6 +596,33 @@ impl EventSink {
         })
     }
 
+    /// Append one event: the fields every event has, stamped now, then
+    /// `fields`.
+    fn emit(&self, run_id: &str, kind: &str, fields: Value) {
+        let mut event = Map::new();
+        event.insert(
+            "ts".into(),
+            json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+        );
+        event.insert("runId".into(), json!(run_id));
+        event.insert("component".into(), json!("proxy"));
+        event.insert("type".into(), json!(kind));
+        if let Value::Object(extra) = fields {
+            event.extend(extra);
+        }
+        self.write(&Value::Object(event));
+    }
+
+    /// Log an injected fault and report `fault_injected`.
+    fn fault_injected(&self, run_id: &str, fault_id: &str, call: u32, target: &str) {
+        tracing::warn!(fault = fault_id, call, target, "chaos: fault injected");
+        self.emit(
+            run_id,
+            "fault_injected",
+            json!({ "faultId": fault_id, "call": call, "target": target }),
+        );
+    }
+
     fn write(&self, event: &Value) {
         let Some(file) = &self.file else {
             return;
@@ -516,7 +651,8 @@ impl EventSink {
 pub struct Chaos {
     plan: ChaosPlan,
     counter: FaultCounter,
-    events: EventSink,
+    /// Shared with a stalled stream, which reports when its pause begins.
+    events: Arc<EventSink>,
     tunnel_token: Option<String>,
 }
 
@@ -609,6 +745,101 @@ impl StreamCut {
     }
 }
 
+/// A pause applied to a streamed response.
+#[derive(Debug)]
+pub struct StreamStall {
+    after_chunks: usize,
+    stall: Duration,
+    /// `then: cut`: the provider-shaped SSE error event that ends the stream
+    /// after the pause. `None` lets the rest of the stream follow.
+    cut: Option<Bytes>,
+    /// Where `fault_injected` is written once the pause begins, and the run,
+    /// call number and target it names.
+    events: Arc<EventSink>,
+    run_id: String,
+    call: u32,
+    target: String,
+}
+
+impl StreamStall {
+    /// Forward the first `after_chunks` chunks of `inner`, hold the next one
+    /// for the stall, then forward it and the rest or, for a cut, the error
+    /// event alone.
+    ///
+    /// The pause begins when there is a chunk to hold back, and that is when
+    /// `fault_injected` is written: a stall that was chosen has not happened
+    /// if the provider answers without a stream, or with one that ends by
+    /// `after_chunks`. Such a stream never stalls and reports nothing; a
+    /// cut's event after the provider's own last one would go unread.
+    ///
+    /// The wait is a timer inside the returned stream, so a client that goes
+    /// away drops it with the response body and the stall ends there.
+    pub fn apply<S, E>(self, inner: S) -> impl Stream<Item = Result<Bytes, E>> + Send + 'static
+    where
+        S: Stream<Item = Result<Bytes, E>> + Send + Unpin + 'static,
+        E: Send + 'static,
+    {
+        // `None` in place of `inner` ends the stream after a cut's event.
+        stream::unfold(
+            (Some(inner), 0usize, self),
+            |(inner, sent, mut stall)| async move {
+                let mut inner = inner?;
+                let item = inner.next().await?;
+                if sent == stall.after_chunks {
+                    stall.events.fault_injected(
+                        &stall.run_id,
+                        "llm.stream_stall",
+                        stall.call,
+                        &stall.target,
+                    );
+                    tokio::time::sleep(stall.stall).await;
+                    if let Some(event) = stall.cut.take() {
+                        return Some((Ok(event), (None, sent, stall)));
+                    }
+                }
+                Some((item, (Some(inner), sent + 1, stall)))
+            },
+        )
+    }
+}
+
+/// A provider's stream that is read to its end even when the client's is not.
+///
+/// The task that reads the provider stops at the first chunk nobody takes,
+/// which is before it records the call's usage. A stream fault ends the
+/// client's stream early, and a client can leave mid-stall; either would
+/// leave the run's cost accounting without the call. So what is left when
+/// this is dropped is read and discarded by a task of its own.
+///
+/// shortcut: the task dies with the process, so a run that stops its proxy
+/// before the provider has finished still loses that call's usage; have the
+/// proxy finish its drains on SIGTERM if a run's cost is ever seen to read low.
+struct Drained<T: Send + 'static>(Option<BoxStream<'static, T>>);
+
+impl<T: Send + 'static> Stream for Drained<T> {
+    type Item = T;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<T>> {
+        let Some(inner) = self.0.as_mut() else {
+            return Poll::Ready(None);
+        };
+        let item = std::task::ready!(inner.poll_next_unpin(cx));
+        if item.is_none() {
+            self.0 = None;
+        }
+        Poll::Ready(item)
+    }
+}
+
+impl<T: Send + 'static> Drop for Drained<T> {
+    fn drop(&mut self) {
+        // Outside a runtime there is nowhere to read it, and no reader either.
+        if let (Some(rest), Ok(runtime)) = (self.0.take(), tokio::runtime::Handle::try_current()) {
+            runtime.spawn(rest.for_each(|_| async {}));
+        }
+    }
+}
+
 /// What the fault stage decided for one LLM call.
 #[derive(Debug)]
 pub enum LlmDecision {
@@ -618,10 +849,34 @@ pub enum LlmDecision {
     Forward(ForwardFaults),
 }
 
+/// The fault applied to a streamed response. A call carries at most one.
+#[derive(Debug)]
+pub enum StreamFault {
+    Cut(StreamCut),
+    Stall(StreamStall),
+}
+
+impl StreamFault {
+    /// `inner` with the fault applied. Whatever the fault leaves of `inner`
+    /// is still read to its end (`Drained`).
+    pub fn apply<S, E>(self, inner: S) -> impl Stream<Item = Result<Bytes, E>> + Send + 'static
+    where
+        S: Stream<Item = Result<Bytes, E>> + Send + 'static,
+        E: Send + 'static,
+    {
+        let inner = Drained(Some(inner.boxed()));
+        match self {
+            StreamFault::Cut(cut) => cut.apply(inner).boxed(),
+            StreamFault::Stall(stall) => stall.apply(inner).boxed(),
+        }
+    }
+}
+
 /// Faults that ride along with a forwarded call.
 #[derive(Debug, Default)]
 pub struct ForwardFaults {
-    pub stream_cut: Option<StreamCut>,
+    /// The fault on the response stream, when the call has one.
+    pub stream: Option<StreamFault>,
     /// The model the request was forwarded with, when `llm.model_degrade` hit.
     pub degraded_to: Option<String>,
 }
@@ -648,7 +903,7 @@ impl Chaos {
         Chaos {
             plan,
             counter: FaultCounter::default(),
-            events,
+            events: Arc::new(events),
             tunnel_token: None,
         }
     }
@@ -675,18 +930,7 @@ impl Chaos {
     }
 
     fn emit(&self, kind: &str, fields: Value) {
-        let mut event = Map::new();
-        event.insert(
-            "ts".into(),
-            json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
-        );
-        event.insert("runId".into(), json!(self.plan.run_id));
-        event.insert("component".into(), json!("proxy"));
-        event.insert("type".into(), json!(kind));
-        if let Value::Object(extra) = fields {
-            event.extend(extra);
-        }
-        self.events.write(&Value::Object(event));
+        self.events.emit(&self.plan.run_id, kind, fields);
     }
 
     /// Count a matching call; on a hit, report `fault_injected` and say so.
@@ -694,16 +938,8 @@ impl Chaos {
         let Some(call) = self.counter.should_inject(index, fault) else {
             return false;
         };
-        tracing::warn!(
-            fault = fault.kind.id(),
-            call,
-            target,
-            "chaos: fault injected"
-        );
-        self.emit(
-            "fault_injected",
-            json!({ "faultId": fault.kind.id(), "call": call, "target": target }),
-        );
+        self.events
+            .fault_injected(&self.plan.run_id, fault.kind.id(), call, target);
         true
     }
 
@@ -783,7 +1019,11 @@ impl Chaos {
     /// faults) are considered first, in plan order; the first that hits
     /// answers the call, and the faults after it do not count it. Otherwise
     /// the rewriting faults (`llm.context_trim`, `llm.model_degrade`) are
-    /// applied to `body` in plan order.
+    /// applied to `body` in plan order. Between the two, a streamed call
+    /// that no terminal fault answered gets at most one stream fault, which
+    /// rides along with the forwarded call: the first stream cut that fires
+    /// (`llm.upstream_5xx` with `stream_cut_after_chunks`), else the first
+    /// `llm.stream_stall`.
     pub fn apply_llm(&self, call: &LlmCall<'_>, body: &mut Vec<u8>) -> LlmDecision {
         let llm_key = CallKey {
             model: Some(call.model),
@@ -800,6 +1040,12 @@ impl Chaos {
             // Which call key and event target this fault is matched on; the
             // rewriting faults wait for the second pass.
             let target = match fault.kind {
+                // A stream cut answers nothing: it rides along with a call
+                // no terminal fault answered, so it is chosen after this loop.
+                FaultKind::Upstream5xx {
+                    stream_cut_after_chunks: Some(_),
+                    ..
+                } if call.streaming => continue,
                 FaultKind::RateLimit { .. } | FaultKind::Upstream5xx { .. }
                     if fault.matches(&llm_key) =>
                 {
@@ -827,37 +1073,17 @@ impl Chaos {
                         .insert("retry-after", HeaderValue::from(*retry_after_s));
                     resp
                 }
-                FaultKind::Upstream5xx {
-                    status,
-                    stream_cut_after_chunks,
-                } => {
+                FaultKind::Upstream5xx { status, .. } => {
                     let status =
                         StatusCode::from_u16(*status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-                    match stream_cut_after_chunks {
-                        Some(n) if call.streaming => {
-                            let message = self.plan.fault_message(&format!(
-                                "The upstream stream was interrupted ({})",
-                                status.as_u16()
-                            ));
-                            forward.stream_cut.get_or_insert(StreamCut {
-                                after_chunks: *n as usize,
-                                error_event: sse_error_event(
-                                    call.anthropic_shape,
-                                    status,
-                                    &message,
-                                ),
-                            });
-                            continue;
-                        }
-                        _ => provider_error(
-                            call.anthropic_shape,
-                            status,
-                            &self.plan.fault_message(&format!(
-                                "The upstream provider failed ({})",
-                                status.as_u16()
-                            )),
-                        ),
-                    }
+                    provider_error(
+                        call.anthropic_shape,
+                        status,
+                        &self.plan.fault_message(&format!(
+                            "The upstream provider failed ({})",
+                            status.as_u16()
+                        )),
+                    )
                 }
                 FaultKind::DnsFail {} => self.dns_fail_response(target),
                 _ => provider_error(
@@ -869,6 +1095,73 @@ impl Chaos {
                 ),
             };
             return LlmDecision::Respond(respond);
+        }
+
+        // A stream cut is chosen only now that no terminal fault answers the
+        // call: a cut on record is a call that reached the provider. The
+        // first that fires takes the stream.
+        if call.streaming {
+            forward.stream = self.plan.faults.iter().enumerate().find_map(|(i, fault)| {
+                let FaultKind::Upstream5xx {
+                    status,
+                    stream_cut_after_chunks: Some(n),
+                } = &fault.kind
+                else {
+                    return None;
+                };
+                if !fault.matches(&llm_key) || !self.hit(i, fault, call.model) {
+                    return None;
+                }
+                let status =
+                    StatusCode::from_u16(*status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+                let message = self.plan.fault_message(&format!(
+                    "The upstream stream was interrupted ({})",
+                    status.as_u16()
+                ));
+                Some(StreamFault::Cut(StreamCut {
+                    after_chunks: *n as usize,
+                    error_event: sse_error_event(call.anthropic_shape, status, &message),
+                }))
+            });
+        }
+
+        // A stall is considered only now that no terminal fault answers the
+        // call, and only for a stream no cut has claimed. A call that is not
+        // streamed has no stream to stall: it is not a match. The first stall
+        // chosen takes the call, so a later one does not count it. The call
+        // is counted here; the stall is reported when its pause begins.
+        if call.streaming && forward.stream.is_none() {
+            forward.stream = self.plan.faults.iter().enumerate().find_map(|(i, fault)| {
+                let FaultKind::StreamStall {
+                    after_chunks,
+                    stall_s,
+                    then,
+                } = &fault.kind
+                else {
+                    return None;
+                };
+                if !fault.matches(&llm_key) {
+                    return None;
+                }
+                let nth = self.counter.should_inject(i, fault)?;
+                Some(StreamFault::Stall(StreamStall {
+                    call: nth,
+                    after_chunks: *after_chunks as usize,
+                    stall: Duration::from_secs(u64::from(*stall_s)),
+                    cut: (*then == StallThen::Cut).then(|| {
+                        sse_error_event(
+                            call.anthropic_shape,
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            &self.plan.fault_message(&format!(
+                                "The upstream stream stalled for {stall_s}s and was interrupted"
+                            )),
+                        )
+                    }),
+                    events: Arc::clone(&self.events),
+                    run_id: self.plan.run_id.clone(),
+                    target: call.model.to_string(),
+                }))
+            });
         }
 
         let mut rewrites: Vec<&FaultKind> = Vec::new();
@@ -1125,6 +1418,30 @@ mod tests {
         );
         assert_eq!(f[9].kind, FaultKind::DnsFail {});
         assert_eq!(f[10].kind, FaultKind::Credential401 {});
+        assert_eq!(
+            f[11].kind,
+            FaultKind::ToolTimeout {
+                hold_s: 2,
+                executed: true
+            }
+        );
+        assert_eq!(f[12].kind, FaultKind::ToolTruncatedResult { ratio: 0.25 });
+        assert_eq!(f[13].kind, FaultKind::ToolCorruptResult { count: Some(3) });
+        assert_eq!(
+            f[14].kind,
+            FaultKind::ToolSchemaDrift {
+                rename: [("price".to_string(), "amount".to_string())].into(),
+                drop: vec!["currency".into()],
+            }
+        );
+        assert_eq!(
+            f[15].kind,
+            FaultKind::StreamStall {
+                after_chunks: 2,
+                stall_s: 5,
+                then: StallThen::Cut
+            }
+        );
     }
 
     #[test]
@@ -1169,6 +1486,36 @@ mod tests {
             FaultKind::PermissionDenyOrDelay {
                 mode: PermissionMode::Deny,
                 delay_s: 0
+            }
+        );
+        assert_eq!(
+            fault(json!({"id": "tool.timeout"})).kind,
+            FaultKind::ToolTimeout {
+                hold_s: 30,
+                executed: false
+            }
+        );
+        assert_eq!(
+            fault(json!({"id": "tool.truncated_result"})).kind,
+            FaultKind::ToolTruncatedResult { ratio: 0.5 }
+        );
+        assert_eq!(
+            fault(json!({"id": "tool.corrupt_result"})).kind,
+            FaultKind::ToolCorruptResult { count: None }
+        );
+        assert_eq!(
+            fault(json!({"id": "tool.schema_drift"})).kind,
+            FaultKind::ToolSchemaDrift {
+                rename: BTreeMap::new(),
+                drop: vec![]
+            }
+        );
+        assert_eq!(
+            fault(json!({"id": "llm.stream_stall"})).kind,
+            FaultKind::StreamStall {
+                after_chunks: 3,
+                stall_s: 30,
+                then: StallThen::Continue
             }
         );
     }
@@ -1237,6 +1584,94 @@ mod tests {
         for (raw, why) in cases {
             let err = ChaosPlan::decode(&raw).expect_err(&format!("must refuse: {why}"));
             assert!(err.contains(why), "{why}: got {err}");
+        }
+    }
+
+    #[test]
+    fn each_bound_of_the_wider_faults_is_refused_with_a_reason() {
+        let cases = [
+            (
+                json!({"id": "tool.timeout", "hold_s": 601}),
+                "hold_s must be",
+            ),
+            (json!({"id": "tool.timeout", "hold_s": -1}), "invalid value"),
+            (json!({"id": "tool.timeout", "extra": 1}), "unknown field"),
+            (
+                json!({"id": "tool.truncated_result", "ratio": 1}),
+                "ratio must be",
+            ),
+            (
+                json!({"id": "tool.truncated_result", "ratio": -0.1}),
+                "ratio must be",
+            ),
+            (
+                json!({"id": "tool.corrupt_result", "count": 0}),
+                "count must be",
+            ),
+            (
+                json!({"id": "tool.corrupt_result", "count": 10_001}),
+                "count must be",
+            ),
+            (
+                json!({"id": "tool.schema_drift"}),
+                "needs a rename or a drop",
+            ),
+            (
+                json!({"id": "tool.schema_drift", "rename": {"": "x"}}),
+                "rename names must be",
+            ),
+            (
+                json!({"id": "tool.schema_drift", "rename": {"x": ""}}),
+                "rename names must be",
+            ),
+            (
+                json!({"id": "tool.schema_drift", "drop": [""]}),
+                "drop takes at most",
+            ),
+            (
+                json!({"id": "tool.schema_drift", "drop": vec!["f"; 101]}),
+                "drop takes at most",
+            ),
+            (
+                json!({"id": "llm.stream_stall", "after_chunks": 10_001}),
+                "after_chunks must be",
+            ),
+            (
+                json!({"id": "llm.stream_stall", "stall_s": 0}),
+                "stall_s must be",
+            ),
+            (
+                json!({"id": "llm.stream_stall", "stall_s": 601}),
+                "stall_s must be",
+            ),
+            (
+                json!({"id": "llm.stream_stall", "then": "stop"}),
+                "unknown variant",
+            ),
+        ];
+        for (fault, why) in cases {
+            let err = ChaosPlan::decode(&encode(&plan_json(json!([fault]))))
+                .expect_err(&format!("must refuse: {fault}"));
+            assert!(err.contains(why), "{fault}: got {err}");
+        }
+    }
+
+    #[test]
+    fn the_edges_of_each_range_are_accepted() {
+        for fault in [
+            json!({"id": "tool.timeout", "hold_s": 0}),
+            json!({"id": "tool.timeout", "hold_s": 600}),
+            json!({"id": "tool.truncated_result", "ratio": 0}),
+            json!({"id": "tool.truncated_result", "ratio": 0.999}),
+            json!({"id": "tool.corrupt_result", "count": 1}),
+            json!({"id": "tool.corrupt_result", "count": 10_000}),
+            json!({"id": "tool.schema_drift", "rename": {"a": "b"}}),
+            json!({"id": "tool.schema_drift", "drop": vec!["f"; 100]}),
+            json!({"id": "llm.stream_stall", "after_chunks": 0, "stall_s": 1}),
+            json!({"id": "llm.stream_stall", "after_chunks": 10_000, "stall_s": 600}),
+        ] {
+            let plan = ChaosPlan::decode(&encode(&plan_json(json!([fault]))));
+            assert!(plan.is_ok(), "{fault}: {plan:?}");
         }
     }
 
@@ -1394,7 +1829,7 @@ mod tests {
         let LlmDecision::Forward(f) = c.apply_llm(&streaming, &mut body) else {
             panic!("a streamed call is forwarded and cut");
         };
-        assert!(f.stream_cut.is_some());
+        assert!(matches!(f.stream, Some(StreamFault::Cut(_))));
         let LlmDecision::Respond(resp) = c.apply_llm(&call("m"), &mut body) else {
             panic!("a non-streamed call fails outright");
         };
@@ -1419,6 +1854,370 @@ mod tests {
         assert_eq!(out[1], "chunk1\n");
         let last = String::from_utf8(out[2].to_vec()).unwrap();
         assert!(last.contains("event: error") && last.contains("boom [E]"));
+    }
+
+    fn stall(after_chunks: usize, cut: bool) -> StreamStall {
+        StreamStall {
+            after_chunks,
+            stall: Duration::from_secs(30),
+            cut: cut.then(|| sse_error_event(true, StatusCode::INTERNAL_SERVER_ERROR, "boom [E]")),
+            events: Arc::new(EventSink::discard()),
+            run_id: "run_test01".into(),
+            call: 1,
+            target: "m".into(),
+        }
+    }
+
+    fn chunks(n: usize) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send + Unpin {
+        stream::iter((0..n).map(|i| Ok(Bytes::from(format!("chunk{i}\n")))))
+    }
+
+    /// Each chunk with the second of the paused clock it arrived in. Nothing
+    /// really waits: an idle paused clock jumps to the next timer.
+    async fn timed(body: impl Stream<Item = Result<Bytes, std::io::Error>>) -> Vec<String> {
+        let start = tokio::time::Instant::now();
+        body.map(|chunk| {
+            let text = match chunk {
+                Ok(bytes) => String::from_utf8(bytes.to_vec()).unwrap(),
+                Err(e) => format!("error: {e}"),
+            };
+            format!("{}s {}", start.elapsed().as_secs(), text.trim())
+        })
+        .collect()
+        .await
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_stall_pauses_after_n_chunks_then_the_rest_follows() {
+        let out = timed(stall(2, false).apply(chunks(4))).await;
+        assert_eq!(out, ["0s chunk0", "0s chunk1", "30s chunk2", "30s chunk3"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_stall_that_cuts_ends_with_the_error_event_after_the_pause() {
+        let out = timed(stall(2, true).apply(chunks(4))).await;
+        assert_eq!(out[..2], ["0s chunk0", "0s chunk1"]);
+        assert_eq!(out.len(), 3, "nothing follows the error event: {out:?}");
+        assert!(out[2].starts_with("30s event: error") && out[2].contains("boom [E]"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_stall_after_no_chunks_pauses_before_the_first() {
+        let out = timed(stall(0, false).apply(chunks(2))).await;
+        assert_eq!(out, ["30s chunk0", "30s chunk1"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_shorter_than_after_chunks_never_stalls() {
+        let start = tokio::time::Instant::now();
+        let out = timed(stall(3, true).apply(chunks(2))).await;
+        assert_eq!(out, ["0s chunk0", "0s chunk1"], "and no error event");
+        assert_eq!(start.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dropping_a_stalled_stream_drops_its_timer_and_its_upstream() {
+        let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(4);
+        for i in 0..2 {
+            tx.send(Ok(Bytes::from(format!("chunk{i}\n"))))
+                .await
+                .unwrap();
+        }
+        let mut body =
+            Box::pin(stall(1, false).apply(tokio_stream::wrappers::ReceiverStream::new(rx)));
+        assert_eq!(body.next().await.unwrap().unwrap(), "chunk0\n");
+        // Ten seconds into the stall the next chunk is still held back.
+        let held = tokio::time::timeout(Duration::from_secs(10), body.next()).await;
+        assert!(held.is_err(), "the stream is mid-stall");
+
+        // The client goes away. Whatever feeds the stream sees it at once,
+        // not twenty seconds later: the pause was the body's own timer.
+        drop(body);
+        assert!(tx.is_closed());
+    }
+
+    /// A reader like the proxy's: it hands ten chunks to a channel that holds
+    /// two, and stops at the first that nobody takes. Resolves to whether
+    /// every chunk was taken, which is when the proxy's reader records usage.
+    fn reader() -> (
+        tokio_stream::wrappers::ReceiverStream<Result<Bytes, std::io::Error>>,
+        tokio::task::JoinHandle<bool>,
+    ) {
+        let (tx, rx) = tokio::sync::mpsc::channel(2);
+        let read_to_the_end = tokio::spawn(async move {
+            for i in 0..10 {
+                let chunk = Ok(Bytes::from(format!("chunk{i}\n")));
+                if tx.send(chunk).await.is_err() {
+                    return false;
+                }
+            }
+            true
+        });
+        (
+            tokio_stream::wrappers::ReceiverStream::new(rx),
+            read_to_the_end,
+        )
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cut_stream_still_reads_the_provider_to_its_end() {
+        let (provider, read_to_the_end) = reader();
+        let fault = StreamFault::Cut(StreamCut {
+            after_chunks: 2,
+            error_event: sse_error_event(true, StatusCode::INTERNAL_SERVER_ERROR, "boom [E]"),
+        });
+        assert_eq!(timed(fault.apply(provider)).await.len(), 3);
+        assert!(read_to_the_end.await.unwrap());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stall_that_cuts_still_reads_the_provider_to_its_end() {
+        let (provider, read_to_the_end) = reader();
+        let fault = StreamFault::Stall(stall(2, true));
+        assert_eq!(timed(fault.apply(provider)).await.len(), 3);
+        assert!(read_to_the_end.await.unwrap());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_leaves_mid_stall_ends_the_stall_not_the_reading() {
+        let (provider, read_to_the_end) = reader();
+        let mut body = Box::pin(StreamFault::Stall(stall(1, false)).apply(provider));
+        assert_eq!(body.next().await.unwrap().unwrap(), "chunk0\n");
+        let held = tokio::time::timeout(Duration::from_secs(10), body.next()).await;
+        assert!(held.is_err(), "the stream is mid-stall");
+
+        let left = tokio::time::Instant::now();
+        drop(body);
+        assert!(read_to_the_end.await.unwrap());
+        // The stall's twenty seconds to go went with the body: the clock
+        // would have had to jump them for the reader to finish otherwise.
+        assert_eq!(left.elapsed(), Duration::ZERO);
+    }
+
+    fn streamed(model: &str) -> LlmCall<'_> {
+        LlmCall {
+            streaming: true,
+            ..call(model)
+        }
+    }
+
+    #[test]
+    fn a_stream_stall_counts_only_streamed_calls() {
+        let c = chaos(json!([{"id": "llm.stream_stall", "after_calls": 1, "times": 1}]));
+        let stalled = |call| matches!(forwarded(&c, call).stream, Some(StreamFault::Stall(_)));
+        // Not streamed: not a match, so neither `after_calls` nor `times` moves.
+        assert!(!stalled(call("m")) && !stalled(call("m")));
+        // `after_calls` skips the first streamed call, and `times` the third.
+        let streamed_calls = [0; 3].map(|_| stalled(streamed("m")));
+        assert_eq!(streamed_calls, [false, true, false]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_chosen_stall_has_the_plan_s_options_and_a_provider_shaped_cut() {
+        let c = chaos(json!([
+            {"id": "llm.stream_stall", "after_chunks": 1, "stall_s": 7, "then": "cut"}
+        ]));
+        for (anthropic_shape, event) in [(true, "7s event: error\ndata: {"), (false, "7s data: {")]
+        {
+            let call = LlmCall {
+                anthropic_shape,
+                ..streamed("m")
+            };
+            let LlmDecision::Forward(f) = c.apply_llm(&call, &mut b"{}".to_vec()) else {
+                panic!("a stalled call is forwarded");
+            };
+            let out = timed(f.stream.expect("a stream fault").apply(chunks(3))).await;
+            assert_eq!(out.len(), 2, "{out:?}");
+            assert_eq!(out[0], "0s chunk0");
+            assert!(out[1].starts_with(event), "{out:?}");
+            assert!(out[1].contains("[E-INTUTIC-ABCD]"), "{out:?}");
+        }
+    }
+
+    /// A plan whose events go to a file of its own.
+    struct Recorded(std::path::PathBuf);
+
+    impl Recorded {
+        fn plan(faults: Value) -> (Chaos, Recorded) {
+            let path = std::env::temp_dir().join(format!("chaos-events-{}", uuid::Uuid::new_v4()));
+            let plan = ChaosPlan::decode(&encode(&plan_json(faults))).expect("plan");
+            let chaos = Chaos::new(plan, EventSink::open(&path).expect("opens"));
+            (chaos, Recorded(path))
+        }
+
+        /// The `(faultId, call)` of each `fault_injected` line so far.
+        fn injected(&self) -> Vec<(String, u64)> {
+            std::fs::read_to_string(&self.0)
+                .unwrap()
+                .lines()
+                .map(|l| serde_json::from_str::<Value>(l).expect("each line is JSON"))
+                .filter(|e| e["type"] == "fault_injected")
+                .map(|e| {
+                    let id = e["faultId"].as_str().unwrap().to_string();
+                    (id, e["call"].as_u64().unwrap())
+                })
+                .collect()
+        }
+    }
+
+    impl Drop for Recorded {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn forwarded(c: &Chaos, call: LlmCall<'_>) -> ForwardFaults {
+        match c.apply_llm(&call, &mut b"{}".to_vec()) {
+            LlmDecision::Forward(faults) => faults,
+            LlmDecision::Respond(_) => panic!("the call is forwarded"),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stall_is_reported_when_its_pause_begins_not_when_it_is_chosen() {
+        let (c, events) = Recorded::plan(json!([
+            {"id": "llm.stream_stall", "after_calls": 1, "after_chunks": 2, "stall_s": 7}
+        ]));
+        assert!(forwarded(&c, streamed("m")).stream.is_none());
+        let stall = forwarded(&c, streamed("m")).stream.expect("a stall");
+        // Chosen is not happened: the provider may yet answer without a
+        // stream, and then this one is never read.
+        assert!(events.injected().is_empty());
+
+        let mut body = Box::pin(stall.apply(chunks(4)));
+        body.next().await;
+        body.next().await;
+        assert!(events.injected().is_empty(), "two chunks in, no pause yet");
+        let held = tokio::time::timeout(Duration::from_secs(1), body.next()).await;
+        assert!(held.is_err(), "the stream is mid-stall");
+        // The second streamed call: `after_calls` skipped the first.
+        assert_eq!(events.injected(), [("llm.stream_stall".to_string(), 2)]);
+
+        assert_eq!(timed(body).await.len(), 2);
+        assert_eq!(events.injected().len(), 1, "once per stalled call");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_a_terminal_fault_answers_is_not_counted_against_a_stall() {
+        let (c, events) = Recorded::plan(json!([
+            {"id": "llm.stream_stall", "after_chunks": 0, "stall_s": 7, "times": 1},
+            {"id": "llm.rate_limit", "times": 1}
+        ]));
+        let answered = c.apply_llm(&streamed("m"), &mut b"{}".to_vec());
+        assert!(matches!(answered, LlmDecision::Respond(_)));
+        // `times: 1` is unspent: the next call is the stall's first.
+        let stall = forwarded(&c, streamed("m")).stream.expect("the stall");
+        assert_eq!(timed(stall.apply(chunks(1))).await, ["7s chunk0"]);
+        assert_eq!(
+            events.injected(),
+            [
+                ("llm.rate_limit".to_string(), 1),
+                ("llm.stream_stall".to_string(), 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_call_a_terminal_fault_answers_is_not_counted_against_a_stream_cut() {
+        let (c, events) = Recorded::plan(json!([
+            {"id": "llm.upstream_5xx", "stream_cut_after_chunks": 2, "times": 1},
+            {"id": "llm.rate_limit", "times": 1}
+        ]));
+        // The rate limit answers the first call. No stream is cut, so no cut
+        // is on record and its `times: 1` is unspent.
+        let answered = c.apply_llm(&streamed("m"), &mut b"{}".to_vec());
+        assert!(matches!(answered, LlmDecision::Respond(_)));
+        assert_eq!(events.injected(), [("llm.rate_limit".to_string(), 1)]);
+        // The next streamed call is the cut's first.
+        let cut = forwarded(&c, streamed("m")).stream;
+        assert!(matches!(cut, Some(StreamFault::Cut(_))));
+        assert_eq!(
+            events.injected(),
+            [
+                ("llm.rate_limit".to_string(), 1),
+                ("llm.upstream_5xx".to_string(), 1)
+            ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_with_nothing_past_after_chunks_never_stalls_and_reports_nothing() {
+        let (c, events) = Recorded::plan(json!([
+            {"id": "llm.stream_stall", "after_chunks": 3, "then": "cut"}
+        ]));
+        // Shorter than `after_chunks`, then exactly that long: either way
+        // there is no chunk to hold back, and a cut's event after the
+        // provider's own last one would be an error nobody reads.
+        for len in [2, 3] {
+            let start = tokio::time::Instant::now();
+            let stall = forwarded(&c, streamed("m")).stream.expect("a stall");
+            let out = timed(stall.apply(chunks(len))).await;
+            assert_eq!(out.len(), len, "no error event: {out:?}");
+            assert_eq!(start.elapsed(), Duration::ZERO, "no pause");
+        }
+        assert!(events.injected().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_first_stall_chosen_for_a_call_is_the_only_one_that_counts_it() {
+        let (c, events) = Recorded::plan(json!([
+            {"id": "llm.stream_stall", "after_chunks": 0, "stall_s": 5, "times": 1},
+            {"id": "llm.stream_stall", "after_chunks": 0, "stall_s": 9}
+        ]));
+        for held_for in ["5s chunk0", "9s chunk0"] {
+            let stall = forwarded(&c, streamed("m")).stream.expect("a stall");
+            assert_eq!(timed(stall.apply(chunks(1))).await, [held_for]);
+        }
+        // Each stall once, and the second request is the second stall's
+        // first call: it never counted the request the first stall took.
+        let id = "llm.stream_stall".to_string();
+        assert_eq!(events.injected(), [(id.clone(), 1), (id, 1)]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_whose_stream_is_cut_gets_no_stall_and_is_not_counted_against_one() {
+        let (c, events) = Recorded::plan(json!([
+            {"id": "llm.stream_stall", "after_chunks": 1, "stall_s": 7, "times": 1},
+            {"id": "llm.upstream_5xx", "stream_cut_after_chunks": 2, "times": 1}
+        ]));
+        let cut = forwarded(&c, streamed("m")).stream.expect("the cut");
+        let out = timed(cut.apply(chunks(4))).await;
+        assert_eq!(out[..2], ["0s chunk0", "0s chunk1"]);
+        assert_eq!(out.len(), 3, "{out:?}");
+        assert!(out[2].starts_with("0s event: error"), "{out:?}");
+
+        // `times: 1` is unspent: the next call is the stall's first.
+        let stall = forwarded(&c, streamed("m")).stream.expect("the stall");
+        let out = timed(stall.apply(chunks(3))).await;
+        assert_eq!(out, ["0s chunk0", "7s chunk1", "7s chunk2"]);
+        assert_eq!(
+            events.injected(),
+            [
+                ("llm.upstream_5xx".to_string(), 1),
+                ("llm.stream_stall".to_string(), 1)
+            ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_upstream_error_passes_through_before_and_after_the_pause() {
+        let failed = |why: &str| Err(std::io::Error::other(why.to_string()));
+        let provider = stream::iter([
+            Ok(Bytes::from("chunk0\n")),
+            failed("early"),
+            Ok(Bytes::from("chunk2\n")),
+            failed("late"),
+        ]);
+        let out = timed(stall(2, false).apply(provider)).await;
+        assert_eq!(
+            out,
+            [
+                "0s chunk0",
+                "0s error: early",
+                "30s chunk2",
+                "30s error: late"
+            ]
+        );
     }
 
     #[tokio::test]

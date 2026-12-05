@@ -42,6 +42,7 @@ import time
 _CHAOS_FAULT_IDS = (
     "llm.rate_limit", "llm.upstream_5xx", "llm.context_trim", "llm.model_degrade", "tool.error", "tool.stale_data",
     "mcp.toolset_change", "permission.deny_or_delay", "inject.tool_result", "egress.dns_fail", "egress.credential_401",
+    "tool.timeout", "tool.truncated_result", "tool.corrupt_result", "tool.schema_drift", "llm.stream_stall",
 )
 _CHAOS_B64URL = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
 _CHAOS_RUN_ID = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
@@ -242,7 +243,9 @@ def chaos_call(plan, events_path, call, now):
     call: tool, decision (allow, deny, ask or hold, before any fault), ruleId,
     destructive, policyHit, and key: the call's digest in hex (its tool and
     input, as the gate keys an approval hold), which a held call's retry
-    shares. The fault: faultId, kind (deny or hold) and reason, as
+    shares; and argsDigest, a digest in hex of the whole call when the caller
+    has one, whose first 16 characters go on tool_call as argsHash. The
+    fault: faultId, kind (deny or hold) and reason, as
     chaosGateCall returns it. now is the ISO-8601 time, and the clock a hold
     is timed by.
     """
@@ -313,7 +316,10 @@ def chaos_call(plan, events_path, call, now):
                 fault = {"faultId": f["id"], "kind": "hold", "reason": held}
             lines += chaos_event(plan, "fault_injected", [("faultId", f["id"]), ("call", seen), ("target", call["tool"])], now)
         if fault is None or fault["kind"] == "hold":
-            lines += chaos_event(plan, "tool_call", [("tool", call["tool"]), ("ok", fault is None)], now)
+            # The start of the caller's digest of the whole call: the same for an identical call, and never its arguments.
+            digest = str(call.get("argsDigest") or "")
+            args_hash = digest[:16] if re.match(r"[0-9a-f]{16}", digest) else None
+            lines += chaos_event(plan, "tool_call", [("tool", call["tool"]), ("ok", fault is None), ("argsHash", args_hash)], now)
     chaos_append(events_path, lines)
     return fault
 `
