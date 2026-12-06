@@ -857,7 +857,9 @@ the same fault with `mode: hold_then_deny`. The draft's notes are written as
 comments at the top, with a reminder to check its `agent:` command before
 running it. Its agent and verify commands are placeholders, so it scores
 nothing until you complete it. The command never runs it, and never
-overwrites a file. The key needs `findings:read`.
+overwrites a file. The key needs `findings:read`. A draft of a governance
+incident quotes it, so it is for the roles that may read incidents: OWNER,
+ADMIN and EM.
 
 ### Limits of the fix loop {#fix-loop-limits}
 

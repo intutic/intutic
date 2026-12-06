@@ -4903,7 +4903,7 @@ intutic chaos draft --incident <id> [--out <file>]
 | `--incident <id>` | The incident to draft an experiment from. Required. |
 | `--out <file>` | Where to write the draft. Default: `chaos-incident-<id>.yaml` in the current directory. An existing file is never overwritten. |
 
-The file opens with one block of comments: the workspace's own opening comment, then its notes, then a line telling you to check the `agent:` command before running the file. The draft is checked against the experiment schema before it is written, and a draft that does not validate is refused with nothing written. A draft reads an incident, so the key needs `findings:read`. Exits 1 when nothing was written: the file exists, the draft does not validate, the incident is not found or has nothing that maps to a fault, this machine is not logged in, or the plan does not include chaos runs.
+The file opens with one block of comments: the workspace's own opening comment, then its notes, then a line telling you to check the `agent:` command before running the file. The draft is checked against the experiment schema before it is written, and a draft that does not validate is refused with nothing written. A draft reads an incident, so the key needs `findings:read`, and a governance incident's draft is for the roles that may read the incident: OWNER, ADMIN and EM. Exits 1 when nothing was written: the file exists, the draft does not validate, the incident is not found or has nothing that maps to a fault, your role cannot read it, this machine is not logged in, or the plan does not include chaos runs.
 
 ---
 
