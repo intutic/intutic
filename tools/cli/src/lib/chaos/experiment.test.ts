@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readdirSync, readFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { encodeChaosPlan } from '@intutic/shared-types'
-import { loadExperiment, parseExperiment } from './experiment.js'
+import { experimentHash, loadExperiment, parseExperiment } from './experiment.js'
 import { examplesDir } from '../../commands/chaos.js'
 
 const valid = `
@@ -56,6 +56,51 @@ describe('parseExperiment', () => {
 
   it('rejects unknown keys', () => {
     expect(errorsOf(`${valid}\nretries: 3\n`)[0]).toMatch(/^\(top level\): Unrecognized key/)
+  })
+})
+
+describe('experimentHash', () => {
+  function hashOf(text: string): string {
+    const r = parseExperiment(text)
+    if (!r.ok) throw new Error(r.errors.join('; '))
+    return experimentHash(r.experiment)
+  }
+
+  it('is 64 lower-case hex characters', () => {
+    expect(hashOf(valid)).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it('is the same for two files that differ in description, gate, key order, comments or a default written out', () => {
+    const reordered = `
+# what the run is for
+abort:
+  - cost_usd_above: 1
+probes:
+  - { weight: 2, id: task_success }
+  - { value: 3, id: recovered_within, weight: 1 }
+faults:
+  - { message: tool failed, id: tool.error } # the default message, written out
+repeat: 3
+verify: npm test
+agent: claude -p "do it"
+description: Nothing the run does depends on this.
+gate:
+  min_score: 80
+  require: [task_success]
+name: demo
+`
+    expect(hashOf(reordered)).toBe(hashOf(valid))
+  })
+
+  it('changes with a fault option, a probe weight or the number of repetitions', () => {
+    const base = hashOf(valid)
+    const changed = [
+      valid.replace('  - id: tool.error', '  - id: tool.error\n    after_calls: 1'),
+      valid.replace('{ id: task_success, weight: 2 }', '{ id: task_success, weight: 3 }'),
+      `${valid}repeat: 4\n`,
+    ].map(hashOf)
+    for (const hash of changed) expect(hash).not.toBe(base)
+    expect(new Set(changed).size).toBe(3)
   })
 })
 

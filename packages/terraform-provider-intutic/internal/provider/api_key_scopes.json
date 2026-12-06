@@ -12,6 +12,8 @@
     "sops:write",
     "policies:read",
     "policies:write",
+    "chaos:read",
+    "chaos:write",
     "compliance:read",
     "compliance:write",
     "inventory:read",

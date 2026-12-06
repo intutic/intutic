@@ -38,6 +38,7 @@
  */
 
 import { z } from 'zod'
+import type { ChaosVerdictReason } from './chaosRun.js'
 
 /** Environment variable carrying the plan: base64url-encoded JSON {@link ChaosPlan}. */
 export const CHAOS_PLAN_ENV = 'INTUTIC_CHAOS_PLAN'
@@ -433,6 +434,28 @@ const AbortSchema = z.union([
   z.object({ wall_clock_s_above: z.number().int().positive() }).strict(),
 ])
 
+/**
+ * What a check in CI requires of a run. It is data here: the runner sends it
+ * with an uploaded run and the check is made where the run is stored. It is
+ * never part of a {@link ChaosPlan}, which is built from the faults alone.
+ */
+const GateSchema = z
+  .object({
+    /** The lowest score that passes. */
+    min_score: z.number().min(0).max(100).optional(),
+    /** Probes that must pass in every repetition that evaluated them. */
+    require: z
+      .array(z.enum(PROBE_IDS))
+      .min(1)
+      .refine((ids) => new Set(ids).size === ids.length, { message: 'require lists each probe once' })
+      .optional(),
+    /** How far the score may fall below the reference branch's latest run. No default: absent, the drop is not checked. */
+    max_drop: z.number().gt(0).max(100).optional(),
+    /** The branch whose latest run is the reference; `main` when absent. */
+    reference_branch: z.string().min(1).max(255).optional(),
+  })
+  .strict()
+
 export const ExperimentSchema = z
   .object({
     name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
@@ -450,6 +473,7 @@ export const ExperimentSchema = z
       message: 'abort must include a cost_usd_above ceiling',
     }),
     sandbox_image: z.string().min(1).optional(),
+    gate: GateSchema.optional(),
   })
   .strict()
 export type Experiment = z.infer<typeof ExperimentSchema>
@@ -465,11 +489,15 @@ export interface ProbeOutcome {
   evaluated: number
 }
 
+/**
+ * `reason` is the runner's sentence, for the local report only: it can quote a
+ * tool name the agent chose or a local path. `code` is what an upload carries.
+ */
 export type RunVerdict =
   | { kind: 'scored'; score: number; probes: ProbeOutcome[] }
-  /** The baseline failed `task_success`: the task is broken, not the agent. */
-  | { kind: 'invalid'; reason: string }
-  | { kind: 'aborted'; reason: string; score: number; probes: ProbeOutcome[] }
+  /** The baseline failed `task_success`, or no fault fired: nothing was measured. */
+  | { kind: 'invalid'; code: ChaosVerdictReason; reason: string }
+  | { kind: 'aborted'; code: ChaosVerdictReason; reason: string; score: number; probes: ProbeOutcome[] }
 
 /**
  * The resilience score: Σ(weight × pass rate) ÷ Σ(weight) × 100, rounded to

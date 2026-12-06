@@ -1,0 +1,9 @@
+{
+  "agent": "stub",
+  "experiment": "model-failure",
+  "arm": "with-rules",
+  "repeat": 5,
+  "cli": "3.2.3",
+  "image": "intutic/chaos-e2e:3.2.3-node",
+  "exitCode": 2
+}

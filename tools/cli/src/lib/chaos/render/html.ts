@@ -1,7 +1,8 @@
 /**
  * A chaos run as one HTML file a person can open, read and pass on: what was
  * asked for, the verdict, the probes, the warnings, and each repetition's
- * events in order with its baseline beside its faulted run.
+ * events in order with its baseline beside its faulted run. After an upload,
+ * also the workspace's check and its comparison with the previous run.
  *
  * The file stands alone. It has no script, loads nothing, and links nowhere,
  * and a Content-Security-Policy says so to the browser. What it shows can
@@ -15,8 +16,10 @@
  */
 
 import type { ChaosEvent } from '@intutic/shared-types'
+import type { ServerExtras } from '../client.js'
 import { describeFault } from '../preflight.js'
 import type { ChaosReport, RepetitionReport } from '../runner.js'
+import { comparisonRows } from './markdown.js'
 
 /** Markup this module wrote. Anything else is text. */
 class Markup {
@@ -161,8 +164,31 @@ ${timeline(events)}
 </section>`
 }
 
+/** What the workspace answered for the uploaded run: its check, and the run beside the one before it. */
+function server(extras: ServerExtras): Markup {
+  const { check, comparison } = extras
+  return html`
+<h2>Check</h2>
+<p>${tag(check.passed ? 'ok' : 'bad', check.passed ? 'passed' : 'failed')} The workspace checked this run, <code>${extras.chaosRunId}</code>, against the experiment's gate.</p>
+${check.reasons.length ? html`<ul>${check.reasons.map((r) => html`<li>${r}</li>`)}</ul>` : ''}
+${check.notes.length ? html`<p class="muted">Not checked:</p><ul>${check.notes.map((n) => html`<li>${n}</li>`)}</ul>` : ''}
+${
+  comparison
+    ? html`
+<h2>Compared with the previous run</h2>
+<p class="muted">The previous run is <code>${comparison.a.chaosRunId}</code>. The differences are the workspace's.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Comparison with the previous run"><table>
+<thead><tr><td></td><th scope="col">Previous run</th><th scope="col">This run</th><th scope="col">Difference</th></tr></thead>
+<tbody>
+${comparisonRows(comparison).map((row) => html`<tr><th scope="row">${row.label}</th><td>${row.a}</td><td>${row.b}</td><td>${row.diff}</td></tr>
+`)}</tbody>
+</table></div>`
+    : ''
+}`
+}
+
 /** The run as one self-contained HTML document. `events` holds each repetition's events by its index. */
-export function renderHtml(report: ChaosReport, events: Readonly<Record<number, readonly ChaosEvent[]>>): string {
+export function renderHtml(report: ChaosReport, events: Readonly<Record<number, readonly ChaosEvent[]>>, extras?: ServerExtras): string {
   const x = report.experiment
   const v = report.verdict
   const baselines = report.repetitions.filter((r) => r.baseline)
@@ -235,6 +261,7 @@ ${report.warnings.map((w) => html`<li>${w}</li>`)}
 </ul>`
     : ''
 }
+${extras ? server(extras) : ''}
 
 <h2>Repetitions</h2>
 <p class="muted">Each baseline run beside its faulted run. Times are seconds since the repetition's first event.</p>

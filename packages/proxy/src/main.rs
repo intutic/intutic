@@ -147,6 +147,13 @@ fn handle_enforce(args: &[String]) -> anyhow::Result<()> {
     }
 }
 
+/// How long a chaos run's proxy, told to stop, keeps reading the calls a
+/// stream fault cut. A call still arriving after this is left out of the
+/// run's cost. `intutic chaos run` waits longer than this before it kills
+/// the proxy (`startProxy` in the CLI's chaos command).
+#[cfg(unix)]
+const STOP_DRAINS_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Subcommand dispatch. `intutic-proxy enforce ...` manages the L2
@@ -280,6 +287,20 @@ async fn main() -> anyhow::Result<()> {
             tracing::error!(error = %e, "Chaos: refusing to start");
             anyhow::bail!(e);
         }
+    }
+
+    // A chaos run stops this proxy when the agent has finished. A call a
+    // stream fault cut may still be arriving from the provider, and its usage
+    // is recorded when it ends: stop after that, not at the signal. Without a
+    // plan the signal is left as it was.
+    #[cfg(unix)]
+    if chaos::active().is_some() {
+        let mut stop = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        tokio::spawn(async move {
+            stop.recv().await;
+            chaos::finish_drains(STOP_DRAINS_WITHIN).await;
+            std::process::exit(0);
+        });
     }
 
     // Load configuration

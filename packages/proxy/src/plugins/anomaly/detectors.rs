@@ -1398,6 +1398,17 @@ impl AnomalyDetector for ReviewGateDetector {
 #[derive(Default)]
 pub struct CallCeilingDetector;
 
+impl CallCeilingDetector {
+    /// The token whose ceiling `finding` says was passed, when this detector
+    /// raised it.
+    pub(crate) fn passed_token(finding: &AnomalyFinding) -> Option<&str> {
+        if finding.detector_id != Self.id() {
+            return None;
+        }
+        finding.scope.as_ref()?.tools.first().map(String::as_str)
+    }
+}
+
 impl AnomalyDetector for CallCeilingDetector {
     fn id(&self) -> &'static str {
         "call_ceiling"

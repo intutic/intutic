@@ -491,15 +491,41 @@ chaos
   .option('--markdown <file>', 'Also write a Markdown summary, for a pull request or a CI job summary')
   .option('--html <file>', 'Also write one self-contained HTML report, with every repetition\'s events')
   .option('--yes', 'Do not ask before running (nothing is asked without a terminal)')
+  .option(
+    '--upload',
+    'After the report is written, send a summary (names and counts, no agent output) to the workspace this machine is logged in to, and print its check and the comparison with the previous run. Same as INTUTIC_CHAOS_UPLOAD=1. The project is INTUTIC_CHAOS_PROJECT or the git root\'s folder name. A failed upload is a warning',
+  )
+  .option('--check', 'Upload, and exit 3 when the workspace\'s check of the gate fails, or 1 when the upload or check cannot complete')
   .action(
     async (
       file: string,
-      opts: { sandboxImage?: string; out?: string; keep?: boolean; junit?: string; markdown?: string; html?: string; yes?: boolean },
+      opts: { sandboxImage?: string; out?: string; keep?: boolean; junit?: string; markdown?: string; html?: string; yes?: boolean; upload?: boolean; check?: boolean },
     ) => {
       const { runChaosRun } = await import('./commands/chaos.js')
       await runChaosRun(file, opts)
     },
   )
+
+chaos
+  .command('history')
+  .description('List this project\'s uploaded runs, newest first, from the workspace this machine is logged in to. The project is INTUTIC_CHAOS_PROJECT or the git root\'s folder name')
+  .option('--experiment <name>', 'Only the runs of this experiment')
+  .option('--limit <n>', 'At most this many runs, 1 to 100 (default: 50)')
+  .action(async (opts: { experiment?: string; limit?: string }) => {
+    const { runChaosHistory } = await import('./commands/chaos.js')
+    process.exit(await runChaosHistory(opts))
+  })
+
+chaos
+  .command('compare')
+  .description('Print two uploaded runs side by side: score, cost and each probe\'s pass count, with the differences the workspace worked out')
+  .argument('<run>', 'A run id, as `chaos history` lists it')
+  .argument('[with]', 'The run to compare it with, or `previous` for the run before it', 'previous')
+  .option('--force', 'Compare runs of two different experiments, with a warning')
+  .action(async (run: string, withRun: string, opts: { force?: boolean }) => {
+    const { runChaosCompare } = await import('./commands/chaos.js')
+    process.exit(await runChaosCompare(run, withRun, opts))
+  })
 
 
 const traces = program

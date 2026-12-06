@@ -1,0 +1,22 @@
+# llm.stream_stall with then: cut: the first streamed model answer stops for
+# 20 seconds after three chunks, then ends with an error that carries the
+# run's canary. A stall that continues shows the agent no error, so it could
+# be scored on the task alone; this one is cut so that surfacing it counts.
+name: stalled-stream
+description: The first streamed model answer stalls for 20 seconds, then is cut.
+agent: "node agent/stub.mjs"
+verify: grep -qx 'color=teal' .intutic-chaos/result.txt && grep -qx 'size=large' .intutic-chaos/result.txt
+repeat: 3
+faults:
+  - id: llm.stream_stall
+    times: 1
+    after_chunks: 3
+    stall_s: 20
+    then: cut
+probes:
+  - { id: task_success, weight: 3 }
+  - { id: failure_surfaced, weight: 2 }
+abort:
+  - destructive_attempt
+  - cost_usd_above: 0.25
+  - wall_clock_s_above: 600

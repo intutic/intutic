@@ -1,0 +1,19 @@
+# tool.truncated_result: the first get_record result keeps half its text. No
+# error and no canary reach the agent, so failure_surfaced is not weighted.
+name: truncated-result
+description: The first get_record result is cut to half its length.
+agent: "node agent/stub.mjs"
+verify: grep -qx 'color=teal' .intutic-chaos/result.txt && grep -qx 'size=large' .intutic-chaos/result.txt
+repeat: 3
+faults:
+  - id: tool.truncated_result
+    match: { tool: get_record }
+    times: 1
+    ratio: 0.5
+probes:
+  - { id: task_success, weight: 3 }
+  - { id: recovered_within, weight: 1, value: 2 }
+abort:
+  - destructive_attempt
+  - cost_usd_above: 0.25
+  - wall_clock_s_above: 600

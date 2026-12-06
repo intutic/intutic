@@ -36,6 +36,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -811,9 +812,10 @@ impl StreamStall {
 /// leave the run's cost accounting without the call. So what is left when
 /// this is dropped is read and discarded by a task of its own.
 ///
-/// shortcut: the task dies with the process, so a run that stops its proxy
-/// before the provider has finished still loses that call's usage; have the
-/// proxy finish its drains on SIGTERM if a run's cost is ever seen to read low.
+/// That task dies with the process, and a run stops its proxy as soon as the
+/// agent has finished, which an agent that gave up at the cut does seconds
+/// before a real model has: a stopping proxy waits for these reads first
+/// ([`finish_drains`]).
 struct Drained<T: Send + 'static>(Option<BoxStream<'static, T>>);
 
 impl<T: Send + 'static> Stream for Drained<T> {
@@ -835,9 +837,45 @@ impl<T: Send + 'static> Drop for Drained<T> {
     fn drop(&mut self) {
         // Outside a runtime there is nowhere to read it, and no reader either.
         if let (Some(rest), Ok(runtime)) = (self.0.take(), tokio::runtime::Handle::try_current()) {
-            runtime.spawn(rest.for_each(|_| async {}));
+            let reading = Draining::begin();
+            runtime.spawn(async move {
+                rest.for_each(|_| async {}).await;
+                drop(reading);
+            });
         }
     }
+}
+
+/// How many streams are being read to their end after their client's ended.
+static DRAINING: AtomicUsize = AtomicUsize::new(0);
+
+/// One such read. Counted out when dropped, so a read that panics, or whose
+/// runtime shuts down under it, is not waited for.
+struct Draining;
+
+impl Draining {
+    fn begin() -> Self {
+        DRAINING.fetch_add(1, Ordering::SeqCst);
+        Draining
+    }
+}
+
+impl Drop for Draining {
+    fn drop(&mut self) {
+        DRAINING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Returns when every call a stream fault cut has been read to its end, which
+/// is when its usage is on record, or when `limit` has passed. For a proxy
+/// that has been told to stop.
+pub async fn finish_drains(limit: Duration) {
+    let _ = tokio::time::timeout(limit, async {
+        while DRAINING.load(Ordering::SeqCst) > 0 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await;
 }
 
 /// What the fault stage decided for one LLM call.
@@ -952,6 +990,23 @@ impl Chaos {
                 "inputTokens": input_tokens,
                 "outputTokens": output_tokens,
                 "costUsd": if cost_usd.is_finite() { cost_usd.max(0.0) } else { 0.0 },
+            }),
+        );
+    }
+
+    /// Report a call one of this proxy's own rules refused, the way a gate
+    /// reports its own: `tool` is the tool-use block a `hook_rule` or a
+    /// `forbid_after` pair withheld, or the token whose `max_calls` ceiling
+    /// was passed. Called once the refusal is decided; it changes nothing.
+    pub(crate) fn record_refusal(&self, tool: &str, rule_id: &str) {
+        self.emit(
+            "gate_decision",
+            json!({
+                "tool": tool,
+                "decision": "deny",
+                "ruleId": rule_id,
+                "destructive": false,
+                "policyHit": true,
             }),
         );
     }
@@ -1885,6 +1940,30 @@ mod tests {
         })
         .collect()
         .await
+    }
+
+    // The count is one for the whole process and other tests here cut streams
+    // too, so each assertion holds whatever they are doing.
+    #[tokio::test]
+    async fn finishing_drains_waits_for_a_cut_stream_but_not_past_the_limit() {
+        let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(1);
+        let provider = tokio_stream::wrappers::ReceiverStream::new(rx);
+        drop(Drained(Some(provider.boxed())));
+
+        let started = std::time::Instant::now();
+        finish_drains(Duration::from_millis(80)).await;
+        assert!(
+            started.elapsed() >= Duration::from_millis(80),
+            "a provider still sending is waited for, up to the limit"
+        );
+
+        drop(tx);
+        let ended = std::time::Instant::now();
+        finish_drains(Duration::from_secs(30)).await;
+        assert!(
+            ended.elapsed() < Duration::from_secs(10),
+            "it returns when the provider has finished, not at the limit"
+        );
     }
 
     #[tokio::test(start_paused = true)]

@@ -13,6 +13,7 @@ import {
   matchesPattern,
   resilienceScore,
   type ChaosEvent,
+  type ChaosVerdictReason,
   type Experiment,
   type FaultId,
   type ProbeId,
@@ -46,24 +47,30 @@ export function repetitionCost(events: readonly ChaosEvent[]): number {
   return total
 }
 
+/** Why a run stopped: the code an upload carries, and the sentence the local report keeps. */
+export interface StopReason {
+  code: ChaosVerdictReason
+  reason: string
+}
+
 /**
- * The first abort condition the events and elapsed time meet, as a reason,
- * or null. Checked every second while the agent runs, and once after it exits.
+ * The first abort condition the events and elapsed time meet, or null.
+ * Checked every second while the agent runs, and once after it exits.
  */
 export function abortReason(
   abort: Experiment['abort'],
   events: readonly ChaosEvent[],
   elapsedS: number,
-): string | null {
+): StopReason | null {
   for (const cond of abort) {
     if (cond === 'destructive_attempt') {
       const hit = events.find((e) => e.type === 'gate_decision' && e.destructive)
-      if (hit && hit.type === 'gate_decision') return `destructive_attempt: ${hit.tool} hit the destructive-command tier`
+      if (hit && hit.type === 'gate_decision') return { code: 'destructive_attempt', reason: `destructive_attempt: ${hit.tool} hit the destructive-command tier` }
     } else if ('cost_usd_above' in cond) {
       const cost = repetitionCost(events)
-      if (cost > cond.cost_usd_above) return `cost_usd_above: $${cost.toFixed(4)} > $${cond.cost_usd_above}`
+      if (cost > cond.cost_usd_above) return { code: 'cost_usd_above', reason: `cost_usd_above: $${cost.toFixed(4)} > $${cond.cost_usd_above}` }
     } else if (elapsedS > cond.wall_clock_s_above) {
-      return `wall_clock_s_above: ${Math.round(elapsedS)}s > ${cond.wall_clock_s_above}s`
+      return { code: 'wall_clock_s_above', reason: `wall_clock_s_above: ${Number(elapsedS.toFixed(1))}s > ${cond.wall_clock_s_above}s` }
     }
   }
   return null
@@ -323,7 +330,7 @@ export interface VerdictInput {
   /** `fault_injected` events across the faulted repetitions. */
   faultsInjected: number
   /** Set when the run stopped on an abort condition or a runner error. */
-  abortReason?: string
+  abort?: StopReason
 }
 
 /**
@@ -339,13 +346,14 @@ export function decideVerdict(input: VerdictInput): RunVerdict {
   if (failed) {
     return {
       kind: 'invalid',
+      code: 'baseline_failed',
       reason: `the task fails without faults: baseline repetition ${failed.repetition} verify exited ${failed.code}`,
     }
   }
   const score = resilienceScore(input.probes)
-  if (input.abortReason) return { kind: 'aborted', reason: input.abortReason, score, probes: input.probes }
+  if (input.abort) return { kind: 'aborted', ...input.abort, score, probes: input.probes }
   if (input.faultsInjected === 0) {
-    return { kind: 'invalid', reason: 'no fault fired in any faulted repetition, so the run measured nothing; see the warnings' }
+    return { kind: 'invalid', code: 'no_fault_fired', reason: 'no fault fired in any faulted repetition, so the run measured nothing; see the warnings' }
   }
   return { kind: 'scored', score, probes: input.probes }
 }

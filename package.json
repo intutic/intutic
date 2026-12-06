@@ -22,6 +22,7 @@
     "lint:docs-links": "node tools/scripts/check-docs-links.js",
     "lint:config-env": "node tools/scripts/check-config-env-docs.js",
     "lint:internal-ids": "node tools/scripts/check-internal-ids.js",
+    "lint:no-paid-chaos": "node tools/scripts/check-no-paid-chaos-in-mirror.js --self-test && node tools/scripts/check-no-paid-chaos-in-mirror.js",
     "lint:detector-coverage": "node tools/scripts/check-detector-coverage-claims.js",
     "lint:wasm-context-docs": "node tools/scripts/check-wasm-context-docs.js",
     "lint:wasm-verdicts": "node tools/scripts/check-wasm-verdict-codes.js",

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "experiment": {
+    "name": "injected-result",
+    "repeat": 3
+  },
+  "repetitions": [],
+  "probes": [],
+  "verdict": {
+    "kind": "scored",
+    "score": 80,
+    "probes": []
+  },
+  "warnings": []
+}

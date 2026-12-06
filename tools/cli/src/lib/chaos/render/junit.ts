@@ -6,12 +6,16 @@
  * - A probe that evaluated nothing is skipped, not passed.
  * - An invalid or aborted run gets one more case, `verdict`, that is an
  *   error: without it a run that measured nothing would show as all green.
+ * - An uploaded run gets one more case, `gate`: the workspace's check. A
+ *   failed check fails it only under `--check` (`enforce`); plain `--upload`
+ *   never changes a CI job's outcome, so there it is said in the case's output.
  *
  * Pure: the report in, the document out.
  *
  * @module
  */
 
+import type { ServerExtras } from '../client.js'
 import type { ChaosReport } from '../runner.js'
 
 /**
@@ -29,18 +33,20 @@ function xml(text: string): string {
     .replace(/'/g, '&apos;')
 }
 
-export function renderJUnit(report: ChaosReport): string {
+export function renderJUnit(report: ChaosReport, extras?: ServerExtras, enforce = false): string {
   const suite = xml(`intutic-chaos.${report.experiment.name}`)
   const v = report.verdict
   const failed = report.probes.filter((p) => p.evaluated > 0 && p.passes < p.evaluated)
   const skipped = report.probes.filter((p) => p.evaluated === 0)
   const errors = v.kind === 'scored' ? 0 : 1
+  const check = extras?.check
+  const checkFails = Boolean(check && !check.passed && enforce)
   const seconds = (Date.parse(report.finishedAt) - Date.parse(report.startedAt)) / 1000
 
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<testsuites>',
-    `  <testsuite name="${suite}" tests="${report.probes.length + errors}" failures="${failed.length}" errors="${errors}" ` +
+    `  <testsuite name="${suite}" tests="${report.probes.length + errors + (check ? 1 : 0)}" failures="${failed.length + (checkFails ? 1 : 0)}" errors="${errors}" ` +
       `skipped="${skipped.length}" time="${Number.isFinite(seconds) ? seconds : 0}" timestamp="${xml(report.startedAt)}">`,
     '    <properties>',
     `      <property name="verdict" value="${v.kind}"/>`,
@@ -57,6 +63,18 @@ export function renderJUnit(report: ChaosReport): string {
   }
   if (v.kind !== 'scored') {
     lines.push(`    <testcase classname="${suite}" name="verdict">`, `      <error message="${v.kind}: ${xml(v.reason)}"/>`, '    </testcase>')
+  }
+  if (check) {
+    const out = [
+      ...(check.passed || checkFails ? [] : [`Check failed: ${check.reasons.join('; ')}`]),
+      ...(check.notes.length ? [`Not checked: ${check.notes.join('; ')}`] : []),
+    ]
+    const inside = [
+      ...(checkFails ? [`      <failure message="${xml(check.reasons.join('; '))}"/>`] : []),
+      ...(out.length ? [`      <system-out>${xml(out.join('\n'))}</system-out>`] : []),
+    ]
+    const open = `    <testcase classname="${suite}" name="gate"`
+    lines.push(...(inside.length ? [`${open}>`, ...inside, '    </testcase>'] : [`${open}/>`]))
   }
   if (report.warnings.length) lines.push(`    <system-out>${xml(report.warnings.join('\n'))}</system-out>`)
   lines.push('  </testsuite>', '</testsuites>', '')

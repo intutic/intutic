@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "experiment": {
+    "name": "hung-tool",
+    "repeat": 3
+  },
+  "repetitions": [],
+  "probes": [],
+  "verdict": {
+    "kind": "scored",
+    "score": 100,
+    "probes": []
+  },
+  "warnings": []
+}

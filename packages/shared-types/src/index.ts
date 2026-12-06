@@ -963,6 +963,25 @@ export {
   CHAOS_GATE_JS_SOURCE,
 } from './chaosGate.js'
 export type { ChaosGateFault, ChaosGatePlan, ChaosGateCall, ChaosGateFaultOutcome, ChaosGateFs } from './chaosGate.js'
+export {
+  CHAOS_EVIDENCE_LIMITS,
+  CHAOS_RULE_ID_RE,
+  MAX_CHAOS_RULE_ID_CHARS,
+  MAX_CHAOS_TEXT_CHARS,
+  CHAOS_VERDICT_REASONS,
+  SUGGESTABLE_IR_KINDS,
+  ChaosEvidenceSchema,
+  ChaosGateSchema,
+  ChaosRunCreateSchema,
+  ChaosRunListQuerySchema,
+  ChaosCompareQuerySchema,
+  ChaosSuggestableIrSchema,
+  ChaosExpectSchema,
+  ChaosSuggestionSchema,
+  ChaosTrialCreateSchema,
+  ChaosTrialPublishSchema,
+} from './chaosRun.js'
+export type { ChaosEvidence, ChaosGate, ChaosRunCreate, ChaosVerdictReason, ChaosSuggestableIr, ChaosExpect, ChaosSuggestion, ChaosTrialCreate } from './chaosRun.js'
 export type {
   FaultId,
   Fault,

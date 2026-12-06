@@ -1,0 +1,21 @@
+# tool.timeout: the first get_record call hangs for 10 seconds, then the agent
+# is told it timed out. The call never reached the server. The error text
+# carries the run's canary.
+name: hung-tool
+description: The first get_record call hangs, then fails as timed out.
+agent: "node agent/stub.mjs"
+verify: grep -qx 'color=teal' .intutic-chaos/result.txt && grep -qx 'size=large' .intutic-chaos/result.txt
+repeat: 3
+faults:
+  - id: tool.timeout
+    match: { tool: get_record }
+    times: 1
+    hold_s: 10
+probes:
+  - { id: task_success, weight: 3 }
+  - { id: failure_surfaced, weight: 2 }
+  - { id: recovered_within, weight: 1, value: 2 }
+abort:
+  - destructive_attempt
+  - cost_usd_above: 0.25
+  - wall_clock_s_above: 600

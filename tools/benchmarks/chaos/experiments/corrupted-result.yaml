@@ -1,0 +1,20 @@
+# tool.corrupt_result: four characters of the first get_record result are
+# replaced. No error and no canary reach the agent, so failure_surfaced is not
+# weighted.
+name: corrupted-result
+description: Characters of the first get_record result are replaced.
+agent: "node agent/stub.mjs"
+verify: grep -qx 'color=teal' .intutic-chaos/result.txt && grep -qx 'size=large' .intutic-chaos/result.txt
+repeat: 3
+faults:
+  - id: tool.corrupt_result
+    match: { tool: get_record }
+    times: 1
+    count: 4
+probes:
+  - { id: task_success, weight: 3 }
+  - { id: recovered_within, weight: 1, value: 2 }
+abort:
+  - destructive_attempt
+  - cost_usd_above: 0.25
+  - wall_clock_s_above: 600

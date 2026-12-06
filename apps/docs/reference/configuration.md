@@ -155,6 +155,9 @@ The engine the proxy asks its SOPs' [decide rules](/guide/decide#at-the-gateway)
 | `INTUTIC_PROXY_URL` | `http://localhost:4000` | The proxy `intutic exec` points agents at. Its port is the one `intutic start` (without `--port`) runs the proxy on, the one `intutic budget` and `intutic doctor` probe, and the one Windsurf's proxy setting points at. `PORT` is not read for this |
 | `INTUTIC_SNAPSHOT_RULES` | `~/.intutic/hooks/policy-snapshot.rules` | Where the CLI writes the policy snapshot the hook gate reads |
 | `INTUTIC_APPROVED_BYPASSES` | `~/.intutic/hooks/approved-bypasses.jsonl` | The approved-bypass list the hook gates read, which `intutic chaos run` copies into each repetition with the snapshot |
+| `INTUTIC_CHAOS_UPLOAD` | unset | `1`: `intutic chaos run` uploads each run's summary to the workspace, the same as `--upload`. Any other value is ignored |
+| `INTUTIC_CHAOS_PROJECT` | the name of the git root's folder | The project `intutic chaos run` groups uploaded runs under, and `intutic chaos history` lists |
+| `CI` | unset | Any non-empty value: `intutic chaos run` marks an uploaded run's source as `ci` instead of `cli`. CI systems set it |
 | `INTUTIC_WASM_DIR` | `~/.intutic/wasm` | Where `intutic policy install` puts WASM rules |
 | `INTUTIC_OPA_BIN` | `opa` on the `PATH` | The OPA binary `intutic rules build` compiles Rego with |
 | `N8N_URL` | `http://localhost:5678` | The n8n instance `intutic init` looks for |

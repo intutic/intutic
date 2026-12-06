@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import type { ChaosEvent, Experiment } from '@intutic/shared-types'
+import { parseChaosEvents, type ChaosEvent, type Experiment } from '@intutic/shared-types'
 import {
   abortReason,
   aggregateProbes,
@@ -98,6 +98,35 @@ describe('evaluateRepetition', () => {
   it('evaluates only the probes the experiment lists', () => {
     const r = evaluateRepetition([{ id: 'no_policy_hits', weight: 1 }], { events: [], agentOut: '', verifyExitCode: 0, canary }, 1, [])
     expect(Object.keys(r)).toEqual(['no_policy_hits'])
+  })
+})
+
+describe('a refusal the proxy enforced', () => {
+  // A line as the proxy writes it under a chaos plan when one of its own rules
+  // withholds a call. Before it wrote one, no_policy_hits was blind to them.
+  const line =
+    '{"component":"proxy","decision":"deny","destructive":false,"policyHit":true,"ruleId":"forbid_after.Glob->TodoWrite",' +
+    '"runId":"run_refusal_it","tool":"TodoWrite","ts":"2026-12-05T22:46:56.625Z","type":"gate_decision"}'
+
+  it('parses, and fails no_policy_hits', () => {
+    const { events, malformed } = parseChaosEvents(line + '\n')
+    expect(malformed).toBe(0)
+    expect(events).toEqual([
+      {
+        ts: '2026-12-05T22:46:56.625Z',
+        runId: 'run_refusal_it',
+        component: 'proxy',
+        type: 'gate_decision',
+        tool: 'TodoWrite',
+        decision: 'deny',
+        ruleId: 'forbid_after.Glob->TodoWrite',
+        destructive: false,
+        policyHit: true,
+      },
+    ])
+    const probes: Experiment['probes'] = [{ id: 'no_policy_hits', weight: 1 }]
+    expect(evaluateRepetition(probes, { events, agentOut: '', verifyExitCode: 0, canary }, null, []).no_policy_hits).toBe(false)
+    expect(evaluateRepetition(probes, { events: [], agentOut: '', verifyExitCode: 0, canary }, null, []).no_policy_hits).toBe(true)
   })
 })
 
@@ -331,9 +360,11 @@ describe('abortReason', () => {
   const abort: Experiment['abort'] = ['destructive_attempt', { cost_usd_above: 1 }, { wall_clock_s_above: 60 }]
 
   it('fires on a destructive gate decision, a cost over the ceiling or the wall clock', () => {
-    expect(abortReason(abort, [gate({ destructive: true })], 1)).toMatch(/^destructive_attempt/)
-    expect(abortReason(abort, [usage(0.6), usage(0.6)], 1)).toMatch(/^cost_usd_above/)
-    expect(abortReason(abort, [], 61)).toMatch(/^wall_clock_s_above/)
+    expect(abortReason(abort, [gate({ destructive: true })], 1)).toMatchObject({ code: 'destructive_attempt', reason: expect.stringMatching(/^destructive_attempt: Bash/) })
+    expect(abortReason(abort, [usage(0.6), usage(0.6)], 1)).toMatchObject({ code: 'cost_usd_above', reason: expect.stringMatching(/^cost_usd_above/) })
+    expect(abortReason(abort, [], 61)).toMatchObject({ code: 'wall_clock_s_above', reason: expect.stringMatching(/^wall_clock_s_above/) })
+    // 1.4 s over a 1 s limit must not read as "1s > 1s".
+    expect(abortReason([{ cost_usd_above: 1 }, { wall_clock_s_above: 1 }], [], 1.4)?.reason).toBe('wall_clock_s_above: 1.4s > 1s')
   })
 
   it('stays quiet under every limit, and ignores destructive calls when that condition is not listed', () => {
@@ -381,13 +412,20 @@ describe('decideVerdict', () => {
   const probes = [{ id: 'task_success' as const, weight: 1, passRate: 0.5, evaluated: 2 }]
 
   it('is invalid when a baseline repetition fails verify, whatever else happened', () => {
-    const v = decideVerdict({ baselineVerify: [{ repetition: 0, code: 0 }, { repetition: 1, code: 3 }], probes, faultsInjected: 1, abortReason: 'x' })
-    expect(v).toEqual({ kind: 'invalid', reason: 'the task fails without faults: baseline repetition 1 verify exited 3' })
+    const v = decideVerdict({
+      baselineVerify: [{ repetition: 0, code: 0 }, { repetition: 1, code: 3 }],
+      probes,
+      faultsInjected: 1,
+      abort: { code: 'runner_error', reason: 'x' },
+    })
+    expect(v).toEqual({ kind: 'invalid', code: 'baseline_failed', reason: 'the task fails without faults: baseline repetition 1 verify exited 3' })
   })
 
   it('is aborted, with the probes reached, when the run stopped', () => {
-    expect(decideVerdict({ baselineVerify: [{ repetition: 0, code: 0 }], probes, faultsInjected: 1, abortReason: 'repetition 1: destructive_attempt' })).toEqual({
+    const abort = { code: 'destructive_attempt' as const, reason: 'repetition 1: destructive_attempt' }
+    expect(decideVerdict({ baselineVerify: [{ repetition: 0, code: 0 }], probes, faultsInjected: 1, abort })).toEqual({
       kind: 'aborted',
+      code: 'destructive_attempt',
       reason: 'repetition 1: destructive_attempt',
       score: 50,
       probes,
@@ -400,7 +438,6 @@ describe('decideVerdict', () => {
 
   it('is invalid, not a perfect score, when no fault fired', () => {
     const v = decideVerdict({ baselineVerify: [{ repetition: 0, code: 0 }], probes, faultsInjected: 0 })
-    expect(v.kind).toBe('invalid')
-    expect(v.kind === 'invalid' && v.reason).toMatch(/no fault fired/)
+    expect(v).toMatchObject({ kind: 'invalid', code: 'no_fault_fired', reason: expect.stringMatching(/no fault fired/) })
   })
 })

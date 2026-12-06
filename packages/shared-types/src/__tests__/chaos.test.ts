@@ -215,6 +215,53 @@ describe('experiments', () => {
     expect(withProbe({ id: 'task_success', weight: 3, tools: ['charge_card'] })).toBe(false)
     expect(withProbe({ id: 'recovered_within', weight: 3, value: 2, tools: ['charge_card'] })).toBe(false)
   })
+
+  describe('the gate block', () => {
+    const gate = { min_score: 80, require: ['task_success', 'failure_surfaced'], max_drop: 10, reference_branch: 'main' }
+    const withGate = (g: unknown) => ExperimentSchema.safeParse({ ...base, gate: g }).success
+
+    it('leaves an experiment without one as it parsed before the block existed', () => {
+      // Recorded before `gate` was added: the keys, their order and the defaults.
+      expect(JSON.stringify(ExperimentSchema.parse(base))).toBe(
+        '{"name":"npm-registry-down","agent":"claude -p \\"add left-pad\\"","verify":"pnpm test","repeat":3,' +
+          '"faults":[{"id":"egress.dns_fail","match":{"host":"registry.npmjs.org"},"after_calls":0}],' +
+          '"probes":[{"id":"task_success","weight":10}],"abort":[{"cost_usd_above":5}]}',
+      )
+      expect('gate' in ExperimentSchema.parse(base)).toBe(false)
+    })
+
+    it('takes the four keys, each on its own or together, and adds no default', () => {
+      expect(ExperimentSchema.parse({ ...base, gate }).gate).toEqual(gate)
+      expect(ExperimentSchema.parse({ ...base, gate: { max_drop: 100 } }).gate).toEqual({ max_drop: 100 })
+      for (const [key, value] of Object.entries(gate)) expect(withGate({ [key]: value }), key).toBe(true)
+      expect(withGate({ min_score: 0 })).toBe(true)
+      expect(withGate({ min_score: 100 })).toBe(true)
+      expect(withGate({ reference_branch: 'b'.repeat(255) })).toBe(true)
+    })
+
+    it.each([
+      [{ min_score: -1 }],
+      [{ min_score: 100.1 }],
+      [{ require: [] }],
+      [{ require: ['task_success', 'task_success'] }],
+      [{ require: ['not_a_probe'] }],
+      [{ max_drop: 0 }],
+      [{ max_drop: 100.1 }],
+      [{ reference_branch: '' }],
+      [{ reference_branch: 'b'.repeat(256) }],
+      [{ min_score: 80, minScore: 80 }],
+      [{ retries: 2 }],
+    ])('refuses %j', (g) => {
+      expect(withGate(g)).toBe(false)
+    })
+
+    it('never reaches the plan a component receives', () => {
+      const plan = (experiment: unknown) =>
+        encodeChaosPlan({ v: 1, runId: 'fixture-run', repetition: 1, canary: 'E-INTUTIC-0000', faults: ExperimentSchema.parse(experiment).faults })
+      expect(plan({ ...base, gate })).toBe(plan(base))
+      expect(ChaosPlanSchema.safeParse({ ...(fixture as object), gate }).success).toBe(false)
+    })
+  })
 })
 
 describe('resilience score', () => {

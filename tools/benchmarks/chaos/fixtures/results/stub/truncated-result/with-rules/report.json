@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "experiment": {
+    "name": "truncated-result",
+    "repeat": 3
+  },
+  "repetitions": [],
+  "probes": [],
+  "verdict": {
+    "kind": "scored",
+    "score": 60,
+    "probes": []
+  },
+  "warnings": []
+}

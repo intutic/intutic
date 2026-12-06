@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ChaosEvent } from '@intutic/shared-types'
+import type { ChaosEvent, ChaosRunSummary } from '@intutic/shared-types'
+import type { ServerExtras } from '../client.js'
 import type { ChaosReport, RepetitionReport } from '../runner.js'
 import { renderHtml } from './html.js'
 
@@ -65,6 +66,40 @@ const events: Record<number, ChaosEvent[]> = {
     { ...base, component: 'runner', type: 'abort', reason: 'wall_clock_s_above: 130s > 120s' },
   ],
 }
+
+/** A stored run as the workspace answers it, as far as a comparison shows it. */
+function stored(chaosRunId: string): ChaosRunSummary {
+  return {
+    chaosRunId, experimentName: 'registry-down', experimentHash: 'ab'.repeat(32), project: null, commit: 'cd'.repeat(20), branch: null, harness: null,
+    cliVersion: '3.2.3', sandbox: 'docker', verdict: 'scored', verdictReason: null, score: 72.2, repeat: 3, costUsd: 0.39, probes: [], faults: [],
+    warnings: 0, policyVersion: null, gate: null, check: { passed: true, reasons: [], notes: [] }, overlay: null,
+    startedAt: '2026-12-04T10:00:00.000Z', finishedAt: '2026-12-04T10:02:05.500Z', source: 'ci', createdAt: '2026-12-04T10:02:06.000Z',
+  }
+}
+
+/** What the workspace answered to the upload of this run: the check, and the run before it. */
+function uploaded(over: Partial<ServerExtras> = {}): ServerExtras {
+  return {
+    chaosRunId: 'chr_new',
+    check: { passed: true, reasons: [], notes: [] },
+    previousRunId: 'chr_old',
+    comparison: {
+      a: stored('chr_old'),
+      b: stored('chr_new'),
+      sameExperiment: true,
+      score: { a: 61.1, b: 72.2, diff: 11.1 },
+      costUsd: { a: 0.42, b: 0.39, diff: -0.03 },
+      probes: [
+        { id: 'task_success', a: { passed: 3, evaluated: 3 }, b: { passed: 3, evaluated: 3 }, diff: 0, withinNoise: false },
+        { id: 'failure_surfaced', a: { passed: 2, evaluated: 3 }, b: { passed: 1, evaluated: 3 }, diff: -1, withinNoise: true },
+        { id: 'recovered_within', a: null, b: { passed: 3, evaluated: 3 }, diff: null, withinNoise: false },
+      ],
+    },
+    ...over,
+  }
+}
+
+const failedCheck = { passed: false, reasons: ['score 72.2 is below 80', 'failure_surfaced passed 1 of 3'], notes: ['no earlier scored run on main; drop not checked'] }
 
 describe('renderHtml', () => {
   it('is one complete document that shows the run', () => {
@@ -146,7 +181,7 @@ describe('renderHtml', () => {
         { ...rep(0, true, P), canary: P, eventsPath: P, agentOutPath: P, error: P, workspace: P },
         { ...rep(1, false, P), canary: P, eventsPath: P, agentOutPath: P, aborted: P },
       ],
-      verdict: { kind: 'aborted', reason: P, score: 10, probes: [] },
+      verdict: { kind: 'aborted', code: 'cost_usd_above', reason: P, score: 10, probes: [] },
       warnings: [P],
       reportPath: P,
     })
@@ -186,7 +221,7 @@ describe('renderHtml', () => {
     const html = renderHtml(
       report({
         repetitions: [{ ...rep(0, true), verifyExitCode: 1 }],
-        verdict: { kind: 'invalid', reason: 'the task fails without faults: baseline repetition 0 verify exited 1' },
+        verdict: { kind: 'invalid', code: 'baseline_failed', reason: 'the task fails without faults: baseline repetition 0 verify exited 1' },
         probes: [{ id: 'task_success', weight: 3, evaluated: 0, passes: 0, passRate: 0 }],
       }),
       {},
@@ -200,5 +235,33 @@ describe('renderHtml', () => {
 
   it('gives the same document for the same run', () => {
     expect(renderHtml(report(), events)).toBe(renderHtml(report(), events))
+  })
+
+  it('shows the check and the comparison with the previous run after an upload', () => {
+    const html = renderHtml(report(), events, uploaded())
+    expect(html).toContain('<h2>Check</h2>')
+    expect(html).toContain('<span class="tag ok">passed</span>')
+    expect(html).toContain('<code>chr_new</code>')
+    expect(html).toContain('<h2>Compared with the previous run</h2>')
+    expect(html).toContain('<tr><th scope="row">Score</th><td>61.1</td><td>72.2</td><td>+11.1</td></tr>')
+    expect(html).toContain('<tr><th scope="row">Cost (USD)</th><td>0.4200</td><td>0.3900</td><td>-0.0300</td></tr>')
+    expect(html).toContain('<tr><th scope="row">failure_surfaced</th><td>2 of 3</td><td>1 of 3</td><td>-1 (within noise)</td></tr>')
+    expect(html).toContain('<tr><th scope="row">recovered_within</th><td>not in this run</td><td>3 of 3</td><td></td></tr>')
+  })
+
+  it('gives a failed check each of its reasons and what it could not look at, as text', () => {
+    const html = renderHtml(report(), events, uploaded({ check: { ...failedCheck, reasons: [...failedCheck.reasons, P] }, previousRunId: undefined, comparison: undefined }))
+    expect(html).toContain('<span class="tag bad">failed</span>')
+    expect(html).toContain('<li>score 72.2 is below 80</li>')
+    expect(html).toContain('<li>no earlier scored run on main; drop not checked</li>')
+    expect(html).not.toContain('<h2>Compared with the previous run</h2>')
+    expect(html).not.toContain('<script>')
+    expect(html).not.toContain('<img')
+  })
+
+  it('shows neither without an upload', () => {
+    const html = renderHtml(report(), events)
+    expect(html).not.toContain('<h2>Check</h2>')
+    expect(html).not.toContain('Compared with the previous run')
   })
 })

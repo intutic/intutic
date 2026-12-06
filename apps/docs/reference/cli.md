@@ -4737,6 +4737,7 @@ Run a chaos experiment: the agent with a known fault injected, in the sandbox, s
 ```bash
 intutic chaos run <file> [--sandbox-image <image>] [--out <report.json>] [--keep]
                          [--junit <file>] [--markdown <file>] [--html <file>] [--yes]
+                         [--upload] [--check]
 ```
 
 **Arguments:**
@@ -4752,14 +4753,60 @@ intutic chaos run <file> [--sandbox-image <image>] [--out <report.json>] [--keep
 | `--sandbox-image <image>` | Sandbox image; must contain the agent. Overrides the experiment's `sandbox_image`. Default: the [`intutic exec --sandbox`](#intutic-exec) image. For a Node agent, extend `intutic/sandbox:<CLI version>-node` ([Bring your agent](/guide/chaos-engineering#bring-your-agent)). |
 | `--out <report.json>` | Where to write the JSON report. Default: `intutic-chaos/report-<name>-<timestamp>.json` under the OS temp directory. The path is printed. |
 | `--keep` | Keep each repetition's git worktree instead of removing it. |
-| `--junit <file>` | Also write the result as JUnit XML: one test case per probe, failed when the probe did not pass every faulted repetition, skipped when it was not evaluated. An invalid or aborted run adds an erroring `verdict` case. |
+| `--junit <file>` | Also write the result as JUnit XML: one test case per probe, failed when the probe did not pass every faulted repetition, skipped when it was not evaluated. An invalid or aborted run adds an erroring `verdict` case. An uploaded run adds a `gate` case with the workspace's check; a failed check fails it only under `--check`. |
 | `--markdown <file>` | Also write a Markdown summary (verdict, score, probes, warnings), for a pull request or a CI job summary. |
 | `--html <file>` | Also write one self-contained HTML report with every repetition's events, each baseline beside its faulted run. No script, nothing loaded. |
 | `--yes` | Do not ask before running. Without a terminal nothing is asked. |
+| `--upload` | After the JSON report is written, send a summary of the run (names and counts, no agent output) to the workspace this machine is logged in to, and print the workspace's check of the experiment's `gate` and the comparison with the previous run: the latest earlier scored run of the same experiment and project. The same as `INTUTIC_CHAOS_UPLOAD=1`. A failed upload is a warning and does not change the exit code. |
+| `--check` | Upload, and exit 3 when the workspace's check fails, or 1 when the upload or the check cannot complete (for example when this machine is not logged in). |
 
 Prints a [pre-flight summary](/guide/chaos-engineering#how-a-run-works) first: each fault in plain words, the repetitions, the worst-case spend, the sandbox image and the gates it found. At a terminal it asks before running, and exits 1 if you decline. The three report files are written after the run whatever the verdict; one that cannot be written is reported and does not change the exit code ([In CI](/guide/chaos-engineering#in-ci)).
 
 Refuses to start when a tracked file has uncommitted changes (each repetition is a fresh worktree of `HEAD`; untracked files do not refuse a run) or without an available sandbox backend; it never runs the agent on the host. Runs `repeat` baseline repetitions, then `repeat` faulted ones, each behind a dedicated proxy on a free port. Each worktree gets the project's generated gates, its Claude Code, Codex and Cursor project hook settings and the policy snapshot, with the project's path rewritten to `/work`; the output names what was carried in and warns when the project has no gates ([Bring your agent](/guide/chaos-engineering#bring-your-agent)). Exits 0 when the run is scored, 1 when it was aborted or refused to start (or the file is invalid), 2 when the run is invalid (the baseline failed `verify`).
+
+With `--upload` (or `INTUTIC_CHAOS_UPLOAD=1`), runs are grouped under a project: `INTUTIC_CHAOS_PROJECT`, or the name of the git root's folder when it is not set. The workspace's answer (the run id, the check and the previous run's id) is written into the JSON report as its `upload` block, and the JUnit, Markdown and HTML reports show the check. Without `--check` the exit codes above stand. With `--check`, the run exits 3 when the check failed, printing each reason, and 1 when the upload or the check could not complete.
+
+---
+
+## `intutic chaos history`
+
+List this project's uploaded runs, newest first, from the workspace this machine is logged in to: id, experiment, branch, commit, verdict, score, check, cost and start time.
+
+```bash
+intutic chaos history [--experiment <name>] [--limit <n>]
+```
+
+**Options:**
+
+| Option | Description |
+|--------|-------------|
+| `--experiment <name>` | Only the runs of this experiment. |
+| `--limit <n>` | At most this many runs, from 1 to 100. Default: 50. |
+
+The project is `INTUTIC_CHAOS_PROJECT`, or the name of the git root's folder when it is not set. Exits 1 when this machine is not logged in, the workspace refuses, or `--limit` is out of range.
+
+---
+
+## `intutic chaos compare`
+
+Print two uploaded runs side by side: score, cost and each probe's pass count, with the differences the workspace worked out.
+
+```bash
+intutic chaos compare <run> [with] [--force]
+```
+
+| Argument | Description |
+|----------|-------------|
+| `run` | A run id, as `chaos history` lists it |
+| `with` | The run to compare it with, or `previous` for the latest earlier scored run of the same experiment and project. Default: `previous` |
+
+**Options:**
+
+| Option | Description |
+|--------|-------------|
+| `--force` | Compare runs of two different experiments. The output starts with a warning. |
+
+The `with` run is printed first and `run` second; each difference is `run` minus `with`. Without `--force`, runs of two different experiments are refused. Exits 1 when a run is not found, `run` has no earlier scored run to compare with, the runs are of two different experiments and `--force` was not given, or this machine is not logged in.
 
 ---
 
@@ -5163,5 +5210,7 @@ Environment variables the CLI, and the hook gates and proxy it sets up, read. Co
 | `INTUTIC_FC_PREFIX` | `intutic exec --sandbox firecracker` | Prefix length of the tap link. Default `30`. |
 | `INTUTIC_FC_VCPUS` | `intutic exec --sandbox firecracker` | Guest vCPU count. Default `1`. |
 | `INTUTIC_FC_MEM` | `intutic exec --sandbox firecracker` | Guest memory in MiB. Default `512`. |
+| `INTUTIC_CHAOS_UPLOAD` | `intutic chaos run` | `1` uploads each run's summary to the workspace, the same as `--upload`. Any other value is ignored. |
+| `INTUTIC_CHAOS_PROJECT` | `intutic chaos run`, `chaos history` | The project uploaded runs are grouped under. Default: the name of the git root's folder. |
 
 The control plane itself is chosen as described in [Choosing a control plane](#control-plane-url).

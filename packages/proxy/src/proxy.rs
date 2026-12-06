@@ -6127,6 +6127,16 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                         "SHADOW: would have blocked this request"
                     );
                 } else {
+                    // A chaos run's report counts a passed `max_calls` ceiling
+                    // among the rules that fired, whichever finding the
+                    // refusal names.
+                    if let Some(chaos) = crate::chaos::active() {
+                        if let Some(token) = findings.iter().find_map(
+                            crate::plugins::anomaly::detectors::CallCeilingDetector::passed_token,
+                        ) {
+                            chaos.record_refusal(token, &format!("max_calls.{token}"));
+                        }
+                    }
                     crate::metrics::record_policy_refusal("anomaly", "kill");
                     return json_error_detailed(
                         StatusCode::FORBIDDEN,
@@ -8753,6 +8763,12 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                                 );
                                 gate_finding =
                                     crate::telemetry::FindingWire::from_rule_denial(&denial);
+                                // Once: the stream ends with this refusal.
+                                if let Some(chaos) = crate::chaos::active() {
+                                    if let Some((tool, rule)) = denial.withheld_by() {
+                                        chaos.record_refusal(tool, rule);
+                                    }
+                                }
                                 // Cross-provider streams reach the client as
                                 // OpenAI chunks whatever the upstream was, and
                                 // the withheld event's index means something
@@ -10732,6 +10748,11 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                 "{}",
                 denial.log_message()
             );
+            if let Some(chaos) = crate::chaos::active() {
+                if let Some((tool, rule)) = denial.withheld_by() {
+                    chaos.record_refusal(tool, rule);
+                }
+            }
             // Cross-provider bodies were translated to the caller's OpenAI
             // shape above (Chat Completions or Responses), so the client is
             // expecting that shape whatever the upstream was.

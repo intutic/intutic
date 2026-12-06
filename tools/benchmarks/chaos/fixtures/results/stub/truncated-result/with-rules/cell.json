@@ -1,0 +1,9 @@
+{
+  "agent": "stub",
+  "experiment": "truncated-result",
+  "arm": "with-rules",
+  "repeat": 3,
+  "cli": "3.1.0",
+  "image": "intutic/chaos-e2e:3.2.3-node",
+  "exitCode": 0
+}

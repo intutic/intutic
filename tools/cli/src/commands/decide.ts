@@ -68,6 +68,7 @@ import {
   type DecideRule,
   type DecideRuleEntry,
 } from '@intutic/shared-types'
+import { controlPlaneLogin, controlPlaneRequest, type ControlPlane } from '../lib/controlPlane.js'
 import { log } from '../lib/logger.js'
 import { parsePolicySnapshot, resolveSnapshotRulesPath } from '../lib/policySnapshot.js'
 import {
@@ -521,42 +522,6 @@ interface ServedCalibration {
   band: DecideBand
   /** As served, so the pre-registration names exactly this combiner; null for a band-only calibration. */
   combiner: { bias: number; weights: Record<string, number> } | null
-}
-
-/** How long one request to the control plane may take. */
-const CONTROL_PLANE_TIMEOUT_MS = 10_000
-
-interface ControlPlane {
-  url: string
-  apiKey: string
-}
-
-/** The control plane this machine is logged in to, or null when it is not. */
-async function controlPlaneLogin(): Promise<ControlPlane | null> {
-  const { loadCredentials } = await import('../config/store.js')
-  const creds = await loadCredentials()
-  if (!creds || !creds.controlPlaneUrl || !creds.apiKey) return null
-  let end = creds.controlPlaneUrl.length
-  while (end > 0 && creds.controlPlaneUrl.charCodeAt(end - 1) === 0x2f) end--
-  return { url: creds.controlPlaneUrl.slice(0, end), apiKey: creds.apiKey }
-}
-
-/** One JSON request to the control plane. Throws when it gets no answer; a non-2xx answer is returned. */
-async function controlPlaneRequest(cp: ControlPlane, method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; body: Record<string, unknown> | null }> {
-  const res = await fetch(`${cp.url}${path}`, {
-    method,
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${cp.apiKey}` },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    signal: AbortSignal.timeout(CONTROL_PLANE_TIMEOUT_MS),
-  })
-  const { unwrapToonEnvelope } = await import('../lib/api.js')
-  let parsed: unknown
-  try {
-    parsed = unwrapToonEnvelope(await res.json())
-  } catch {
-    parsed = null
-  }
-  return { status: res.status, body: typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null }
 }
 
 function errorText(r: { status: number; body: Record<string, unknown> | null }): string {

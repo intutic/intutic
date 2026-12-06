@@ -24,6 +24,7 @@
 
 import { createWriteStream, type WriteStream } from 'node:fs'
 import * as fs from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import * as path from 'node:path'
 import {
   CHAOS_EVENTS_ENV,
@@ -32,13 +33,17 @@ import {
   CHAOS_TUNNEL_TOKEN_ENV,
   encodeChaosPlan,
   parseChaosEvents,
+  type ChaosCheck,
   type ChaosEvent,
   type Experiment,
   type ProbeId,
   type RunVerdict,
 } from '@intutic/shared-types'
+import { omittedNames } from './evidence.js'
+import { experimentHash } from './experiment.js'
 import {
   abortReason,
+  type StopReason,
   aggregateProbes,
   decideVerdict,
   duplicateCallWarnings,
@@ -49,6 +54,8 @@ import {
   type ProbeResult,
 } from './probes.js'
 import { prepareWorkspace, SANDBOX_ROOT, type PreparedWorkspace } from './workspace.js'
+
+const { version: cliVersion } = createRequire(import.meta.url)('../../../package.json') as { version: string }
 
 /** Where the runner's files live inside a repetition's workspace. */
 export const CHAOS_DIR = '.intutic-chaos'
@@ -89,6 +96,10 @@ export interface ChaosDeps {
   git: {
     /** `git status --porcelain` output; throws outside a repository. */
     status(cwd: string): Promise<string>
+    /** `git rev-parse HEAD`: the commit every repetition starts from. */
+    head(cwd: string): Promise<string>
+    /** `git branch --show-current`: empty on a detached HEAD. */
+    branch(cwd: string): Promise<string>
     worktreeAdd(cwd: string, dir: string): Promise<void>
     worktreeRemove(cwd: string, dir: string): Promise<void>
   }
@@ -149,6 +160,19 @@ export interface ChaosReport {
   warnings: string[]
   malformedEvents: number
   reportPath: string
+  /** What the run ran on. Absent in a report written before this was recorded. */
+  context?: {
+    /** {@link experimentHash} of the experiment. */
+    experimentHash: string
+    commit: string
+    /** Absent on a detached HEAD. */
+    branch?: string
+    cliVersion: string
+    /** The `#digest` of the policy snapshot the gates were given; absent when they had none. */
+    policyVersion?: string
+  }
+  /** What the workspace answered when the run was uploaded. Absent when it was not. */
+  upload?: { chaosRunId: string; check: ChaosCheck; previousRunId?: string }
 }
 
 interface RepetitionOutcome {
@@ -156,6 +180,8 @@ interface RepetitionOutcome {
   events: ChaosEvent[]
   /** What carrying the gates in did; absent when the worktree was never made. */
   prepared?: PreparedWorkspace
+  /** The code of `report.aborted`. */
+  abortCode?: StopReason['code']
 }
 
 /**
@@ -220,8 +246,10 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
   // none of them, and the baseline and faulted runs must start from the same
   // commit for the comparison to mean anything.
   let status: string
+  let commit: string
   try {
     status = await deps.git.status(cwd)
+    commit = (await deps.git.head(cwd)).trim()
   } catch (err) {
     throw new ChaosRefusal(`chaos run needs a git repository: ${err instanceof Error ? err.message : String(err)}`)
   }
@@ -232,6 +260,11 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
       'the working tree has uncommitted changes. Every repetition starts from a fresh worktree of HEAD, ' +
         'so commit or stash them first — otherwise the agent would run against code you are not looking at.',
     )
+  }
+
+  // The report is written last, after every repetition has been paid for.
+  if ((await fs.stat(opts.outPath).catch(() => null))?.isDirectory()) {
+    throw new ChaosRefusal(`--out names a directory (${opts.outPath}); name the report file, such as ${path.join(opts.outPath, 'report.json')}`)
   }
 
   // Before the sandbox is prepared: a run this refuses has cost nothing yet.
@@ -245,9 +278,11 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
       '(INTUTIC_EGRESS_ALLOW adds hosts)',
   )
 
-  const artifactsRoot = opts.outPath.replace(/\.json$/i, '')
+  // Beside the report, never at its path: a report named without `.json`
+  // would otherwise find a folder where it is to be written.
+  const artifactsRoot = /\.json$/i.test(opts.outPath) ? opts.outPath.slice(0, -5) : `${opts.outPath}.artifacts`
   const repetitions: RepetitionOutcome[] = []
-  let stopReason: string | undefined
+  let stop: StopReason | undefined
   let skippedFaulted = false
 
   for (let i = 0; i < experiment.repeat * 2; i++) {
@@ -262,12 +297,12 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
     repetitions.push(outcome)
     if (outcome.prepared && !repetitions.some((r) => r !== outcome && r.prepared)) logPrepared(outcome.prepared, deps)
     if (outcome.report.error) {
-      stopReason = `runner error in repetition ${i}: ${outcome.report.error}`
+      stop = { code: 'runner_error', reason: `runner error in repetition ${i}: ${outcome.report.error}` }
       break
     }
     if (outcome.report.aborted) {
       // An aborted run is not resumed.
-      stopReason = `repetition ${i}: ${outcome.report.aborted}`
+      stop = { code: outcome.abortCode ?? 'runner_error', reason: `repetition ${i}: ${outcome.report.aborted}` }
       break
     }
   }
@@ -317,12 +352,23 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
   const malformed = repetitions.reduce((s, r) => s + r.report.malformedEvents, 0)
   if (malformed) warnings.push(`${malformed} malformed event line${malformed > 1 ? 's' : ''} ignored`)
   if (skippedFaulted) warnings.push('faulted repetitions skipped: a baseline repetition failed verify')
+  // Counted, never named: a name that fits no grammar may be free text.
+  const omitted = omittedNames(experiment, usable.map((r) => ({ repetition: r.report.repetition, events: r.events })))
+  if (omitted) {
+    warnings.push(
+      `${omitted} tool name${omitted > 1 ? 's' : ''} or rule id${omitted > 1 ? 's' : ''} in the events do${omitted > 1 ? '' : 'es'} not fit the grammar of an upload ` +
+        `and ${omitted > 1 ? 'are' : 'is'} left out of the evidence it carries`,
+    )
+  }
+
+  const branch = (await deps.git.branch(cwd).catch(() => '')).trim()
+  const policyVersion = opts.snapshotRules ? /^#digest (\S{1,64})$/m.exec(await readOr(opts.snapshotRules, ''))?.[1] : undefined
 
   const verdict = decideVerdict({
     baselineVerify: baselines.map((r) => ({ repetition: r.report.repetition, code: r.report.verifyExitCode })),
     probes,
     faultsInjected: faulted.reduce((n, r) => n + r.events.filter((e) => e.type === 'fault_injected').length, 0),
-    abortReason: stopReason,
+    abort: stop,
   })
 
   const report: ChaosReport = {
@@ -337,6 +383,13 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
     warnings,
     malformedEvents: malformed,
     reportPath: opts.outPath,
+    context: {
+      experimentHash: experimentHash(experiment),
+      commit,
+      ...(branch ? { branch } : {}),
+      cliVersion,
+      ...(policyVersion ? { policyVersion } : {}),
+    },
   }
   await fs.mkdir(path.dirname(opts.outPath), { recursive: true })
   await fs.writeFile(opts.outPath, JSON.stringify(report, null, 2) + '\n')
@@ -384,6 +437,7 @@ async function runRepetition(
   let worktreeAdded = false
   let proxy: ProxyProcess | undefined
   let prepared: PreparedWorkspace | undefined
+  let abortCode: StopReason['code'] | undefined
 
   try {
     await deps.git.worktreeAdd(opts.cwd, workspace)
@@ -459,8 +513,10 @@ async function runRepetition(
     const check = async (): Promise<void> => {
       if (report.aborted) return
       const { events } = parseChaosEvents(await readOr(eventsPath, ''))
-      const reason = abortReason(experiment.abort, events, (Date.now() - agentStarted) / 1000)
-      if (!reason) return
+      const hit = abortReason(experiment.abort, events, (Date.now() - agentStarted) / 1000)
+      if (!hit) return
+      const { reason } = hit
+      abortCode = hit.code
       report.aborted = reason
       await fs.appendFile(
         eventsPath,
@@ -519,7 +575,10 @@ async function runRepetition(
     report.durationS = Math.round((Date.now() - started) / 100) / 10
     // Keep what the repetition left behind next to the report: the worktree
     // that holds it is about to go.
-    await fs.cp(chaosDir, artifactsDir, { recursive: true }).catch(() => {})
+    // Without them an upload would carry no evidence, and is refused; say why here.
+    await fs.cp(chaosDir, artifactsDir, { recursive: true }).catch((err) => {
+      deps.log.warn(`Could not keep repetition ${index}'s events next to the report: ${err instanceof Error ? err.message : String(err)}`)
+    })
     if (worktreeAdded && !opts.keep) {
       await deps.git.worktreeRemove(opts.cwd, workspace).catch((err) => {
         deps.log.warn(`Could not remove worktree ${workspace}: ${err instanceof Error ? err.message : String(err)}`)
@@ -535,7 +594,7 @@ async function runRepetition(
   const { events, malformed } = parseChaosEvents(await readOr(report.eventsPath, await readOr(eventsPath, '')))
   report.malformedEvents = malformed
   report.costUsd = repetitionCost(events)
-  return { report, events, prepared }
+  return { report, events, prepared, abortCode }
 }
 
 /** Say what carrying the gates in did, once per run. */

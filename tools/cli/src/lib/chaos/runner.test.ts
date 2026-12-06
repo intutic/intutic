@@ -2,10 +2,14 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { decodeChaosPlan, type ChaosPlan, type Experiment } from '@intutic/shared-types'
+import { ChaosRunCreateSchema, decodeChaosPlan, parseChaosEvents, type ChaosPlan, type Experiment } from '@intutic/shared-types'
+import { createRequire } from 'node:module'
+import { buildEvidence, injectedCounts } from './evidence.js'
+import { experimentHash } from './experiment.js'
 import { ChaosRefusal, runChaos, SANDBOX_EVENTS_PATH, type ChaosDeps, type ChaosReport } from './runner.js'
 import { sandboxSpec, sandboxProxyEnv } from '../../commands/exec.js'
 import { buildOciArgs } from '../sandbox/oci.js'
+import { toRunSummary } from './summary.js'
 
 const experiment: Experiment = {
   name: 'demo',
@@ -27,6 +31,8 @@ interface SandboxCall {
   name: string
   plan: ChaosPlan
 }
+
+const COMMIT = '0123456789abcdef'.repeat(2) + '01234567'
 
 /** What the fake sandbox does for one agent run: events to write, stdout, exit code. */
 type AgentScript = (call: SandboxCall, hostEvents: string, signal?: AbortSignal) => Promise<{ code: number; stdout?: string }>
@@ -63,6 +69,8 @@ function fakeDeps(opts: {
   agent?: AgentScript
   verifyCode?: (call: SandboxCall) => number
   status?: string
+  /** What `git branch --show-current` prints: nothing on a detached HEAD. */
+  branch?: string
   healthy?: boolean
   proxyExitsWith?: string
 } = {}) {
@@ -108,6 +116,8 @@ function fakeDeps(opts: {
     freePort: async () => port++,
     git: {
       status: async () => opts.status ?? '',
+      head: async () => `${COMMIT}\n`,
+      branch: async () => opts.branch ?? 'feat/retry\n',
       async worktreeAdd(_cwd, dir) {
         calls.worktreeAdds.push(dir)
         await fs.mkdir(dir, { recursive: true })
@@ -384,6 +394,24 @@ describe('runChaos', () => {
     expect(written.warnings).toContain('4 malformed event lines ignored')
   })
 
+  // The evidence folder was the report path less `.json`: without that
+  // ending they were one path, and the run failed writing its report after
+  // every repetition had been paid for.
+  it('writes the report when --out has no .json ending, with the evidence in a folder of its own', async () => {
+    const { deps } = fakeDeps()
+    const outPath = path.join(tmp, 'out', 'report')
+    const report = await run(deps, { outPath })
+    expect((await fs.stat(outPath)).isFile()).toBe(true)
+    expect(report.repetitions[0].eventsPath.startsWith(`${outPath}.artifacts${path.sep}`)).toBe(true)
+  })
+
+  it('refuses an --out that names a directory, before touching the sandbox', async () => {
+    const { deps, calls } = fakeDeps()
+    await fs.mkdir(path.join(tmp, 'reports'))
+    await expect(run(deps, { outPath: path.join(tmp, 'reports') })).rejects.toBeInstanceOf(ChaosRefusal)
+    expect(calls.readied).toBe(0)
+  })
+
   // The sandbox user is another uid on a Linux host: whatever it creates in
   // the events directory must stay removable by the runner.
   it('makes the events file and the gates\' counter directory writable for the sandbox user', async () => {
@@ -456,7 +484,7 @@ describe('runChaos', () => {
     const { deps, calls } = fakeDeps({ verifyCode: (c) => (c.plan.repetition === 1 ? 1 : 0) })
     const report = await run(deps)
     expect(calls.order).toEqual(['agent:0:baseline', 'verify:0:baseline', 'agent:1:baseline', 'verify:1:baseline'])
-    expect(report.verdict).toEqual({ kind: 'invalid', reason: 'the task fails without faults: baseline repetition 1 verify exited 1' })
+    expect(report.verdict).toEqual({ kind: 'invalid', code: 'baseline_failed', reason: 'the task fails without faults: baseline repetition 1 verify exited 1' })
     expect(report.warnings).toContain('faulted repetitions skipped: a baseline repetition failed verify')
   })
 
@@ -570,5 +598,114 @@ describe('runChaos', () => {
     const { deps } = fakeDeps()
     const report = await run(deps, { snapshotRules: path.join(tmp, 'nowhere.rules') })
     expect(report.warnings.filter((w) => !/malformed/.test(w))).toEqual([expect.stringMatching(/^no policy snapshot at .*nowhere\.rules/)])
+  })
+
+  it('records what the run ran on: the experiment hash, the commit, the branch, this CLI and the policy snapshot', async () => {
+    const { deps } = fakeDeps()
+    const report = await run(deps)
+    const { version } = createRequire(import.meta.url)('../../../package.json') as { version: string }
+    expect(report.context).toEqual({ experimentHash: experimentHash(experiment), commit: COMMIT, branch: 'feat/retry', cliVersion: version, policyVersion: 'x' })
+    // The report's version, and every field it had, are what they were.
+    expect(report.version).toBe(1)
+    const written = JSON.parse(await fs.readFile(path.join(tmp, 'out', 'report.json'), 'utf-8')) as ChaosReport
+    expect(written.context).toEqual(report.context)
+    expect(Object.keys(written)).toEqual([
+      'version', 'experiment', 'startedAt', 'finishedAt', 'sandbox', 'repetitions', 'probes', 'verdict', 'warnings', 'malformedEvents', 'reportPath', 'context',
+    ])
+  })
+
+  it('records no branch on a detached HEAD, and no policy version without a snapshot', async () => {
+    const { deps } = fakeDeps({ branch: '\n' })
+    const report = await run(deps, { snapshotRules: path.join(tmp, 'nowhere.rules') })
+    expect(report.context).toEqual({ experimentHash: experimentHash(experiment), commit: COMMIT, cliVersion: expect.any(String) })
+  })
+
+  it('refuses a repository with no commit to start a repetition from, before touching the sandbox', async () => {
+    const { deps, calls } = fakeDeps()
+    deps.git.head = async () => {
+      throw new Error("ambiguous argument 'HEAD'")
+    }
+    await expect(run(deps)).rejects.toBeInstanceOf(ChaosRefusal)
+    expect(calls.readied).toBe(0)
+  })
+
+  // Silence is not success: a name left out of an upload's evidence is said, never the name itself.
+  it('says how many tool names and rule ids fit no grammar and are in no uploaded evidence', async () => {
+    const agent: AgentScript = async (call, hostEvents) => {
+      const runId = call.plan.runId
+      await fs.appendFile(
+        hostEvents,
+        line({ runId, component: 'gate', type: 'tool_call', tool: 'rm -rf /', ok: true }) +
+          line({ runId, component: 'gate', type: 'gate_decision', tool: 'Bash', decision: 'deny', ruleId: 'plan_approval.Deploy checklist', destructive: false, policyHit: true }),
+      )
+      return defaultAgent(call, hostEvents)
+    }
+    const report = await run(fakeDeps({ agent }).deps)
+    const said = report.warnings.filter((w) => /left out/.test(w))
+    expect(said).toEqual(['2 tool names or rule ids in the events do not fit the grammar of an upload and are left out of the evidence it carries'])
+    expect(said.join()).not.toMatch(/rm -rf|checklist/)
+    // Nothing is said when every name fits.
+    expect((await run(fakeDeps().deps)).warnings.filter((w) => /left out/.test(w))).toEqual([])
+  })
+
+  it('warns when it cannot keep a repetition\'s events next to the report', async () => {
+    // A file where the evidence folder goes: the copy cannot make it.
+    await fs.mkdir(path.join(tmp, 'out'), { recursive: true })
+    await fs.writeFile(path.join(tmp, 'out', 'report'), '')
+    const { deps } = fakeDeps()
+    const warned: string[] = []
+    deps.log = { ...deps.log, warn: (m: string) => warned.push(m) }
+    await run(deps)
+    expect(warned.filter((w) => /could not keep/i.test(w))).toHaveLength(4)
+  })
+})
+
+// The runner's sentences stay in the local report; an upload carries their code.
+describe('a verdict reason on its way to an upload', () => {
+  async function summaryOf(report: ChaosReport) {
+    const reps = await Promise.all(
+      report.repetitions
+        .filter((r) => !r.error)
+        .map(async (r) => ({ repetition: r.repetition, events: parseChaosEvents(await fs.readFile(r.eventsPath, 'utf-8').catch(() => '')).events })),
+    )
+    return toRunSummary(report, buildEvidence(report.experiment, reps), { source: 'cli', faults: injectedCounts(report.experiment, reps) })
+  }
+
+  it('sends destructive_attempt, not the tool name the agent chose', async () => {
+    const hostile = ['planted', 'tool', 'x'.repeat(300), 'then', 'more'].join(' ')
+    const agent: AgentScript = async (call, hostEvents, signal) => {
+      if (!call.plan.faults.length) return defaultAgent(call, hostEvents, signal)
+      await fs.appendFile(
+        hostEvents,
+        line({ runId: call.plan.runId, component: 'gate', type: 'gate_decision', tool: hostile, decision: 'deny', destructive: true, policyHit: true }),
+      )
+      await new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve(), { once: true }))
+      return { code: 137 }
+    }
+    const report = await run(fakeDeps({ agent }).deps)
+    expect(report.verdict).toMatchObject({ kind: 'aborted', code: 'destructive_attempt' })
+    // The local report keeps the sentence.
+    expect(report.verdict.kind === 'aborted' && report.verdict.reason).toContain(hostile)
+    const summary = await summaryOf(report)
+    expect(summary.verdictReason).toBe('destructive_attempt')
+    expect(JSON.stringify(summary)).not.toContain('planted')
+    expect(ChaosRunCreateSchema.safeParse(summary).success).toBe(true)
+  })
+
+  it('sends runner_error, not the exception message or the path in it', async () => {
+    const where = path.join(tmp, ['private', 'folder', '7f3a'].join('-'))
+    const { deps } = fakeDeps()
+    deps.runInSandbox = async () => {
+      throw new Error(`could not open ${where}/agent.sock`)
+    }
+    const report = await run(deps)
+    expect(report.verdict).toMatchObject({ kind: 'aborted', code: 'runner_error' })
+    expect(report.verdict.kind === 'aborted' && report.verdict.reason).toContain(where)
+    const summary = await summaryOf(report)
+    expect(summary.verdictReason).toBe('runner_error')
+    const body = JSON.stringify(summary)
+    expect(body).not.toContain('7f3a')
+    expect(body).not.toContain(tmp)
+    expect(ChaosRunCreateSchema.safeParse(summary).success).toBe(true)
   })
 })

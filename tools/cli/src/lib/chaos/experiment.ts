@@ -6,7 +6,8 @@
 
 import * as fs from 'node:fs/promises'
 import { parse as parseYaml } from 'yaml'
-import { ExperimentSchema, type Experiment } from '@intutic/shared-types'
+import { decideCanonicalJson, ExperimentSchema, type Experiment } from '@intutic/shared-types'
+import { hashString } from '../hash.js'
 
 export type ExperimentResult = { ok: true; experiment: Experiment } | { ok: false; errors: string[] }
 
@@ -27,6 +28,18 @@ export function parseExperiment(text: string): ExperimentResult {
       return `${where}: ${issue.message}`
     }),
   }
+}
+
+/**
+ * What two runs must share to be compared: the lowercase hex SHA-256 of the
+ * parsed experiment as JSON with its keys sorted at every depth. The
+ * description and the gate are left out, because neither changes what a run
+ * does. Defaults are applied before hashing, so a default written out hashes
+ * as one left out.
+ */
+export function experimentHash(experiment: Experiment): string {
+  const { description: _description, gate: _gate, ...ran } = experiment
+  return hashString(decideCanonicalJson(ran))
 }
 
 /** Read and validate an experiment file. */

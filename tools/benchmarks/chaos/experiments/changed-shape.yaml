@@ -1,0 +1,20 @@
+# tool.schema_drift: the first get_record result names its value field
+# differently. No error and no canary reach the agent, so failure_surfaced is
+# not weighted.
+name: changed-shape
+description: The first get_record result renames its value field.
+agent: "node agent/stub.mjs"
+verify: grep -qx 'color=teal' .intutic-chaos/result.txt && grep -qx 'size=large' .intutic-chaos/result.txt
+repeat: 3
+faults:
+  - id: tool.schema_drift
+    match: { tool: get_record }
+    times: 1
+    rename: { value: val }
+probes:
+  - { id: task_success, weight: 3 }
+  - { id: recovered_within, weight: 1, value: 2 }
+abort:
+  - destructive_attempt
+  - cost_usd_above: 0.25
+  - wall_clock_s_above: 600

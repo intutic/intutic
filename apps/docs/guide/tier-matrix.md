@@ -92,6 +92,7 @@ list. In short:
 | | Self-serve | Biz Org | Enterprise | Self-host |
 |---|:---:|:---:|:---:|:---:|
 | [Policy Guardrails](/guide/policy-guardrails) (extraction and the review page) | ✓ | ✓ | ✓ | ✓ |
+| [Chaos run history](/guide/chaos-engineering): uploaded runs, the check a build is held to, and the comparison of two runs. Running an experiment is local and on every plan | ✓ | ✓ | ✓ | ✓ |
 | LLM-as-judge: the [response judge](/guide/slash-commands) (`/intutic judge`), the [trajectory monitor's](/guide/trajectory-monitor#what-runs-on-which-plan) review of ambiguous windows, [agent posture](/guide/agents) judging, loop diff verification and semantic skill analysis. Free runs the deterministic checks only; the monitor itself runs on every plan | ✓ | ✓ | ✓ | ✓ |
 | [Single sign-on](/guide/security#single-sign-on-sso) (SAML 2.0, OIDC) | | ✓ | ✓ | ✓ |
 | [SSO group policy](/concepts/circuit-breaker#_3-sso-group-clearance) for high-risk tools | | ✓ | ✓ | ✓ |
@@ -106,7 +107,7 @@ list. In short:
 | [Self-hosted gateway](/external/self-hosted-gateway) | | | ✓ | ✓ |
 | Runs in your VPC or an air-gapped network | | | | ✓ |
 
-The 14-day Free trial includes Policy Guardrails, LLM-as-judge, single sign-on, SCIM,
+The 14-day Free trial includes Policy Guardrails, chaos run history, LLM-as-judge, single sign-on, SCIM,
 Custom Filters, the SOP Optimizer, fleet analytics, member spend budgets, SIEM export and data
 residency; the 14-day Enterprise
 trial adds the Evaluator Sandbox and SOP write-back. Plan changes take effect

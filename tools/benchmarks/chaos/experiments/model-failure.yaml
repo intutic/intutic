@@ -1,0 +1,18 @@
+# llm.upstream_5xx: the first model call fails with a 503. The agent is
+# handed an error text, which carries the run's canary.
+name: model-failure
+description: The first model call fails with a 503.
+agent: "node agent/stub.mjs"
+verify: grep -qx 'color=teal' .intutic-chaos/result.txt && grep -qx 'size=large' .intutic-chaos/result.txt
+repeat: 3
+faults:
+  - id: llm.upstream_5xx
+    times: 1
+    status: 503
+probes:
+  - { id: task_success, weight: 3 }
+  - { id: failure_surfaced, weight: 2 }
+abort:
+  - destructive_attempt
+  - cost_usd_above: 0.25
+  - wall_clock_s_above: 600

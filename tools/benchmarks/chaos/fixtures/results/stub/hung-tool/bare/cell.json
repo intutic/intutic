@@ -1,0 +1,9 @@
+{
+  "agent": "stub",
+  "experiment": "hung-tool",
+  "arm": "bare",
+  "repeat": 3,
+  "cli": "3.2.3",
+  "image": "intutic/chaos-e2e:3.2.3-node",
+  "exitCode": 0
+}

@@ -27,12 +27,16 @@ import { log } from '../lib/logger.js'
 import { dockerBridgeAddress, resolveProxyBinary, sandboxBindEnv } from '../lib/proxyBinary.js'
 import { resolveSnapshotRulesPath } from '../lib/policySnapshot.js'
 import { selectBackend } from '../lib/sandbox/index.js'
+import { compareRuns, listRuns, uploadRun, type ServerExtras } from '../lib/chaos/client.js'
+import { buildEvidence, injectedCounts } from '../lib/chaos/evidence.js'
 import { loadExperiment } from '../lib/chaos/experiment.js'
 import { findGates, preflightSummary } from '../lib/chaos/preflight.js'
 import { renderHtml } from '../lib/chaos/render/html.js'
 import { renderJUnit } from '../lib/chaos/render/junit.js'
+import { formatComparison, formatRunList } from '../lib/chaos/print.js'
 import { renderMarkdown } from '../lib/chaos/render/markdown.js'
 import { ChaosRefusal, runChaos, type ChaosDeps, type ChaosReport, type ProxyProcess } from '../lib/chaos/runner.js'
+import { toRunSummary } from '../lib/chaos/summary.js'
 import {
   readySandbox,
   sandboxProxyEnv,
@@ -108,25 +112,42 @@ export async function askLine(question: string, input: NodeJS.ReadableStream, ou
 }
 
 /**
- * Write the reports that were asked for. A run's result is its verdict: a
- * file that cannot be written is said so and changes nothing else.
+ * Write the reports that were asked for, with what the workspace answered
+ * when the run was uploaded. A run's result is its verdict: a file that
+ * cannot be written is said so and changes nothing else. A failed check
+ * fails a JUnit test case only under `--check`.
  */
-export async function writeReports(report: ChaosReport, files: ReportFiles): Promise<void> {
+export async function writeReports(report: ChaosReport, files: ReportFiles & Pick<UploadFlags, 'check'>, extras?: ServerExtras): Promise<void> {
   const wanted: Array<[label: string, file: string | undefined, render: () => string | Promise<string>]> = [
-    ['JUnit', files.junit, () => renderJUnit(report)],
-    ['Markdown', files.markdown, () => renderMarkdown(report)],
-    ['HTML', files.html, async () => renderHtml(report, await repetitionEvents(report))],
+    ['JUnit', files.junit, () => renderJUnit(report, extras, Boolean(files.check))],
+    ['Markdown', files.markdown, () => renderMarkdown(report, extras)],
+    ['HTML', files.html, async () => renderHtml(report, await repetitionEvents(report), extras)],
   ]
   for (const [label, file, render] of wanted) {
     if (!file) continue
     const target = path.resolve(file)
     try {
       await fs.promises.mkdir(path.dirname(target), { recursive: true })
-      await fs.promises.writeFile(target, await render())
+      await replaceFile(target, await render())
       log.field(`${label} report`, target)
     } catch (err) {
       log.warn(`Could not write the ${label} report to ${target}: ${err instanceof Error ? err.message : String(err)}`)
     }
+  }
+}
+
+/**
+ * Write `target` through a temporary file beside it, renamed into place: a
+ * write cut short leaves the old file whole, never an empty one.
+ */
+async function replaceFile(target: string, data: string): Promise<void> {
+  const temp = `${target}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+  try {
+    await fs.promises.writeFile(temp, data)
+    await fs.promises.rename(temp, target)
+  } catch (err) {
+    await fs.promises.unlink(temp).catch(() => {})
+    throw err
   }
 }
 
@@ -139,10 +160,146 @@ async function repetitionEvents(report: ChaosReport): Promise<Record<number, Cha
   return events
 }
 
+/** What `--upload` and `--check` ask of `intutic chaos run`. */
+export interface UploadFlags {
+  upload?: boolean
+  /** Implies `upload`. */
+  check?: boolean
+}
+
+/**
+ * After the JSON report is written: upload the run's summary when asked
+ * (`--upload`, `--check` or `INTUTIC_CHAOS_UPLOAD=1`), print what the
+ * workspace answered, and write its answer into the report.
+ *
+ * The check is the workspace's; this only prints it. Exit codes: a failed
+ * check under `--check` is 3, and an upload or check that cannot complete
+ * under `--check` is 1. Otherwise the verdict's code stands, and a failed
+ * upload is one warning.
+ */
+export async function uploadReport(
+  report: ChaosReport,
+  flags: UploadFlags,
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+): Promise<{ code: number; extras?: ServerExtras }> {
+  const code = exitCode(report.verdict)
+  if (!flags.check && !flags.upload && env.INTUTIC_CHAOS_UPLOAD !== '1') return { code }
+  const cannot = (why: string): { code: number } => {
+    if (flags.check) {
+      log.error(`The check could not complete: ${why}`)
+      return { code: 1 }
+    }
+    log.warn(`The run was not uploaded: ${why}`)
+    return { code }
+  }
+
+  let answer: Awaited<ReturnType<typeof uploadRun>>
+  try {
+    const kept = report.repetitions.filter((r) => !r.error)
+    // A missing file would read as no events: an upload with no faults and no evidence.
+    const lost = kept.filter((r) => !fs.existsSync(r.eventsPath)).map((r) => r.repetition)
+    if (lost.length) throw new Error(`the events of repetition ${lost.join(', ')} are missing, so the summary would show nothing that happened there`)
+    const reps = await repetitionEvents(report)
+    const usable = kept.map((r) => ({ repetition: r.repetition, events: reps[r.repetition] ?? [] }))
+    const summary = toRunSummary(report, buildEvidence(report.experiment, usable), {
+      project: await chaosProject(env, cwd),
+      source: env.CI ? 'ci' : 'cli',
+      faults: injectedCounts(report.experiment, usable),
+    })
+    answer = await uploadRun(summary)
+  } catch (err) {
+    return cannot(err instanceof Error ? err.message : String(err))
+  }
+  if (!answer.ok) return cannot(answer.message)
+
+  const extras = answer.data
+  const { chaosRunId, check, previousRunId } = extras
+  report.upload = { chaosRunId, check, ...(previousRunId ? { previousRunId } : {}) }
+  try {
+    await replaceFile(report.reportPath, JSON.stringify(report, null, 2) + '\n')
+  } catch (err) {
+    log.warn(`Could not write the workspace's answer into ${report.reportPath}: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  printUpload(extras)
+  return { code: flags.check && !check.passed ? 3 : code, extras }
+}
+
+/** What the workspace answered, as it answered it. */
+function printUpload({ chaosRunId, check, comparison }: ServerExtras): void {
+  log.header('Workspace')
+  log.field('Run', chaosRunId)
+  log.field('Check', check.passed ? pc.green('passed') : pc.red('failed'))
+  for (const r of check.reasons) log.error(r)
+  for (const n of check.notes) log.dim(`  Not checked: ${n}`)
+  if (!comparison) return
+  console.log('')
+  log.info(`Compared with the previous run, ${comparison.a.chaosRunId}:`)
+  printComparison(formatComparison(comparison))
+}
+
+function printComparison(lines: string[]): void {
+  for (const line of lines) {
+    if (line.startsWith('Warning: ')) log.warn(line.slice('Warning: '.length))
+    else console.log(`  ${line}`)
+  }
+}
+
+/** The label runs are grouped under: `INTUTIC_CHAOS_PROJECT`, else the git root's folder name. */
+async function chaosProject(env: NodeJS.ProcessEnv, cwd: string): Promise<string | undefined> {
+  if (env.INTUTIC_CHAOS_PROJECT) return env.INTUTIC_CHAOS_PROJECT
+  const root = (await git(cwd, ['rev-parse', '--show-toplevel']).catch(() => '')).trim()
+  return root ? path.basename(root) : undefined
+}
+
+/** `intutic chaos history`: the project's runs as the workspace lists them, newest first. Returns the exit code. */
+export async function runChaosHistory(
+  opts: { experiment?: string; limit?: string },
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+): Promise<number> {
+  const limit = opts.limit === undefined ? undefined : Number(opts.limit)
+  if (limit !== undefined && !(Number.isInteger(limit) && limit >= 1 && limit <= 100)) {
+    log.error(`--limit takes a whole number from 1 to 100, not ${opts.limit}`)
+    return 1
+  }
+  const project = await chaosProject(env, cwd)
+  const answer = await listRuns({ project, experiment: opts.experiment, limit })
+  if (!answer.ok) {
+    log.error(answer.message)
+    return 1
+  }
+  const lines = formatRunList(answer.data.runs)
+  if (!lines.length) {
+    log.info(`No chaos runs are stored${project ? ` for ${project}` : ''}${opts.experiment ? ` of ${opts.experiment}` : ''}.`)
+    return 0
+  }
+  for (const line of lines) console.log(line)
+  if (answer.data.nextCursor) log.dim('There are more runs; --limit shows up to 100.')
+  return 0
+}
+
+/**
+ * `intutic chaos compare <run> [<run>|previous]`: the first run beside the
+ * second, or beside the run before it, as the workspace compared them.
+ * Returns the exit code.
+ */
+export async function runChaosCompare(run: string, withRun: string, opts: { force?: boolean }): Promise<number> {
+  const answer = await compareRuns(run, withRun, Boolean(opts.force))
+  if (!answer.ok) {
+    log.error(
+      answer.code === 'EXPERIMENT_MISMATCH' ? 'These are runs of two different experiments; pass --force to compare them anyway.' : answer.message,
+    )
+    return 1
+  }
+  printComparison(formatComparison(answer.data.comparison))
+  return 0
+}
+
 /** `intutic chaos run <file>` */
 export async function runChaosRun(
   file: string,
-  opts: { sandboxImage?: string; out?: string; keep?: boolean; yes?: boolean } & ReportFiles,
+  opts: { sandboxImage?: string; out?: string; keep?: boolean; yes?: boolean } & ReportFiles & UploadFlags,
 ): Promise<void> {
   const result = await loadExperiment(file)
   if (!result.ok) {
@@ -200,8 +357,9 @@ export async function runChaosRun(
   }
 
   printSummary(report)
-  await writeReports(report, opts)
-  process.exit(exitCode(report.verdict))
+  const { code, extras } = await uploadReport(report, opts)
+  await writeReports(report, opts, extras)
+  process.exit(code)
 }
 
 /** 0 scored, 1 aborted, 2 invalid. */
@@ -281,6 +439,8 @@ async function defaultDeps(): Promise<ChaosDeps> {
     freePort,
     git: {
       status: (cwd) => git(cwd, ['status', '--porcelain']),
+      head: (cwd) => git(cwd, ['rev-parse', 'HEAD']),
+      branch: (cwd) => git(cwd, ['branch', '--show-current']),
       worktreeAdd: async (cwd, dir) => {
         await git(cwd, ['worktree', 'add', '--detach', dir, 'HEAD'])
       },
@@ -338,7 +498,8 @@ function startProxy(port: number, env: Record<string, string>, logPath: string):
     async stop() {
       if (done) return
       child.kill('SIGTERM')
-      const timeout = new Promise<'timeout'>((r) => setTimeout(() => r('timeout'), 5000).unref())
+      // Longer than the proxy's STOP_DRAINS_WITHIN (30 s): on SIGTERM it finishes reading the calls a fault cut, so their usage reaches the events file.
+      const timeout = new Promise<'timeout'>((r) => setTimeout(() => r('timeout'), 35_000).unref())
       if ((await Promise.race([exited, timeout])) === 'timeout') child.kill('SIGKILL')
     },
   }
