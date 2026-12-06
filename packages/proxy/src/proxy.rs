@@ -2179,6 +2179,26 @@ fn estimate_model_cost(model: &str, input_tokens: u32, output_tokens: u32) -> f6
     pricing::estimate_cost(model, input_tokens, output_tokens)
 }
 
+/// The output tokens of a stream read up to here, with `usage` priced on them.
+///
+/// A provider reports its output count when it finishes. Before that the
+/// count is a placeholder (Anthropic's opening event carries 1), so for a
+/// stream read short of its end the text read stands in, at four characters
+/// a token, unless the count so far is larger. Thinking and tool-call
+/// arguments are not in that text, so it reads low.
+fn output_read(usage: &mut TokenUsage, reported: u32, text_read: &str, complete: bool) -> u32 {
+    if complete && reported > 0 {
+        return reported;
+    }
+    let tokens = ((text_read.len() as f64 / 4.0).max(1.0) as u32).max(reported);
+    // Priced on that count too, where the cost is worked out from the
+    // provider's own usage (`request_costs`).
+    if !complete && usage.total_input() > 0 {
+        usage.output = Some(tokens);
+    }
+    tokens
+}
+
 /// The two cost figures the reward engine and telemetry need for one request
 /// (cache-aware, with an honest counterfactual): `raw` — what the REQUESTED
 /// model would have cost — and `actual` — what the ROUTED model actually
@@ -3670,7 +3690,117 @@ fn handle_proxy_boxed(
     Box::pin(handle_proxy(State(state), request))
 }
 
-pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>) -> Response {
+/// A call whose prompt has gone to a provider and which the handler has not
+/// yet recorded.
+///
+/// A client that disconnects drops the handler's future, and everything that
+/// records the call with it. The prompt was sent by then, so a call dropped
+/// unrecorded is written from here: a trace and its spend, estimated as the
+/// request's size for input and nothing for output. The upstream call is
+/// cancelled with the handler, so there is no usage to read.
+///
+/// shortcut: the estimate is made before the outcome is known, so a call the
+/// provider refused or never received is recorded as billed, at the uncached
+/// input rate; read the upstream attempts in `drop` if these records are ever
+/// seen to overstate spend.
+pub(crate) struct UnrecordedCall {
+    pub(crate) store: Arc<dyn LocalStore>,
+    pub(crate) trace: ExecutionTrace,
+    pub(crate) graph_id: String,
+    pub(crate) has_graph: bool,
+    pub(crate) tpm_key_id: Option<String>,
+    pub(crate) started: Instant,
+}
+
+/// Holds an [`UnrecordedCall`] from the upstream send until the handler
+/// records the call itself, or returns.
+struct RecordIfDropped(Option<UnrecordedCall>);
+
+impl Drop for RecordIfDropped {
+    fn drop(&mut self) {
+        // Outside a runtime (shutdown) there is nowhere to write it.
+        let (Some(mut call), Ok(_)) = (self.0.take(), tokio::runtime::Handle::try_current()) else {
+            return;
+        };
+        call.trace.latency_ms = call.started.elapsed().as_millis() as u32;
+        tracing::info!(
+            workspace_id = %call.trace.workspace_id,
+            session_id = %call.trace.session_id,
+            "Client disconnected before the call was answered; recorded as an estimate"
+        );
+        match call.trace.decision_traffic.as_mut() {
+            // A decision call's log line, which its handler writes once answered.
+            Some(decision) => {
+                decision.latency_ms = u64::from(call.trace.latency_ms);
+                crate::decision_traffic::write_log(decision);
+            }
+            None => {
+                if let Some(chaos) = crate::chaos::active() {
+                    chaos.record_usage(
+                        &call.trace.actual_model_routed,
+                        call.trace.raw_input_tokens,
+                        0,
+                        call.trace.actual_cost_usd,
+                    );
+                }
+            }
+        }
+        drop(record_call(
+            call.store,
+            call.trace,
+            call.graph_id,
+            call.has_graph,
+            call.tpm_key_id,
+        ));
+    }
+}
+
+/// Records a call: its spend, then its trace.
+///
+/// In a task of its own, so a client that leaves part-way cannot stop it
+/// half-done. The receiver resolves once the spend is accrued, for a handler
+/// that answers only then, so the next call's budget check counts this one.
+pub(crate) fn record_call(
+    store: Arc<dyn LocalStore>,
+    trace: ExecutionTrace,
+    graph_id: String,
+    has_graph: bool,
+    tpm_key_id: Option<String>,
+) -> tokio::sync::oneshot::Receiver<()> {
+    let (accrued, on_accrued) = tokio::sync::oneshot::channel();
+    spawn(async move {
+        accrue_spend(
+            &store,
+            trace.actual_cost_usd,
+            &graph_id,
+            has_graph,
+            trace.loop_run_id.as_deref(),
+            tpm_key_id.as_deref(),
+            &trace,
+        )
+        .await;
+        let _ = accrued.send(());
+        if let Err(e) = store.publish_trace(&trace).await {
+            tracing::warn!("Failed to publish trace: {}", e);
+        }
+    });
+    on_accrued
+}
+
+pub async fn handle_proxy(state: State<AppState>, request: Request<Body>) -> Response {
+    let mut unrecorded = RecordIfDropped(None);
+    let response = handle_proxy_call(state, request, &mut unrecorded.0).await;
+    // Reached only when the handler ran to its end, where it records the call
+    // itself.
+    unrecorded.0 = None;
+    response
+}
+
+async fn handle_proxy_call(
+    State(state): State<AppState>,
+    request: Request<Body>,
+    unrecorded: &mut Option<UnrecordedCall>,
+) -> Response {
     let start = Instant::now();
 
     // ── Tracing: inherit parent span from upstream harness ────────────
@@ -4935,6 +5065,7 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
             started: start,
             tpm_key_id: tpm_key_id.as_deref(),
             loop_run_id: loop_run_id_header,
+            unrecorded,
         })
         .await;
     }
@@ -7666,6 +7797,73 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
         reqwest::Method::from_bytes(method.as_str().as_bytes()).unwrap_or(reqwest::Method::POST);
     let request_body = axum::body::Bytes::from(request_body);
     let mut upstream_attempts: Vec<crate::routing::retry::UpstreamAttempt> = Vec::new();
+
+    // From here the prompt is with a provider. Should the client leave and
+    // this future be dropped, the call is still recorded (`RecordIfDropped`).
+    {
+        let tokens = wasm_ctx.estimated_input_tokens.max(1);
+        *unrecorded = Some(UnrecordedCall {
+            store: Arc::clone(&state.store),
+            graph_id: node_for_trace.graph_id.clone(),
+            has_graph: graph_key.is_some(),
+            tpm_key_id: tpm_key_id.clone(),
+            started: start,
+            trace: ExecutionTrace {
+                // No response was read: nothing to score.
+                response_integrity: None,
+                quality_fault: None,
+                wasm_shadow_reports: wasm_shadow_reports.clone(),
+                sop_shadow_reports: sop_shadow_reports.clone(),
+                tool_result_bytes_saved: 0,
+                routing_shadow_model: shadow_selection.clone(),
+                decision_traffic: None,
+                trace_id: uuid::Uuid::new_v4().to_string(),
+                session_id: session_id.clone(),
+                proxy_instance_id: proxy_instance_id().to_string(),
+                workspace_id: workspace_id.clone(),
+                virtual_key_id: key_prefix.to_string(),
+                model: model.clone(),
+                provider: provider.harness_name().to_string(),
+                raw_input_tokens: tokens,
+                compressed_input_tokens: tokens,
+                output_tokens: 0,
+                raw_cost_usd: pricing::estimate_cost(&model, tokens, 0),
+                actual_cost_usd: pricing::estimate_cost(&actual_model, tokens, 0),
+                cache_hit: false,
+                cache_read_input_tokens: None,
+                cache_creation_input_tokens: None,
+                reasoning_tokens: None,
+                // Set when the record is written.
+                latency_ms: 0,
+                // The request was allowed and sent. The control plane reads
+                // a verdict it does not know as a kill.
+                verdict: "allowed".to_string(),
+                harness_type: harness_type.clone(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+                requested_model: model.clone(),
+                actual_model_routed: actual_model.clone(),
+                task_type: task_type.clone(),
+                tools: new_tool_calls.clone(),
+                change_manifest: change_manifest.clone(),
+                reconstruction_quality: 100,
+                token_anomaly: false,
+                break_glass: has_break_glass,
+                break_glass_request_id: break_glass_request_id.clone(),
+                loop_run_id: loop_run_id_header.clone(),
+                findings: advisory_findings.clone(),
+                response_injection_findings: Vec::new(),
+                context_snapshot: context_snapshot_for_trace.clone(),
+                upstream_error: None,
+                upstream_attempts: Vec::new(),
+                upstream_fallback: None,
+                graph: crate::telemetry::GraphTrace::from_node(
+                    &node_for_trace,
+                    advisory_anomalies.clone(),
+                ),
+            },
+        });
+    }
+
     let primary_outcome = if let Some((cloud_model, cloud_config)) = &cloud_target {
         // Built per attempt: a Bedrock call is re-signed and a Vertex or
         // Entra token re-read each time. The answer comes back in the wire
@@ -8390,6 +8588,11 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
             // synthesis block, the terminal event — must be suppressed: bytes
             // after a terminal event are not a stream any client can parse.
             let mut gate_tripped = false;
+            // Set when a send to the client fails: it has disconnected. Nothing
+            // more is sent, the lines already read from the provider are still
+            // parsed, and then the read ends, which hangs up on the provider.
+            // The call is recorded below from what was read.
+            let mut client_gone = false;
             // Set once any line carries output other than assistant text (a
             // tool call, thinking, a second choice): such a stream is not
             // cached, because a hit replays text alone.
@@ -8572,6 +8775,16 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                             }
                             last_processed_len += offset;
                         }
+                    }
+                };
+            }
+
+            // A send whose failure used to end this task, before the call's
+            // usage, cost and trace were recorded.
+            macro_rules! forward {
+                ($bytes:expr) => {
+                    if !client_gone && tx.send(Ok(axum::body::Bytes::from($bytes))).await.is_err() {
+                        client_gone = true;
                     }
                 };
             }
@@ -8880,13 +9093,7 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                                         if let Some(b) =
                                             arg_flush_bytes(&args, &protocol_clone, idx, &item)
                                         {
-                                            if tx
-                                                .send(Ok(axum::body::Bytes::from(b)))
-                                                .await
-                                                .is_err()
-                                            {
-                                                return;
-                                            }
+                                            forward!(b);
                                         }
                                     }
                                     if let Some(rw) = rewritten {
@@ -8956,13 +9163,7 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                                         if let Some(b) =
                                             arg_flush_bytes(&args, &protocol_clone, idx, &item)
                                         {
-                                            if tx
-                                                .send(Ok(axum::body::Bytes::from(b)))
-                                                .await
-                                                .is_err()
-                                            {
-                                                return;
-                                            }
+                                            forward!(b);
                                         }
                                     }
                                     if let Some(held) =
@@ -8975,13 +9176,7 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                                             true,
                                             &holdback_addr,
                                         ) {
-                                            if tx
-                                                .send(Ok(axum::body::Bytes::from(b)))
-                                                .await
-                                                .is_err()
-                                            {
-                                                return;
-                                            }
+                                            forward!(b);
                                         }
                                     }
                                 }
@@ -9013,19 +9208,11 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                                             &v.note(),
                                             decide_next_block,
                                         );
-                                        if tx.send(Ok(axum::body::Bytes::from(b))).await.is_err() {
-                                            return;
-                                        }
+                                        forward!(b);
                                     }
                                 }
                                 if let Some(ev) = decide_held_event.take() {
-                                    if tx
-                                        .send(Ok(axum::body::Bytes::from(format!("{ev}\n"))))
-                                        .await
-                                        .is_err()
-                                    {
-                                        return;
-                                    }
+                                    forward!(format!("{ev}\n"));
                                 }
 
                                 let mut skip_forward = false;
@@ -9068,28 +9255,7 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                                 }
 
                                 if !skip_forward {
-                                    let forward_bytes = format!("{}\n", line);
-                                    if tx
-                                        .send(Ok(axum::body::Bytes::from(forward_bytes)))
-                                        .await
-                                        .is_err()
-                                    {
-                                        // Client disconnected. There is nobody
-                                        // to emit the tail to, but drain it
-                                        // into the accumulated text anyway so
-                                        // the invariant every other exit path
-                                        // holds — accumulated_content is
-                                        // everything released plus everything
-                                        // held — holds here too, and a future
-                                        // reader of this task's state is not
-                                        // handed a silently short response.
-                                        if let Some(held) =
-                                            dlp_holdback.as_mut().and_then(|s| s.flush())
-                                        {
-                                            accumulated_content.push_str(&held);
-                                        }
-                                        return;
-                                    }
+                                    forward!(format!("{}\n", line));
                                 }
 
                                 if let Some(stripped) = line.strip_prefix("data:") {
@@ -9268,16 +9434,7 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                                                 protocol == Protocol::OpenAIResponses;
                                             if let Some(translated) = crate::protocol::openai::OpenAIAdapter::translate_stream_event(&current_event_type, &json_val, is_responses) {
                                                     let sse_line = format!("data: {}\n\n", serde_json::to_string(&translated).unwrap_or_default());
-                                                    if tx.send(Ok(axum::body::Bytes::from(sse_line))).await.is_err() {
-                                                        // Client gone — same
-                                                        // reasoning as the
-                                                        // same-provider
-                                                        // disconnect above.
-                                                        if let Some(held) = dlp_holdback.as_mut().and_then(|s| s.flush()) {
-                                                            accumulated_content.push_str(&held);
-                                                        }
-                                                        return;
-                                                    }
+                                                    forward!(sse_line);
                                                 }
                                         }
                                     }
@@ -9286,6 +9443,9 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                                 }
                                 judge_chunk_scan!();
                             }
+                        }
+                        if client_gone {
+                            break 'upstream;
                         }
                     }
                     Err(e) => {
@@ -9356,11 +9516,24 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                         } else {
                             (prompt_text_clone.len() as f64 / 4.0).max(1.0) as u32
                         };
-                        let final_completion_tokens = if completion_tokens > 0 {
-                            completion_tokens
-                        } else {
-                            (accumulated_content.len() as f64 / 4.0).max(1.0) as u32
-                        };
+                        // Short of the provider's final count, unless the
+                        // break came after its terminal event.
+                        let final_completion_tokens = output_read(
+                            &mut usage_acc,
+                            completion_tokens,
+                            &accumulated_content,
+                            done_received,
+                        );
+                        // The provider had the prompt and wrote up to the
+                        // break, and bills for both.
+                        let (raw_cost_usd, actual_cost_usd) = request_costs(
+                            &requested_model_clone,
+                            &actual_model_clone,
+                            &usage_acc,
+                            final_prompt_tokens,
+                            final_completion_tokens,
+                            prior_cache_read_ratio,
+                        );
                         let sop_shadow_reports = with_hook_rule_shadow_reports(
                             sop_shadow_reports.clone(),
                             &hook_rule_set_clone,
@@ -9389,8 +9562,8 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                             raw_input_tokens: final_prompt_tokens,
                             compressed_input_tokens: final_prompt_tokens,
                             output_tokens: final_completion_tokens,
-                            raw_cost_usd: 0.0,
-                            actual_cost_usd: 0.0,
+                            raw_cost_usd,
+                            actual_cost_usd,
                             cache_hit: false,
                             // Whatever the stream reported before it died —
                             // same partial-data posture as `raw_input_tokens`/
@@ -9432,6 +9605,25 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                                 advisory_anomalies.clone(),
                             ),
                         };
+                        if let Some(chaos) = crate::chaos::active() {
+                            chaos.record_usage(
+                                &actual_model_clone,
+                                final_prompt_tokens,
+                                final_completion_tokens,
+                                actual_cost_usd,
+                            );
+                        }
+                        // Accrued before publishing, as at the stream's end.
+                        accrue_spend(
+                            &cache_store_clone,
+                            actual_cost_usd,
+                            &node_for_trace.graph_id,
+                            graph_key_clone.is_some(),
+                            trace.loop_run_id.as_deref(),
+                            tpm_key_id_clone.as_deref(),
+                            &trace,
+                        )
+                        .await;
                         let _ = cache_store_clone.publish_trace(&trace).await;
 
                         // End the stream the way a provider does when it fails
@@ -9463,6 +9655,14 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
             // not count against the routed model's latency SLO.
             let upstream_latency_ms = start.elapsed().as_millis() as u32;
 
+            if client_gone {
+                tracing::info!(
+                    workspace_id = %workspace_id_clone,
+                    session_id = %session_id_clone,
+                    "Client disconnected mid-stream; the provider was hung up on and the call is recorded from what had been read"
+                );
+            }
+
             // A Responses terminal `event:` line the upstream sent no `data:`
             // line after: forwarded as it came.
             if let Some(ev) = decide_held_event.take() {
@@ -9475,8 +9675,13 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
             // A shell-tool block the SQL hold was still waiting on when the
             // upstream ended: the call never completed, so it is dropped rather
             // than forwarded unverified. Logged, because the client sees a
-            // response with no tool call where the model began one.
-            if let Some(tool) = sql_hold.as_mut().and_then(|h| h.take_unfinished()) {
+            // response with no tool call where the model began one. Not when
+            // the client left: the upstream did not end, the read did.
+            if let Some(tool) = sql_hold
+                .as_mut()
+                .and_then(|h| h.take_unfinished())
+                .filter(|_| !client_gone)
+            {
                 tracing::warn!(
                     workspace_id = %workspace_id_clone,
                     session_id = %session_id_clone,
@@ -9589,7 +9794,12 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
             // A cross-provider stream's terminal event is written below, so
             // its `on: response` verdict goes in here, ahead of it. A
             // same-provider stream was judged at its terminal, in the loop.
-            if decide_judges_responses && !decide_noted && !gate_tripped && !is_same_provider {
+            if decide_judges_responses
+                && !decide_noted
+                && !gate_tripped
+                && !is_same_provider
+                && !client_gone
+            {
                 if let Some(v) = decide_rules_clone
                     .check_response(&accumulated_content)
                     .await
@@ -9602,8 +9812,9 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
 
             // `!gate_tripped`: the judge's finalize step appends a synthesis
             // block to the stream. The gate has already sent the terminal
-            // event, so that block would land after it.
-            if judge_active_clone && !gate_tripped {
+            // event, so that block would land after it. `!client_gone`: there
+            // is no stream left to append to, and the response is partial.
+            if judge_active_clone && !gate_tripped && !client_gone {
                 // The whole tail (chunk-handle joins, the trailing chunk, and
                 // finalize) runs inside its own spawned task so a deadline can
                 // race it without cancelling it: timing out the JoinHandle
@@ -9794,11 +10005,16 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
             } else {
                 (prompt_text_clone.len() as f64 / 4.0).max(1.0) as u32
             };
-            let final_completion_tokens = if completion_tokens > 0 {
-                completion_tokens
-            } else {
-                (accumulated_content.len() as f64 / 4.0).max(1.0) as u32
-            };
+            // Read to its end unless a client that left cut the read short.
+            // A cross-provider stream's end is not tracked (`stream_complete`
+            // below), so for one of those the larger count stands.
+            let cut_short = client_gone && !done_received;
+            let final_completion_tokens = output_read(
+                &mut usage_acc,
+                completion_tokens,
+                &accumulated_content,
+                !cut_short,
+            );
 
             let prompt_words = prompt_text_clone.split_whitespace().count();
             let completion_words = accumulated_content.split_whitespace().count();
@@ -9849,6 +10065,7 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
             // asked-for model with nothing saying so.
             if let Some(cache_keys) = &response_cache_keys_clone {
                 if stream_complete
+                    && !client_gone
                     && !gate_tripped
                     && !decide_verdict
                     && !stream_beyond_text
@@ -9884,6 +10101,13 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                     request: None,
                     done_received: Some(stream_complete),
                 });
+            // Unmeasured when the client left: the stream did not end, but
+            // through no fault of the model's.
+            let integrity = if client_gone {
+                crate::routing::integrity::Integrity::unmeasured()
+            } else {
+                integrity
+            };
 
             let reconstruction_quality = if is_same_provider { 100 } else { 95 };
             let (raw_cost_usd, actual_cost_usd) = request_costs(
@@ -9910,7 +10134,10 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
             // Not after a fallback: the observation would be the fallback's,
             // and recording it would replace the routed model's warm-cache
             // evidence, which the next turn returns to.
-            if upstream_fallback_clone.is_none() {
+            //
+            // Not for a client that left either: the usage may never have
+            // been read, and "unreported" would replace real evidence.
+            if upstream_fallback_clone.is_none() && !client_gone {
                 record_cache_observation(
                     &reward_store_clone,
                     &tool_scope_id_clone,
@@ -9920,7 +10147,8 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                 .await;
             }
 
-            if reward_eligible {
+            // Not for a client that left: that says nothing about the arm.
+            if reward_eligible && !client_gone {
                 reward_engine_clone
                     .record(
                         &reward_store_clone,
@@ -10146,6 +10374,10 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
             // path published no trace at all, same defect as the initial
             // connection-failure site above.
             let final_prompt_tokens = (body_bytes.len() as f64 / 4.0).max(1.0) as u32;
+            // The provider had the prompt and answered it, so the input at
+            // least is billed. What it wrote was not read: no output.
+            let raw_cost_usd = pricing::estimate_cost(&model, final_prompt_tokens, 0);
+            let actual_cost_usd = pricing::estimate_cost(&actual_model, final_prompt_tokens, 0);
             let latency_ms = start.elapsed().as_millis() as u32;
             let trace = ExecutionTrace {
                 response_integrity: None,
@@ -10166,8 +10398,8 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                 raw_input_tokens: final_prompt_tokens,
                 compressed_input_tokens: final_prompt_tokens,
                 output_tokens: 0,
-                raw_cost_usd: 0.0,
-                actual_cost_usd: 0.0,
+                raw_cost_usd,
+                actual_cost_usd,
                 cache_hit: false,
                 // Connection died reading the body — no complete provider
                 // usage block to report.
@@ -10204,10 +10436,19 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                     advisory_anomalies.clone(),
                 ),
             };
-            let trace_store = Arc::clone(&state.store);
-            tokio::spawn(async move {
-                let _ = trace_store.publish_trace(&trace).await;
-            });
+            if let Some(chaos) = crate::chaos::active() {
+                chaos.record_usage(&actual_model, final_prompt_tokens, 0, actual_cost_usd);
+            }
+            // Recorded here, so not a second time as the guard's estimate.
+            *unrecorded = None;
+            let _ = record_call(
+                Arc::clone(&state.store),
+                trace,
+                wasm_ctx.node.graph_id.clone(),
+                graph_key.is_some(),
+                tpm_key_id.clone(),
+            )
+            .await;
 
             return json_error(
                 StatusCode::BAD_GATEWAY,
@@ -11156,14 +11397,16 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
         graph: crate::telemetry::GraphTrace::from_node(&node_for_trace, advisory_anomalies.clone()),
     };
 
-    accrue_spend(
-        &state.store,
-        actual_cost_usd,
-        &wasm_ctx.node.graph_id,
+    // Recorded here from now on, so not a second time if this future is
+    // dropped on the way out.
+    *unrecorded = None;
+    let recorded_trace_id = trace.trace_id.clone();
+    let _ = record_call(
+        Arc::clone(&state.store),
+        trace,
+        wasm_ctx.node.graph_id.clone(),
         graph_key.is_some(),
-        trace.loop_run_id.as_deref(),
-        tpm_key_id.as_deref(),
-        &trace,
+        tpm_key_id.clone(),
     )
     .await;
 
@@ -11207,7 +11450,7 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
                 let virtual_key = virtual_key.clone();
                 let ws = workspace_id.clone();
                 let sess = session_id.clone();
-                let tid = trace.trace_id.clone();
+                let tid = recorded_trace_id.clone();
                 let calls = std::mem::take(&mut redaction_hijacks);
                 spawn(async move {
                     crate::plugins::hijack::report(
@@ -11232,13 +11475,6 @@ pub async fn handle_proxy(State(state): State<AppState>, request: Request<Body>)
             ),
         }
     }
-
-    let trace_store = Arc::clone(&state.store);
-    spawn(async move {
-        if let Err(e) = trace_store.publish_trace(&trace).await {
-            tracing::warn!("Failed to publish trace: {}", e);
-        }
-    });
 
     tracing::info!(
         workspace_id = %workspace_id,
@@ -15262,8 +15498,8 @@ mod tests {
             "the streaming finalizer does not accrue spend",
         );
         assert!(
-            src[non_streaming..].contains("accrue_spend("),
-            "the non-streaming path does not accrue spend",
+            src[non_streaming..].contains("record_call("),
+            "the non-streaming path does not record its call (spend, then trace)",
         );
     }
 
