@@ -18,9 +18,11 @@ import {
   ChaosSuggestionListResponse,
   ChaosTrialCreateResponse,
   ChaosTrialPublishResponse,
+  SopsPolicyResponse,
   type ChaosRunCreate,
 } from '@intutic/shared-types'
 import { controlPlaneLogin, controlPlaneRequest } from '../controlPlane.js'
+import { clean } from './print.js'
 
 /**
  * Why a request has no result:
@@ -61,17 +63,26 @@ type Reads<T> = { safeParse(value: unknown): { success: true; data: T } | { succ
 const BASE = '/api/v1/chaos'
 const id = encodeURIComponent
 
-async function send(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Answer | ChaosFailure> {
+function send(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Answer | ChaosFailure> {
+  return request(method, `${BASE}${path}`, body)
+}
+
+async function request(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Answer | ChaosFailure> {
   const cp = await controlPlaneLogin()
   if (!cp) return { ok: false, reason: 'not_connected', message: 'this machine is not connected to a workspace (`intutic login`)' }
   try {
-    return await controlPlaneRequest(cp, method, `${BASE}${path}`, body)
+    return await controlPlaneRequest(cp, method, path, body)
   } catch (err) {
     return { ok: false, reason: 'no_answer', message: `no answer from ${cp.url} (${err instanceof Error ? err.message : String(err)})` }
   }
 }
 
-function read<T>(schema: Reads<T>, answer: Answer | ChaosFailure): ChaosResult<T> {
+/**
+ * A 2xx answer the schema reads, or why not. A 403 `FEATURE_NOT_AVAILABLE`
+ * means the plan lacks chaos runs unless `planIsChaos` is false: the publish
+ * route asks for another feature, and its own words say which.
+ */
+function read<T>(schema: Reads<T>, answer: Answer | ChaosFailure, planIsChaos = true): ChaosResult<T> {
   if ('ok' in answer) return answer
   const { status, body } = answer
   if (status >= 200 && status < 300) {
@@ -80,10 +91,10 @@ function read<T>(schema: Reads<T>, answer: Answer | ChaosFailure): ChaosResult<T
     return { ok: false, reason: 'no_answer', status, message: `the workspace answered ${status} with something this CLI does not read; it may be newer than the CLI` }
   }
   const code = typeof body?.code === 'string' ? body.code : undefined
-  // `detail` says what is missing (a scope, a role). A server's words go to a terminal: one line, no control characters.
+  // `detail` says what is missing (a scope, a role). A server's words go to a terminal: see `clean`.
   const words = [body?.detail, body?.error].find((w): w is string => typeof w === 'string' && w !== '') ?? 'the workspace refused'
-  const said = `${words.replace(/\p{Cc}+/gu, ' ').slice(0, 300)} (${status}${code ? ` ${code}` : ''})`
-  const plan = status === 403 && code === 'FEATURE_NOT_AVAILABLE'
+  const said = `${clean(words)} (${status}${code ? ` ${clean(code)}` : ''})`
+  const plan = planIsChaos && status === 403 && code === 'FEATURE_NOT_AVAILABLE'
   return {
     ok: false,
     reason: plan ? 'plan' : 'refused',
@@ -138,12 +149,28 @@ export async function recordTrial(beforeRunId: string, afterRunId: string, sugge
   return read(ChaosTrialCreateResponse, await send('POST', `/runs/${id(beforeRunId)}/trials`, { afterRunId, suggestionId }))
 }
 
-/** `POST /api/v1/chaos/trials/:chaosTrialId/publish`. */
-export async function publishTrial(chaosTrialId: string): Promise<ChaosResult<ChaosTrialPublishResponse>> {
-  return read(ChaosTrialPublishResponse, await send('POST', `/trials/${id(chaosTrialId)}/publish`, {}))
+/**
+ * `POST /api/v1/chaos/trials/:chaosTrialId/publish`. A trial published before
+ * is refused with 409 `TRIAL_ALREADY_PUBLISHED` and its proposal; the answer
+ * is then that proposal, marked `alreadyPublished`.
+ */
+export async function publishTrial(chaosTrialId: string): Promise<ChaosResult<ChaosTrialPublishResponse & { alreadyPublished?: true }>> {
+  const answer = await send('POST', `/trials/${id(chaosTrialId)}/publish`, {})
+  if (!('ok' in answer) && answer.status === 409 && answer.body?.code === 'TRIAL_ALREADY_PUBLISHED' && typeof answer.body.proposalRef === 'string') {
+    return { ok: true, data: { proposalRef: answer.body.proposalRef, alreadyPublished: true } }
+  }
+  return read(ChaosTrialPublishResponse, answer, false)
 }
 
 /** `GET /api/v1/chaos/drafts/incident/:incidentId`: a draft experiment for a person to complete. */
 export async function getIncidentDraft(incidentId: string): Promise<ChaosResult<ChaosIncidentDraftResponse>> {
   return read(ChaosIncidentDraftResponse, await send('GET', `/drafts/incident/${id(incidentId)}`))
+}
+
+/**
+ * `GET /api/v1/workspace/sops-policy`: the rule files the workspace serves its
+ * proxies, for `chaos run --workspace-policy`. The key needs `sops:read`.
+ */
+export async function getWorkspacePolicy(): Promise<ChaosResult<SopsPolicyResponse>> {
+  return read(SopsPolicyResponse, await request('GET', '/api/v1/workspace/sops-policy'))
 }

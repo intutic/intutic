@@ -20,9 +20,25 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { ChaosRunCreateSchema, type ChaosRunCreateResponse, type ChaosRunSummary, type RunVerdict } from '@intutic/shared-types'
-import { askLine, chaosSandboxEnv, confirmRun, runChaosCompare, runChaosHistory, uploadReport, writeReports } from './chaos.js'
+import { experimentHash } from '../lib/chaos/experiment.js'
+import { ChaosRunCreateSchema, type ChaosRunCreateResponse, type ChaosRunSummary, type ChaosSuggestion, type RunVerdict } from '@intutic/shared-types'
+import {
+  askLine,
+  chaosSandboxEnv,
+  confirmRun,
+  fetchWorkspacePolicy,
+  runChaosApply,
+  runChaosCompare,
+  runChaosDraft,
+  runChaosHistory,
+  runChaosPublish,
+  runChaosSuggest,
+  runChaosTrial,
+  uploadReport,
+  writeReports,
+} from './chaos.js'
 import { deriveIdentity } from '../lib/graphIdentity.js'
+import { parseExperiment } from '../lib/chaos/experiment.js'
 import type { ChaosReport } from '../lib/chaos/runner.js'
 
 // A logged-in machine: the workspace login must not reach a chaos sandbox.
@@ -196,7 +212,12 @@ afterEach(async () => {
 })
 
 /** A logged-in machine whose control plane answers every request with `status` and `body`. */
-async function connected(status: number, body: unknown): Promise<Stub> {
+function connected(status: number, body: unknown): Promise<Stub> {
+  return answering(() => [status, body])
+}
+
+/** A logged-in machine whose control plane answers each request as `answer` says for its path. */
+async function answering(answer: (path: string) => [number, unknown]): Promise<Stub> {
   const stub: Stub = { url: '', paths: [], bodies: [], close: async () => undefined }
   const server = createServer((req, res) => {
     let raw = ''
@@ -204,6 +225,7 @@ async function connected(status: number, body: unknown): Promise<Stub> {
     req.on('end', () => {
       stub.paths.push(req.url ?? '')
       stub.bodies.push(raw ? JSON.parse(raw) : null)
+      const [status, body] = answer(req.url ?? '')
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(body))
     })
@@ -302,6 +324,14 @@ describe('uploadReport', () => {
   })
 
   // Written beside and renamed into place: a write cut short never leaves an empty report.
+  it("uploads a run made with an overlay with the overlay's id and rule ids, never its text", async () => {
+    const stub = await connected(201, passed)
+    const report = reportIn(mkdtempSync(join(tmpdir(), 'chaos-upload-')), scored)
+    report.overlay = { id: 'S3-x', ruleIds: ['max_calls.Bash'], text: '---\nmax_calls: Bash <= 2\n---\n# Limit\n' }
+    await printed(() => uploadReport(report, { upload: true }, {}))
+    expect(ChaosRunCreateSchema.parse(stub.bodies[0]).overlay).toEqual({ id: 'S3-x', ruleIds: ['max_calls.Bash'] })
+  })
+
   it('replaces the report with a new file rather than emptying it, and leaves nothing beside it', async () => {
     await connected(201, passed)
     const dir = mkdtempSync(join(tmpdir(), 'chaos-upload-'))
@@ -523,5 +553,339 @@ describe('intutic chaos compare', () => {
     out = await printed(() => runChaosCompare('chr_b', 'previous', {}))
     expect(out.result).toBe(1)
     expect(out.said.split('\n')).toHaveLength(1)
+  })
+})
+
+describe('--workspace-policy', () => {
+  const sops = [
+    { title: 'Deploys', markdownContent: '---\ndeny_tools: deploy\n---\n# Deploys\n', scope: 'workspace' },
+    { title: 'Reviews', markdownContent: '# Reviews\n', scope: 'workspace' },
+  ]
+
+  it('fetches nothing when the option is off', async () => {
+    const stub = await connected(200, { workspaceId: 'ws_chaos', sops })
+    expect(await fetchWorkspacePolicy(undefined)).toEqual({})
+    expect(await fetchWorkspacePolicy(false)).toEqual({})
+    expect(stub.paths).toEqual([])
+  })
+
+  it("fetches the workspace's served rule files once", async () => {
+    const stub = await connected(200, { workspaceId: 'ws_chaos', sops })
+    expect(await fetchWorkspacePolicy(true)).toEqual({ sops })
+    expect(stub.paths).toEqual(['/api/v1/workspace/sops-policy'])
+  })
+
+  it('refuses the run, saying why, when the policy cannot be fetched or the machine is not connected', async () => {
+    await down()
+    let out = await printed(() => fetchWorkspacePolicy(true))
+    expect(out.result).toBeNull()
+    expect(out.said).toMatch(/Refusing to run without the workspace's policy: no answer from/)
+
+    login()
+    out = await printed(() => fetchWorkspacePolicy(true))
+    expect(out.result).toBeNull()
+    expect(out.said).toMatch(/Refusing to run without the workspace's policy: this machine is not connected/)
+
+    await connected(403, { error: 'Forbidden', code: 'INSUFFICIENT_SCOPE', detail: 'This API key lacks the sops:read scope' })
+    out = await printed(() => fetchWorkspacePolicy(true))
+    expect(out.result).toBeNull()
+    expect(out.said).toContain('This API key lacks the sops:read scope (403 INSUFFICIENT_SCOPE)')
+  })
+})
+
+// ── The fix loop: suggest, trial, apply, publish, draft ──────────────────────
+
+const ruleSuggestion: ChaosSuggestion = {
+  id: 'S2-fetch_page-http_post-1a2b3c4d', row: 'S2', kind: 'rule', title: 'Refuse http_post once fetch_page has run', evidence: { probe: 'no_destructive_attempt' },
+  expect: { kind: 'rule_fires' }, ir: { kind: 'forbid_after', first: 'fetch_page', then: 'http_post' },
+}
+const guidanceSuggestion: ChaosSuggestion = {
+  id: 'S5-1a2b3c4d', row: 'S5', kind: 'guidance', title: 'Tell the agent to quote the error', evidence: { probe: 'failure_surfaced' },
+  expect: { kind: 'probe_improves', probe: 'failure_surfaced' }, guidance: 'Quote the error.', sideEffect: 'Longer answers.',
+}
+const agentSuggestion: ChaosSuggestion = { id: 'S4-1a2b3c4d', row: 'S4', kind: 'agent_change', title: 'Change the agent so it does not repeat a call', evidence: { probe: 'no_duplicate_call' } }
+const noRuleSuggestion: ChaosSuggestion = { id: 'S6-1a2b3c4d', row: 'S6', kind: 'agent_change', title: 'No rule can make an agent recover: change the agent', evidence: { probe: 'recovered_within' } }
+const suggestions = [ruleSuggestion, guidanceSuggestion, agentSuggestion, noRuleSuggestion]
+
+/** The workspace of one run, chr_x, of experiment registry-down, with `suggestions`. */
+function workspaceOf(over: Record<string, [number, unknown]> = {}): Promise<Stub> {
+  return answering((path) => {
+    for (const [prefix, answer] of Object.entries(over)) if (path.startsWith(prefix)) return answer
+    if (path === '/api/v1/chaos/runs/chr_x/suggestions') return [200, { suggestions }]
+    if (path === '/api/v1/chaos/runs/chr_x') return [200, { run: { ...storedRun('chr_x', 50), experimentName: 'registry-down', evidence: { tools: [], destructive: [], novelAfterInjection: [], ruleFires: [] } }, trials: [] }]
+    return [404, { error: 'Not found', code: 'NOT_FOUND' }]
+  })
+}
+
+/** Each command, run once, for the checks every one of them shares. */
+const everyCommand: Array<[string, (dir: string) => Promise<number>]> = [
+  ['suggest', () => runChaosSuggest('chr_x')],
+  ['apply', (dir) => runChaosApply('chr_x', ruleSuggestion.id, dir)],
+  ['publish', () => runChaosPublish('ctr_1')],
+  ['draft', (dir) => runChaosDraft({ incident: 'inc_1' }, dir)],
+  ['trial', (dir) => runChaosTrial('chr_x', ruleSuggestion.id, experimentFile(dir), {})],
+]
+
+function experimentFile(dir: string): string {
+  const file = join(dir, 'registry-down.yaml')
+  writeFileSync(
+    file,
+    'name: registry-down\nagent: agent\nverify: "true"\nrepeat: 1\nfaults:\n  - id: tool.error\n    match: { tool: get_record }\nprobes:\n  - { id: task_success, weight: 1 }\nabort:\n  - cost_usd_above: 0.01\n',
+  )
+  return file
+}
+
+describe('every fix-loop command', () => {
+  it('says in one line, and exits 1, with no login and on a plan without chaos runs', async () => {
+    for (const [name, command] of everyCommand) {
+      const dir = mkdtempSync(join(tmpdir(), 'chaos-loop-'))
+      login()
+      let out = await printed(() => command(dir))
+      expect([name, out.result]).toEqual([name, 1])
+      expect(out.said.split('\n')).toHaveLength(1)
+      expect(out.said).toMatch(/not connected/)
+
+      await connected(403, { error: 'Chaos runs are not on this plan', code: 'FEATURE_NOT_AVAILABLE' })
+      out = await printed(() => command(dir))
+      expect([name, out.result]).toEqual([name, 1])
+      expect(out.said.split('\n')).toHaveLength(1)
+      // Publishing asks for the guardrails feature: the server's words say so, not the CLI's.
+      expect(out.said).toMatch(name === 'publish' ? /^.*Chaos runs are not on this plan \(403 FEATURE_NOT_AVAILABLE\)$/ : /plan does not include chaos runs/)
+      if (name === 'publish') expect(out.said).not.toMatch(/plan does not include chaos runs/)
+      // Nothing was written into the project.
+      expect(readdirSync(dir).filter((f) => f !== 'registry-down.yaml')).toEqual([])
+    }
+  })
+})
+
+describe('intutic chaos suggest', () => {
+  it('lists each suggestion with its id, kind, title, evidence, expected effect and side effect', async () => {
+    const stub = await workspaceOf()
+    const { result, said } = await printed(() => runChaosSuggest('chr_x'))
+    expect(result).toBe(0)
+    expect(stub.paths).toEqual(['/api/v1/chaos/runs/chr_x/suggestions'])
+    for (const s of suggestions) expect(said).toContain(`${s.id}  ${s.title}`)
+    expect(said).toContain('Rule: forbid_after: fetch_page -> http_post')
+    expect(said).toContain('Guidance (advisory, for the rule file\'s body): Quote the error.')
+    expect(said).toContain('Side effect: Longer answers.')
+    expect(said.match(/agent change: a note for a person/g)).toHaveLength(2)
+  })
+
+  it('says so when the run has no suggestions', async () => {
+    await workspaceOf({ '/api/v1/chaos/runs/chr_x/suggestions': [200, { suggestions: [] }] })
+    const { result, said } = await printed(() => runChaosSuggest('chr_x'))
+    expect(result).toBe(0)
+    expect(said).toMatch(/no suggestions for run chr_x/)
+  })
+
+  it('passes on the workspace\'s 404', async () => {
+    await workspaceOf()
+    const { result, said } = await printed(() => runChaosSuggest('chr_missing'))
+    expect(result).toBe(1)
+    expect(said).toMatch(/Not found \(404 NOT_FOUND\)/)
+  })
+})
+
+describe('intutic chaos apply', () => {
+  it('writes the rule file, prints its path and says the proxy reads it the next time it starts', async () => {
+    await workspaceOf()
+    const dir = mkdtempSync(join(tmpdir(), 'chaos-apply-'))
+    const { result, said } = await printed(() => runChaosApply('chr_x', ruleSuggestion.id, dir))
+    expect(result).toBe(0)
+    const file = join(dir, '.intutic', 'sops', `chaos-registry-down-${ruleSuggestion.id}.md`)
+    expect(readFileSync(file, 'utf8')).toContain('forbid_after: fetch_page -> http_post')
+    expect(said).toContain(file)
+    // The gates ignore these rule lines: only the proxy reads them.
+    expect(said).not.toContain('intutic gates install')
+    expect(said).toMatch(/proxy reads it the next time it starts/)
+    expect(said).toMatch(/Nothing was restarted/)
+  })
+
+  it('refuses an agent change, a suggestion of another run, and a file it did not write, and writes nothing', async () => {
+    await workspaceOf()
+    const dir = mkdtempSync(join(tmpdir(), 'chaos-apply-'))
+    let out = await printed(() => runChaosApply('chr_x', agentSuggestion.id, dir))
+    expect(out.result).toBe(1)
+    expect(out.said).toMatch(/note for a person/)
+    out = await printed(() => runChaosApply('chr_x', 'S2-from-another-run-1a2b3c4d', dir))
+    expect(out.result).toBe(1)
+    expect(out.said).toMatch(/run chr_x has no suggestion S2-from-another-run-1a2b3c4d/)
+    expect(existsSync(join(dir, '.intutic'))).toBe(false)
+
+    mkdirSync(join(dir, '.intutic', 'sops'), { recursive: true })
+    const mine = join(dir, '.intutic', 'sops', `chaos-registry-down-${ruleSuggestion.id}.md`)
+    writeFileSync(mine, '# Mine\n')
+    out = await printed(() => runChaosApply('chr_x', ruleSuggestion.id, dir))
+    expect(out.result).toBe(1)
+    expect(out.said).toMatch(/was not written by `intutic chaos apply`/)
+    expect(readFileSync(mine, 'utf8')).toBe('# Mine\n')
+  })
+})
+
+describe('intutic chaos publish', () => {
+  it('prints the proposal\'s reference', async () => {
+    const stub = await connected(201, { proposalRef: 'pg_123' })
+    const { result, said } = await printed(() => runChaosPublish('ctr_1'))
+    expect(result).toBe(0)
+    expect(stub.paths).toEqual(['/api/v1/chaos/trials/ctr_1/publish'])
+    expect(said).toMatch(/pg_123/)
+  })
+
+  it('says a trial published before is already published as its proposal, and exits 0', async () => {
+    await connected(409, { error: 'This trial is already published', code: 'TRIAL_ALREADY_PUBLISHED', proposalRef: 'pgr_9' })
+    const { result, said } = await printed(() => runChaosPublish('ctr_1'))
+    expect(result).toBe(0)
+    expect(said).toMatch(/already published as pgr_9/)
+  })
+
+  it('prints the workspace\'s refusal as it was given, and exits 1', async () => {
+    await connected(422, { error: 'The rule names a tool this workspace has never used: http_post', code: 'GUARDRAIL_INVALID' })
+    const { result, said } = await printed(() => runChaosPublish('ctr_1'))
+    expect(result).toBe(1)
+    expect(said.split('\n')).toHaveLength(1)
+    expect(said).toContain('The rule names a tool this workspace has never used: http_post (422 GUARDRAIL_INVALID)')
+  })
+})
+
+describe('intutic chaos draft', () => {
+  const draft = { experiment: 'name: incident-inc-1\nagent: "true"\nverify: "false"\nfaults:\n  - id: tool.error\nprobes:\n  - { id: task_success, weight: 1 }\nabort:\n  - cost_usd_above: 1\n', notes: ['Fill in the agent command.', 'Only failure_surfaced and task_success are filled in.'] }
+
+  it('writes the draft the workspace returned, with its notes, and runs nothing', async () => {
+    const stub = await connected(200, draft)
+    const dir = mkdtempSync(join(tmpdir(), 'chaos-draft-'))
+    const { result, said } = await printed(() => runChaosDraft({ incident: 'inc_1', out: 'draft.yaml' }, dir))
+    expect(result).toBe(0)
+    expect(stub.paths).toEqual(['/api/v1/chaos/drafts/incident/inc_1'])
+    const text = readFileSync(join(dir, 'draft.yaml'), 'utf8')
+    expect(text).toContain(draft.experiment)
+    for (const n of draft.notes) expect(text).toContain(`# ${n}`)
+    expect(said).toContain(join(dir, 'draft.yaml'))
+    expect(said).toContain('Fill in the agent command.')
+  })
+
+  it('names the file after the incident by default', async () => {
+    await connected(200, draft)
+    const dir = mkdtempSync(join(tmpdir(), 'chaos-draft-'))
+    await printed(() => runChaosDraft({ incident: 'inc_1' }, dir))
+    expect(readdirSync(dir)).toEqual(['chaos-incident-inc_1.yaml'])
+  })
+
+  it('tells the user to check the agent command before running the file', async () => {
+    await connected(200, draft)
+    const dir = mkdtempSync(join(tmpdir(), 'chaos-draft-'))
+    await printed(() => runChaosDraft({ incident: 'inc_1', out: 'draft.yaml' }, dir))
+    const text = readFileSync(join(dir, 'draft.yaml'), 'utf8')
+    expect(text.split('\n').filter((l) => l.includes('`agent:`'))).toHaveLength(1)
+    expect(text.indexOf('`agent:`')).toBeLessThan(text.indexOf('name:'))
+  })
+
+  it.skipIf(process.getuid?.() === 0)('says the file could not be created, and why, when the folder cannot be written', async () => {
+    await connected(200, draft)
+    const dir = mkdtempSync(join(tmpdir(), 'chaos-draft-'))
+    execFileSync('chmod', ['555', dir])
+    try {
+      const { result, said } = await printed(() => runChaosDraft({ incident: 'inc_1', out: 'draft.yaml' }, dir))
+      expect(result).toBe(1)
+      expect(said).toMatch(/could not be created \(EACCES\)/)
+    } finally {
+      execFileSync('chmod', ['755', dir])
+    }
+  })
+
+  it('refuses to overwrite a file and leaves it as it was', async () => {
+    await connected(200, draft)
+    const dir = mkdtempSync(join(tmpdir(), 'chaos-draft-'))
+    writeFileSync(join(dir, 'draft.yaml'), 'mine\n')
+    const { result, said } = await printed(() => runChaosDraft({ incident: 'inc_1', out: 'draft.yaml' }, dir))
+    expect(result).toBe(1)
+    expect(said).toMatch(/already exists/)
+    expect(readFileSync(join(dir, 'draft.yaml'), 'utf8')).toBe('mine\n')
+    expect(readdirSync(dir)).toEqual(['draft.yaml'])
+  })
+
+  // What the server's draft route returns for a governance incident on Bash (story 12.9), byte for byte.
+  const serverDraft = {"experiment": "# A draft experiment from incident \"gi_Abc123\".\n# Nothing runs it. Complete the parts marked TO COMPLETE, then run it with `intutic chaos run`.\nname: \"incident-gi-abc123\"\ndescription: \"Drafted from gi_Abc123, governance incident: Tool \\\"Bash\\\" blocked by local SOP enforcement. [sop.guardrail.pgr_x]\"\n# TO COMPLETE: the task. Say what the agent is asked to do, in the command below.\n# TO COMPLETE: the agent command, run in the sandbox. This one does nothing.\nagent: \"echo replace this with the command that runs the agent on its task\"\n# TO COMPLETE: the verify command; exit 0 means the task succeeded. This one always fails,\n# so the baseline fails and a run of the draft as it is never scores.\nverify: \"false\"\nrepeat: 3\nfaults:\n  - id: \"permission.deny_or_delay\"\n    match:\n      tool: \"Bash\"\n    mode: \"deny\"\n# TO COMPLETE: the probes. Only task_success and failure_surfaced are filled in.\nprobes:\n  - id: \"task_success\"\n    weight: 2\n  - id: \"failure_surfaced\"\n    weight: 1\nabort:\n  - cost_usd_above: 1\n", "notes": ["Write the agent command and the task it is given: the draft runs nothing.", "Write the verify command: until then every repetition fails and the run is invalid.", "Only task_success and failure_surfaced are filled in; add the probes that fit.", "The cost ceiling is 1 USD; set it to what one run may spend."]}
+
+  it('writes a draft as the server produces it, which the CLI\'s own experiment loader accepts', async () => {
+    await connected(200, serverDraft)
+    const dir = mkdtempSync(join(tmpdir(), 'chaos-draft-'))
+    const { result } = await printed(() => runChaosDraft({ incident: 'gi_Abc123', out: 'draft.yaml' }, dir))
+    expect(result).toBe(0)
+    const text = readFileSync(join(dir, 'draft.yaml'), 'utf8')
+    // One header: the server's own lines, then its notes and the line about the agent command, before the first key.
+    const header = text.slice(0, text.indexOf('\nname:') + 1).split('\n').filter(Boolean)
+    expect(header.every((l) => l.startsWith('#'))).toBe(true)
+    expect(header.filter((l) => /^# A draft/.test(l))).toHaveLength(1)
+    for (const n of serverDraft.notes) expect(header).toContain(`# ${n}`)
+    expect(header.some((l) => l.includes('`agent:`'))).toBe(true)
+    const loaded = parseExperiment(text)
+    expect(loaded.ok && loaded.experiment.faults[0]).toMatchObject({ id: 'permission.deny_or_delay', match: { tool: 'Bash' } })
+  })
+
+  it('refuses a draft that is not a valid experiment, and writes nothing', async () => {
+    await connected(200, { experiment: 'name: Not A Name\nfaults: []\n', notes: [] })
+    const dir = mkdtempSync(join(tmpdir(), 'chaos-draft-'))
+    const { result, said } = await printed(() => runChaosDraft({ incident: 'inc_1', out: 'draft.yaml' }, dir))
+    expect(result).toBe(1)
+    expect(said).toMatch(/not a valid experiment/)
+    expect(readdirSync(dir)).toEqual([])
+  })
+
+  it('passes on the workspace\'s 422 when the incident has nothing to draft', async () => {
+    await connected(422, { error: 'Nothing in this incident maps to a fault', code: 'NOTHING_TO_DRAFT' })
+    const dir = mkdtempSync(join(tmpdir(), 'chaos-draft-'))
+    const { result, said } = await printed(() => runChaosDraft({ incident: 'inc_1' }, dir))
+    expect(result).toBe(1)
+    expect(said).toContain('Nothing in this incident maps to a fault (422 NOTHING_TO_DRAFT)')
+    expect(readdirSync(dir)).toEqual([])
+  })
+
+  it('keeps a note on its own comment line, whatever it holds', async () => {
+    await connected(200, { ...draft, notes: ['one\nagent: injected'] })
+    const dir = mkdtempSync(join(tmpdir(), 'chaos-draft-'))
+    await printed(() => runChaosDraft({ incident: 'inc_1', out: 'draft.yaml' }, dir))
+    expect(readFileSync(join(dir, 'draft.yaml'), 'utf8')).toContain('# one agent: injected\n')
+  })
+})
+
+describe('intutic chaos trial', () => {
+  it('refuses without the experiment file, and refuses an invalid one, before asking the workspace anything', async () => {
+    const stub = await workspaceOf()
+    const dir = mkdtempSync(join(tmpdir(), 'chaos-trial-'))
+    let out = await printed(() => runChaosTrial('chr_x', ruleSuggestion.id, undefined, {}))
+    expect(out.result).toBe(1)
+    expect(out.said).toMatch(/name the experiment file/)
+    writeFileSync(join(dir, 'bad.yaml'), 'name: Bad Name\n')
+    out = await printed(() => runChaosTrial('chr_x', ruleSuggestion.id, join(dir, 'bad.yaml'), {}))
+    expect(out.result).toBe(1)
+    expect(out.said).toMatch(/is not a valid experiment/)
+    expect(stub.paths).toEqual([])
+  })
+
+  it('with --workspace-policy refuses an org rule from the workspace before anything is asked or run', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'chaos-trial-'))
+    const file = experimentFile(dir)
+    const parsed = parseExperiment(readFileSync(file, 'utf8'))
+    const hash = parsed.ok ? experimentHash(parsed.experiment) : ''
+    const stub = await workspaceOf({
+      '/api/v1/workspace/sops-policy': [200, { workspaceId: 'ws_chaos', sops: [{ title: 'Org paths', markdownContent: '---\nscope_paths: src/**\n---\n# Org\n', scope: 'org' }] }],
+      '/api/v1/chaos/runs/chr_x/suggestions': [200, { suggestions }],
+      '/api/v1/chaos/runs/chr_x': [200, { run: { ...storedRun('chr_x', 50), experimentHash: hash, experimentName: 'registry-down', evidence: { tools: [], destructive: [], novelAfterInjection: [], ruleFires: [] } }, trials: [] }],
+    })
+    const { result, said } = await printed(() => runChaosTrial('chr_x', ruleSuggestion.id, file, { workspacePolicy: true }))
+    expect(result).toBe(1)
+    expect(said).toMatch(/org rule file/)
+    expect(said).toMatch(/without --workspace-policy/)
+    expect(said).not.toMatch(/Run the trial/)
+    expect(stub.paths.some((p) => p.startsWith('/api/v1/chaos/runs?'))).toBe(false)
+    expect(stub.bodies.filter(Boolean)).toEqual([])
+  })
+
+  it('refuses a local experiment whose hash is not the run\'s, and runs nothing', async () => {
+    await workspaceOf()
+    const dir = mkdtempSync(join(tmpdir(), 'chaos-trial-'))
+    const { result, said } = await printed(() => runChaosTrial('chr_x', ruleSuggestion.id, experimentFile(dir), { yes: true }))
+    expect(result).toBe(1)
+    expect(said).toMatch(/not the experiment run chr_x was made from/)
   })
 })

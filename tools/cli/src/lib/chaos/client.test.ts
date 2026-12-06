@@ -18,7 +18,7 @@ import * as fs from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import type { ChaosRunCreate, ChaosRunSummary } from '@intutic/shared-types'
-import { compareRuns, getIncidentDraft, getRun, getSuggestions, listRuns, publishTrial, recordTrial, uploadRun } from './client.js'
+import { compareRuns, getIncidentDraft, getRun, getSuggestions, getWorkspacePolicy, listRuns, publishTrial, recordTrial, uploadRun } from './client.js'
 
 const credentials = join(fake.home, '.intutic', 'credentials.json')
 // Assembled at run time so no credential-shaped literal sits in the source.
@@ -260,6 +260,7 @@ describe('the chaos client', () => {
       await recordTrial('chr_a', 'chr_b', 'S7-abababab'),
       await publishTrial('cht_1'),
       await getIncidentDraft('inc_1'),
+      await getWorkspacePolicy(),
     ]
     for (const result of results) expect(result).toEqual({ ok: false, reason: 'not_connected', message: expect.stringContaining('intutic login') })
     // A login with no control plane in it is no connection either.
@@ -298,6 +299,28 @@ describe('the chaos client', () => {
     const message = refused.ok ? '' : refused.message
     expect(message).not.toContain(String.fromCharCode(27))
     expect(message.length).toBeLessThan(350)
+    // Nor a format character that reorders what a terminal shows.
+    await connected(403, { error: 'Forbidden', detail: `scope${String.fromCharCode(0x202e)}etirw:soahc` })
+    const reordered = await uploadRun(summary)
+    expect(reordered.ok ? '' : reordered.message).not.toContain(String.fromCharCode(0x202e))
+  })
+
+  it('gives a publish refused for the plan in the server\'s own words: the route asks for the guardrails feature, not chaos runs', async () => {
+    await connected(403, { error: 'Guardrails are not on this plan', code: 'FEATURE_NOT_AVAILABLE' })
+    expect(await publishTrial('cht_1')).toEqual({
+      ok: false,
+      reason: 'refused',
+      status: 403,
+      code: 'FEATURE_NOT_AVAILABLE',
+      message: 'Guardrails are not on this plan (403 FEATURE_NOT_AVAILABLE)',
+    })
+  })
+
+  it('answers a second publish with the proposal the trial already became', async () => {
+    await connected(409, { error: 'This trial is already published', code: 'TRIAL_ALREADY_PUBLISHED', proposalRef: 'pgr_1' })
+    expect(await publishTrial('cht_1')).toEqual({ ok: true, data: { proposalRef: 'pgr_1', alreadyPublished: true } })
+    await connected(409, { error: 'Only a verified trial can be published', code: 'TRIAL_NOT_VERIFIED' })
+    expect(await publishTrial('cht_1')).toMatchObject({ ok: false, reason: 'refused', code: 'TRIAL_NOT_VERIFIED' })
   })
 
   it('says there was no answer when nothing listens, and when the answer is not one it reads', async () => {
@@ -309,5 +332,15 @@ describe('the chaos client', () => {
     expect(down.ok ? '' : down.message).toContain(stub.url)
     // Why there was none never names the key.
     expect(JSON.stringify(down)).not.toContain(API_KEY)
+  })
+
+  it("gets the workspace's served rule files", async () => {
+    const sops = [
+      { title: 'Deploys', markdownContent: '---\ndeny_tools: deploy\n---\n# Deploys\n', scope: 'workspace' },
+      { title: 'GUARDRAIL:pgr_1 No force push', markdownContent: '# No force push\n', scope: 'org' },
+    ]
+    const stub = await connected(200, { workspaceId: 'ws_1', sops })
+    expect(await getWorkspacePolicy()).toEqual({ ok: true, data: { workspaceId: 'ws_1', sops } })
+    expect(stub.requests.map((r) => `${r.method} ${r.path} ${r.auth}`)).toEqual([`GET /api/v1/workspace/sops-policy Bearer ${API_KEY}`])
   })
 })

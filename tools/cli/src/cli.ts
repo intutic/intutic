@@ -496,10 +496,14 @@ chaos
     'After the report is written, send a summary (names and counts, no agent output) to the workspace this machine is logged in to, and print its check and the comparison with the previous run. Same as INTUTIC_CHAOS_UPLOAD=1. The project is INTUTIC_CHAOS_PROJECT or the git root\'s folder name. A failed upload is a warning',
   )
   .option('--check', 'Upload, and exit 3 when the workspace\'s check of the gate fails, or 1 when the upload or check cannot complete')
+  .option(
+    '--workspace-policy',
+    'Enforce the workspace\'s served rule files in every repetition, beside the local ones: fetched once before the run, which does not start (exit 1) when they cannot be fetched',
+  )
   .action(
     async (
       file: string,
-      opts: { sandboxImage?: string; out?: string; keep?: boolean; junit?: string; markdown?: string; html?: string; yes?: boolean; upload?: boolean; check?: boolean },
+      opts: { sandboxImage?: string; out?: string; keep?: boolean; junit?: string; markdown?: string; html?: string; yes?: boolean; upload?: boolean; check?: boolean; workspacePolicy?: boolean },
     ) => {
       const { runChaosRun } = await import('./commands/chaos.js')
       await runChaosRun(file, opts)
@@ -525,6 +529,58 @@ chaos
   .action(async (run: string, withRun: string, opts: { force?: boolean }) => {
     const { runChaosCompare } = await import('./commands/chaos.js')
     process.exit(await runChaosCompare(run, withRun, opts))
+  })
+
+chaos
+  .command('suggest')
+  .description('List the workspace\'s suggestions for an uploaded run: each one\'s id, kind, title, evidence, expected effect and side effect')
+  .argument('<run>', 'A run id, as `chaos history` lists it')
+  .action(async (run: string) => {
+    const { runChaosSuggest } = await import('./commands/chaos.js')
+    process.exit(await runChaosSuggest(run))
+  })
+
+chaos
+  .command('trial')
+  .description('Try a suggestion in the sandbox: a run with its rule in force, compared by the workspace with a run without it, which is reused when one matches. Exits 0 when verified, 3 for another verdict, 1 when there is none')
+  .argument('<run>', 'The run the suggestion was made for')
+  .argument('<suggestion>', 'A suggestion id, as `chaos suggest` lists it')
+  .argument('[experiment]', 'The experiment file the run was made from; the trial refuses without it')
+  .option('--sandbox-image <image>', 'Sandbox image; overrides the experiment\'s sandbox_image')
+  .option('--yes', 'Do not ask before running (nothing is asked without a terminal)')
+  .option('--workspace-policy', 'Enforce the workspace\'s served rule files in every repetition, as `chaos run --workspace-policy` does')
+  .action(async (run: string, suggestion: string, experiment: string | undefined, opts: { sandboxImage?: string; yes?: boolean; workspacePolicy?: boolean }) => {
+    const { runChaosTrial } = await import('./commands/chaos.js')
+    process.exit(await runChaosTrial(run, suggestion, experiment, opts))
+  })
+
+chaos
+  .command('apply')
+  .description('Write a suggestion into this project as .intutic/sops/chaos-<experiment>-<suggestion>.md, and print the commands that put it in force; runs neither')
+  .argument('<run>', 'The run the suggestion was made for')
+  .argument('<suggestion>', 'A suggestion id, as `chaos suggest` lists it')
+  .action(async (run: string, suggestion: string) => {
+    const { runChaosApply } = await import('./commands/chaos.js')
+    process.exit(await runChaosApply(run, suggestion))
+  })
+
+chaos
+  .command('publish')
+  .description('Send a verified trial\'s rule to the workspace\'s guardrail review queue as a proposal; the key needs policies:write')
+  .argument('<trial>', 'A trial id, as `chaos trial` prints it')
+  .action(async (trial: string) => {
+    const { runChaosPublish } = await import('./commands/chaos.js')
+    process.exit(await runChaosPublish(trial))
+  })
+
+chaos
+  .command('draft')
+  .description('Write the workspace\'s draft experiment for an incident, with its notes, for a person to complete; never runs it')
+  .requiredOption('--incident <id>', 'The incident to draft an experiment from')
+  .option('--out <file>', 'Where to write the draft (default: chaos-incident-<id>.yaml); an existing file is never overwritten')
+  .action(async (opts: { incident: string; out?: string }) => {
+    const { runChaosDraft } = await import('./commands/chaos.js')
+    process.exit(await runChaosDraft(opts))
   })
 
 

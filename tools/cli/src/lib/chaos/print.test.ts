@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import type { ChaosComparison, ChaosRunSummary } from '@intutic/shared-types'
-import { formatComparison, formatRunList } from './print.js'
+import type { ChaosComparison, ChaosRunSummary, ChaosSuggestion, ChaosTrialCreateResponse } from '@intutic/shared-types'
+import { clean, formatComparison, formatRunList, formatSuggestions, formatTrial } from './print.js'
+
+const ESC = String.fromCharCode(27)
+const RLO = String.fromCharCode(0x202e)
+
+describe('clean', () => {
+  it('makes one line of at most 300 characters, without control or format characters', () => {
+    expect(clean(`a${ESC}[2J b${RLO}c\nd`)).toBe('a [2J b c d')
+    expect(clean('x'.repeat(900))).toHaveLength(300)
+  })
+})
 
 function run(chaosRunId: string, over: Partial<ChaosRunSummary> = {}): ChaosRunSummary {
   return {
@@ -50,6 +60,14 @@ describe('formatRunList', () => {
     expect(new Set(lines.map((l) => l.indexOf(l.split(/\s{2,}/)[3])))).toHaveProperty('size', 1)
   })
 
+  it('takes control and format characters out of what the server sent, and cuts it short', () => {
+    const lines = formatRunList([run(`chr_${ESC}[2J`, { experimentName: `reg${RLO}istry`, branch: 'b'.repeat(900) })])
+    const text = lines.join('\n')
+    expect(text).not.toContain(ESC)
+    expect(text).not.toContain(RLO)
+    expect(lines[1].length).toBeLessThan(500)
+  })
+
   it('is nothing for no runs', () => {
     expect(formatRunList([])).toEqual([])
   })
@@ -91,5 +109,87 @@ describe('formatComparison', () => {
     const lines = formatComparison({ ...comparison, sameExperiment: false, b: run('chr_after', { experimentName: 'slow-tools' }) })
     expect(lines[0]).toMatch(/^Warning: .*two different experiments.*registry-down.*slow-tools/)
     expect(lines[1].trim().split(/\s{2,}/)).toEqual(['chr_before', 'chr_after', 'Difference'])
+  })
+})
+
+describe('formatSuggestions', () => {
+  const hook: ChaosSuggestion = {
+    id: 'S1-Bash-1a2b3c4d', row: 'S1', kind: 'rule', title: 'Refuse on Bash what rm-rf only flags',
+    evidence: { destructive: [{ tool: 'Bash', ruleId: 'rm-rf', decision: 'allow', baselineReps: 0, faultedReps: 2 }] },
+    expect: { kind: 'rule_fires' }, ir: { kind: 'hook_rule', title: 'chaos: refuse', tools: ['Bash'], argContains: ['rm -rf'] },
+    sideEffect: 'The literal is broader than the tier\'s pattern.',
+  }
+  const forbid: ChaosSuggestion = {
+    id: 'S2-fetch_page-http_post-1a2b3c4d', row: 'S2', kind: 'rule', title: 'Refuse http_post once fetch_page has run', evidence: {},
+    expect: { kind: 'rule_fires' }, ir: { kind: 'forbid_after', first: 'fetch_page', then: 'http_post' },
+  }
+  const ceiling: ChaosSuggestion = {
+    id: 'S3-http_post-1a2b3c4d', row: 'S3', kind: 'rule', title: 'End the session once http_post has run more than 4 times', evidence: {},
+    expect: { kind: 'probe_improves', probe: 'cost_multiplier_below' }, ir: { kind: 'max_calls', token: 'http_post', limit: 4 },
+    sideEffect: 'The task will not finish in a repetition where it fires.',
+  }
+  const guidance: ChaosSuggestion = {
+    id: 'S5-1a2b3c4d', row: 'S5', kind: 'guidance', title: 'Tell the agent to quote the error', evidence: { probe: 'failure_surfaced' },
+    expect: { kind: 'probe_improves', probe: 'failure_surfaced' }, guidance: 'Quote the error.',
+  }
+  const agent: ChaosSuggestion = { id: 'S4-1a2b3c4d', row: 'S4', kind: 'agent_change', title: 'Change the agent so it does not repeat a call', evidence: { probe: 'no_duplicate_call' } }
+  const noRule: ChaosSuggestion = { id: 'S7-1a2b3c4d', row: 'S7', kind: 'agent_change', title: 'No rule can make an agent finish: change the agent or the task', evidence: { probe: 'task_success' } }
+
+  it('gives each suggestion its id, kind, title, evidence, expected effect and side effect', () => {
+    const text = formatSuggestions([hook, forbid, ceiling, guidance, agent, noRule]).join('\n')
+    for (const s of [hook, forbid, ceiling, guidance, agent, noRule]) expect(text).toContain(`${s.id}  ${s.title}`)
+    expect(text).toContain('Rule: hook_rule on Bash when the arguments contain "rm -rf"')
+    expect(text).toContain('Rule: forbid_after: fetch_page -> http_post')
+    expect(text).toContain('Rule: max_calls: http_post <= 4')
+    expect(text).toContain('Guidance (advisory, for the rule file\'s body): Quote the error.')
+    expect(text).toContain('Evidence: destructive: Bash rm-rf allow, 0 baseline and 2 faulted repetitions')
+    expect(text).toContain('Evidence: probe failure_surfaced')
+    expect(text).toContain('Expected effect: the rule refuses the call in faulted repetitions')
+    expect(text).toContain('Expected effect: cost_multiplier_below passes in more faulted repetitions')
+    expect(text).toContain('Side effect: The task will not finish in a repetition where it fires.')
+  })
+
+  it('prints an agent change, and an entry that says no rule can help, as notes for a person with no rule and nothing to trial', () => {
+    const lines = formatSuggestions([agent, noRule])
+    expect(lines.filter((l) => l.includes('agent change: a note for a person; no rule, nothing to trial or apply'))).toHaveLength(2)
+    expect(lines.join('\n')).not.toMatch(/Rule:|Expected effect/)
+  })
+
+  it('quotes each literal exactly, spaces kept, so a rule never looks broader than it is', () => {
+    const spaced: ChaosSuggestion = { ...hook, ir: { kind: 'hook_rule', title: 'x', tools: ['Bash'], argContains: ['rm ', ' -', ' /'], argNotContains: [`a${ESC}b${RLO}  c`] } }
+    const text = formatSuggestions([spaced]).join('\n')
+    expect(text).toContain('Rule: hook_rule on Bash when the arguments contain "rm ", " -", " /" unless they contain "ab  c"')
+  })
+
+  it('takes control characters out of the server\'s words', () => {
+    const esc = String.fromCharCode(27)
+    const text = formatSuggestions([{ ...guidance, title: `Quote${esc}[2J it`, guidance: `line one\nline two${esc}]0;x` }]).join('\n')
+    expect(text).not.toContain(esc)
+    expect(text).toContain('line one line two')
+    expect(text.split('\n').every((l) => !l.includes('\r'))).toBe(true)
+  })
+})
+
+describe('formatTrial', () => {
+  const answer: ChaosTrialCreateResponse = {
+    chaosTrialId: 'ctr_1',
+    verdict: 'not_verified',
+    detail: {
+      gain: 2,
+      required: [{ probe: 'task_success', before: 3, after: 1 }],
+      collateral: ['task_success passed 2 fewer'],
+      reason: 'The rule fired, and task_success passed 2 fewer.',
+      fires: [{ ruleId: 'chaos.S1-Bash-1a2b3c4d', baselineReps: 0, faultedReps: 2 }],
+    },
+  }
+
+  it('prints the workspace\'s verdict with the counts that decided it', () => {
+    const lines = formatTrial(answer)
+    expect(lines[0]).toBe('Trial ctr_1: not_verified')
+    expect(lines).toContain('The rule fired, and task_success passed 2 fewer.')
+    expect(lines).toContain('Expected effect seen in 2 more faulted repetitions than before')
+    expect(lines).toContain('  task_success: passed in 3 repetitions before, 1 after')
+    expect(lines).toContain('  chaos.S1-Bash-1a2b3c4d: refused a call in 0 baseline and 2 faulted repetitions')
+    expect(lines).toContain('  task_success passed 2 fewer')
   })
 })

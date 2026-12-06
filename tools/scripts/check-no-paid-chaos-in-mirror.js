@@ -35,6 +35,9 @@ const PRIVATE = [
   'tools/scripts/check-no-paid-chaos-in-mirror.js', 'tools/scripts/feature-surfaces.private.json',
 ]
 
+/** The public checkout has none of those trees. There, only this file may name them. */
+const PUBLIC = ['tools/scripts/check-no-paid-chaos-in-mirror.js']
+
 // Build output, and every dot-folder but .github: the rest are tools' own
 // state (.git, .turbo, an editor's or an agent's cache), which records the
 // paths of files people edit and is in no repository.
@@ -88,9 +91,13 @@ function selfTest() {
     put('tools/cli/src/lib/chaos/trial.ts', "// a comment\nimport { decideTrial } from './chaosTrial.js'\n")
     assert.deepEqual(findLeaks(dir, PRIVATE), ['tools/cli/src/lib/chaos/trial.ts:2: decideTrial'], 'an import across the line fails')
     // In the public checkout nothing is private: the same module there is a leak.
-    assert.equal(findLeaks(dir, []).length, 2)
+    // This script is there too, and has to name what it looks for.
+    put('tools/scripts/check-no-paid-chaos-in-mirror.js', 'const PATTERN = /chaosTrial/\n')
+    assert.equal(findLeaks(dir, PUBLIC).length, 2)
     put('.github/workflows/leak.yml', 'run: node chaosTrial.js\n')
     assert.equal(findLeaks(dir, PRIVATE).length, 2, '.github is read like any other tree')
+    put('apps/docs/guide/chaos.md', '<!-- the verdict comes from chaosTrial on the server -->\n')
+    assert.ok(findLeaks(dir, PRIVATE).includes('apps/docs/guide/chaos.md:1: chaosTrial'), 'a name in a comment of a mirrored file fails')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -107,7 +114,7 @@ if (argv.includes('--self-test')) {
   const root = resolve(positional[0] ?? join(dirname(fileURLToPath(import.meta.url)), '..', '..'))
   const hits = [
     ...findLeaks(root, PRIVATE),
-    ...(publicDir ? findLeaks(resolve(publicDir), []).map((h) => `${publicDir}/${h}`) : []),
+    ...(publicDir ? findLeaks(resolve(publicDir), PUBLIC).map((h) => `${publicDir}/${h}`) : []),
   ]
   if (hits.length > 0) {
     console.error('Paid chaos logic is named outside the control plane:\n')

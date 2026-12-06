@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { prepareWorkspace } from './workspace.js'
+import { prepareWorkspace, readLocalRules, servedRuleFiles, writeRulesDir } from './workspace.js'
 
 let tmp: string
 let host: string
@@ -142,5 +142,88 @@ describe('prepareWorkspace', () => {
     })
     expect(noSnapshot.warnings).toEqual([expect.stringMatching(/^no policy snapshot at .*missing\.rules/)])
     expect(noSnapshot.env).toEqual({})
+  })
+})
+
+describe('readLocalRules', () => {
+  it('reads the nearest .intutic/sops above the project: *.md there and one folder down, as the proxy does', async () => {
+    const project = path.join(host, 'pkg', 'app')
+    await fs.mkdir(project, { recursive: true })
+    await put(host, '.intutic/sops/deploy.md', '# Deploy\n')
+    await put(host, '.intutic/sops/team/review.md', '# Review\n')
+    await put(host, '.intutic/sops/team/deeper/skip.md', '# Too deep\n')
+    await put(host, '.intutic/sops/.drafts/skip.md', '# Dot folder\n')
+    await put(host, '.intutic/sops/notes.txt', 'not a rule file\n')
+    // Farther up: the nearer directory wins.
+    await put(tmp, '.intutic/sops/outer.md', '# Outer\n')
+
+    const local = await readLocalRules(project, undefined)
+    expect(local.source).toBe(path.join(host, '.intutic', 'sops'))
+    expect(local.files.map((f) => [f.rel, String(f.data)])).toEqual([
+      ['deploy.md', '# Deploy\n'],
+      ['team/review.md', '# Review\n'],
+    ])
+    expect(local.warning).toBeUndefined()
+  })
+
+  it("takes the operator's INTUTIC_SOPS_DIR over the walk, and a blank one as unset", async () => {
+    await put(host, '.intutic/sops/walked.md', '# Walked\n')
+    await put(tmp, 'operator/mine.md', '# Mine\n')
+    expect((await readLocalRules(host, path.join(tmp, 'operator'))).files.map((f) => f.rel)).toEqual(['mine.md'])
+    expect((await readLocalRules(host, '  ')).files.map((f) => f.rel)).toEqual(['walked.md'])
+  })
+
+  it('reads nothing, and says so, for an INTUTIC_SOPS_DIR that does not exist: the proxy would load no rules', async () => {
+    await put(host, '.intutic/sops/walked.md', '# Walked\n')
+    const local = await readLocalRules(host, path.join(tmp, 'missing'))
+    expect(local.files).toEqual([])
+    expect(local.warning).toMatch(/INTUTIC_SOPS_DIR=.*missing is not a directory/)
+  })
+
+  it('reads nothing when there is no .intutic/sops anywhere above the project', async () => {
+    expect(await readLocalRules(host, undefined)).toEqual({ files: [] })
+  })
+})
+
+describe('servedRuleFiles', () => {
+  const served = (title: string, markdownContent = `# ${title}\n`) => ({ title, markdownContent, scope: 'workspace' as const })
+
+  it('makes each title a safe file name in the rules directory: no separator, no leading dot, nothing outside it', () => {
+    const files = servedRuleFiles([served('../../escape'), served('a/b\\c'), served('.hidden'), served('GUARDRAIL:pgr_1 Block deploys'), served('...')], [])
+    expect(files.map((f) => f.rel)).toEqual(['escape.md', 'a-b-c.md', 'hidden.md', 'GUARDRAIL-pgr_1 Block deploys.md', 'rule.md'])
+    for (const f of files) {
+      expect(f.rel).not.toMatch(/[/\\]/)
+      expect(f.rel.startsWith('.')).toBe(false)
+    }
+    expect(String(files[0]!.data)).toBe('# ../../escape\n')
+  })
+
+  it('never takes the name of a local file or another served one', () => {
+    const files = servedRuleFiles([served('deploy'), served('Deploy'), served('review')], ['deploy.md', 'team/review.md'])
+    expect(files.map((f) => f.rel)).toEqual(['deploy-2.md', 'Deploy-3.md', 'review.md'])
+  })
+
+  it('gives nothing for an empty list', () => {
+    expect(servedRuleFiles([], ['deploy.md'])).toEqual([])
+  })
+})
+
+describe('writeRulesDir', () => {
+  it('writes each file under the directory, folders included', async () => {
+    const dir = path.join(tmp, 'rules')
+    await writeRulesDir(dir, [{ rel: 'a.md', data: '# A\n' }, { rel: 'team/b.md', data: '# B\n' }])
+    expect(await read(dir, 'a.md')).toBe('# A\n')
+    expect(await read(dir, 'team/b.md')).toBe('# B\n')
+  })
+
+  it('fails rather than write over a file it already wrote: two names one volume folds together never lose a rule', async () => {
+    const dir = path.join(tmp, 'rules')
+    await expect(writeRulesDir(dir, [{ rel: 'Deploy.md', data: '# A\n' }, { rel: 'Deploy.md', data: '# B\n' }])).rejects.toThrow(/EEXIST/)
+    expect(await read(dir, 'Deploy.md')).toBe('# A\n')
+  })
+
+  it('refuses a file that would land outside the directory', async () => {
+    await expect(writeRulesDir(path.join(tmp, 'rules'), [{ rel: '../out.md', data: 'x' }])).rejects.toThrow(/outside/)
+    await expect(fs.stat(path.join(tmp, 'out.md'))).rejects.toThrow()
   })
 })

@@ -5,7 +5,10 @@
  * - `validate <file>` checks an experiment file;
  * - `list` prints the fault catalog;
  * - `run <file>` says what it will do, runs the experiment in the sandbox
- *   (never on the host), and writes the reports asked for.
+ *   (never on the host), and writes the reports asked for;
+ * - `history` and `compare` print the workspace's stored runs;
+ * - `suggest`, `trial`, `apply`, `publish` and `draft` are the fix loop:
+ *   they print what the workspace answered, and decide nothing themselves.
  *
  * The orchestration lives in lib/chaos/runner.ts; this file wires it to the
  * real sandbox, proxy binary and git, and prints the result.
@@ -14,29 +17,52 @@
  */
 
 import { spawn } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pc from 'picocolors'
-import { FAULT_CATALOG, FAULT_IDS, parseChaosEvents, type ChaosEvent, type RunVerdict } from '@intutic/shared-types'
+import {
+  FAULT_CATALOG,
+  FAULT_IDS,
+  parseChaosEvents,
+  type ChaosEvent,
+  type ChaosSuggestion,
+  type Experiment,
+  type RunVerdict,
+  type SopsPolicyResponse,
+} from '@intutic/shared-types'
 import { deriveIdentity, type GraphIdentity } from '../lib/graphIdentity.js'
 import { freePort } from '../lib/localProxy.js'
 import { log } from '../lib/logger.js'
 import { dockerBridgeAddress, resolveProxyBinary, sandboxBindEnv } from '../lib/proxyBinary.js'
 import { resolveSnapshotRulesPath } from '../lib/policySnapshot.js'
 import { selectBackend } from '../lib/sandbox/index.js'
-import { compareRuns, listRuns, uploadRun, type ServerExtras } from '../lib/chaos/client.js'
+import {
+  compareRuns,
+  getIncidentDraft,
+  getRun,
+  getSuggestions,
+  getWorkspacePolicy,
+  listRuns,
+  publishTrial,
+  recordTrial,
+  uploadRun,
+  type ServerExtras,
+} from '../lib/chaos/client.js'
+import { applySuggestion } from '../lib/chaos/apply.js'
 import { buildEvidence, injectedCounts } from '../lib/chaos/evidence.js'
-import { loadExperiment } from '../lib/chaos/experiment.js'
+import { loadExperiment, parseExperiment } from '../lib/chaos/experiment.js'
 import { findGates, preflightSummary } from '../lib/chaos/preflight.js'
 import { renderHtml } from '../lib/chaos/render/html.js'
 import { renderJUnit } from '../lib/chaos/render/junit.js'
-import { formatComparison, formatRunList } from '../lib/chaos/print.js'
+import { clean, formatComparison, formatRunList, formatSuggestions } from '../lib/chaos/print.js'
 import { renderMarkdown } from '../lib/chaos/render/markdown.js'
-import { ChaosRefusal, runChaos, type ChaosDeps, type ChaosReport, type ProxyProcess } from '../lib/chaos/runner.js'
+import { ChaosRefusal, planRules, runChaos, type ChaosDeps, type ChaosReport, type ProxyProcess } from '../lib/chaos/runner.js'
 import { toRunSummary } from '../lib/chaos/summary.js'
+import { runTrial } from '../lib/chaos/trial.js'
 import {
   readySandbox,
   sandboxProxyEnv,
@@ -44,6 +70,8 @@ import {
   SandboxUnavailableError,
   type SandboxExecOptions,
 } from './exec.js'
+
+const { version: cliVersion } = createRequire(import.meta.url)('../../package.json') as { version: string }
 
 /** `intutic chaos validate <file>` */
 export async function runChaosValidate(file: string): Promise<void> {
@@ -206,6 +234,8 @@ export async function uploadReport(
       project: await chaosProject(env, cwd),
       source: env.CI ? 'ci' : 'cli',
       faults: injectedCounts(report.experiment, usable),
+      // A run with an overlay is a trial's, never a run to compare others with.
+      ...(report.overlay ? { overlay: { id: report.overlay.id, ruleIds: report.overlay.ruleIds } } : {}),
     })
     answer = await uploadRun(summary)
   } catch (err) {
@@ -228,13 +258,13 @@ export async function uploadReport(
 /** What the workspace answered, as it answered it. */
 function printUpload({ chaosRunId, check, comparison }: ServerExtras): void {
   log.header('Workspace')
-  log.field('Run', chaosRunId)
+  log.field('Run', clean(chaosRunId))
   log.field('Check', check.passed ? pc.green('passed') : pc.red('failed'))
-  for (const r of check.reasons) log.error(r)
-  for (const n of check.notes) log.dim(`  Not checked: ${n}`)
+  for (const r of check.reasons) log.error(clean(r))
+  for (const n of check.notes) log.dim(`  Not checked: ${clean(n)}`)
   if (!comparison) return
   console.log('')
-  log.info(`Compared with the previous run, ${comparison.a.chaosRunId}:`)
+  log.info(`Compared with the previous run, ${clean(comparison.a.chaosRunId)}:`)
   printComparison(formatComparison(comparison))
 }
 
@@ -296,10 +326,85 @@ export async function runChaosCompare(run: string, withRun: string, opts: { forc
   return 0
 }
 
+/**
+ * With `--workspace-policy`: the workspace's served rule files, fetched once
+ * before the run. Null when they cannot be fetched, having said why: a run
+ * asked to enforce the workspace's policy never goes ahead without it.
+ */
+export async function fetchWorkspacePolicy(wanted: boolean | undefined): Promise<{ sops?: SopsPolicyResponse['sops'] } | null> {
+  if (!wanted) return {}
+  const answer = await getWorkspacePolicy()
+  if (answer.ok) return { sops: answer.data.sops }
+  log.error(`Refusing to run without the workspace's policy: ${answer.message}`)
+  return null
+}
+
+/** What a run is given beside its experiment, by `chaos run` and `chaos trial` alike. */
+interface RunSettings {
+  sandboxImage?: string
+  out?: string
+  keep?: boolean
+  workspacePolicy?: SopsPolicyResponse['sops']
+  overlay?: ChaosSuggestion
+}
+
+/**
+ * Run `experiment` in the sandbox and print its summary. Throws a refusal
+ * the caller reports: a run that never started has cost nothing.
+ */
+async function runExperiment(experiment: Experiment, settings: RunSettings): Promise<ChaosReport> {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  // Under the temp dir by default: a report in the project would dirty the
+  // tree the next run requires clean.
+  const outPath = path.resolve(settings.out ?? path.join(os.tmpdir(), 'intutic-chaos', `report-${experiment.name}-${stamp}.json`))
+  const report = await runChaos(
+    {
+      experiment,
+      cwd: process.cwd(),
+      image: await imageFor(experiment, settings.sandboxImage),
+      outPath,
+      keep: Boolean(settings.keep),
+      // Where this machine's gates read them, as the gates resolve it.
+      snapshotRules: resolveSnapshotRulesPath(),
+      approvedBypasses:
+        process.env.INTUTIC_APPROVED_BYPASSES || path.join(os.homedir(), '.intutic', 'hooks', 'approved-bypasses.jsonl'),
+      ...(settings.workspacePolicy ? { workspacePolicy: settings.workspacePolicy } : {}),
+      ...(settings.overlay ? { overlay: settings.overlay } : {}),
+    },
+    await defaultDeps(),
+  )
+  printSummary(report)
+  return report
+}
+
+async function imageFor(experiment: Experiment, flag: string | undefined): Promise<string> {
+  const { DEFAULT_SANDBOX_IMAGE } = await import('../lib/sandbox/image.js')
+  return flag ?? experiment.sandbox_image ?? DEFAULT_SANDBOX_IMAGE
+}
+
+/** Why a run did not start, in one line, or the error itself when it is not a refusal. */
+function refusal(err: unknown): string {
+  if (err instanceof ChaosRefusal || err instanceof SandboxUnavailableError) return err.message
+  throw err
+}
+
+/** The pre-flight summary, warnings as warnings. */
+async function printPreflight(experiment: Experiment, sandboxImage: string | undefined): Promise<void> {
+  for (const line of preflightSummary(experiment, { image: await imageFor(experiment, sandboxImage), gates: await findGates(process.cwd()) }).split('\n')) {
+    if (line.startsWith('Warning: ')) log.warn(line.slice('Warning: '.length))
+    else console.log(line)
+  }
+}
+
+/** Ask at a terminal, as `chaos run` does. */
+function confirmAtTerminal(yes: boolean | undefined, question: string): Promise<boolean> {
+  return confirmRun(yes, Boolean(process.stdin.isTTY && process.stdout.isTTY), () => askLine(question, process.stdin, process.stdout))
+}
+
 /** `intutic chaos run <file>` */
 export async function runChaosRun(
   file: string,
-  opts: { sandboxImage?: string; out?: string; keep?: boolean; yes?: boolean } & ReportFiles & UploadFlags,
+  opts: { sandboxImage?: string; out?: string; keep?: boolean; yes?: boolean; workspacePolicy?: boolean } & ReportFiles & UploadFlags,
 ): Promise<void> {
   const result = await loadExperiment(file)
   if (!result.ok) {
@@ -308,58 +413,222 @@ export async function runChaosRun(
     process.exit(1)
   }
   const experiment = result.experiment
-  const { DEFAULT_SANDBOX_IMAGE } = await import('../lib/sandbox/image.js')
-  const image = opts.sandboxImage ?? experiment.sandbox_image ?? DEFAULT_SANDBOX_IMAGE
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-  // Under the temp dir by default: a report in the project would dirty the
-  // tree the next run requires clean.
-  const outPath = path.resolve(opts.out ?? path.join(os.tmpdir(), 'intutic-chaos', `report-${experiment.name}-${stamp}.json`))
+
+  const policy = await fetchWorkspacePolicy(opts.workspacePolicy)
+  if (!policy) process.exit(1)
 
   log.header(`Chaos run: ${experiment.name}`)
   log.dim('Every repetition runs a real agent and spends real tokens; the cost ceiling in the experiment applies to each.')
-  for (const line of preflightSummary(experiment, { image, gates: await findGates(process.cwd()) }).split('\n')) {
-    if (line.startsWith('Warning: ')) log.warn(line.slice('Warning: '.length))
-    else console.log(line)
-  }
-  const goAhead = await confirmRun(opts.yes, Boolean(process.stdin.isTTY && process.stdout.isTTY), () =>
-    askLine('Run it? [Y/n]: ', process.stdin, process.stdout),
-  )
-  if (!goAhead) {
+  await printPreflight(experiment, opts.sandboxImage)
+  if (!(await confirmAtTerminal(opts.yes, 'Run it? [Y/n]: '))) {
     log.info('Nothing was run.')
     process.exit(1)
   }
 
   let report: ChaosReport
   try {
-    report = await runChaos(
-      {
-        experiment,
-        cwd: process.cwd(),
-        image,
-        outPath,
-        keep: Boolean(opts.keep),
-        // Where this machine's gates read them, as the gates resolve it.
-        snapshotRules: resolveSnapshotRulesPath(),
-        approvedBypasses:
-          process.env.INTUTIC_APPROVED_BYPASSES || path.join(os.homedir(), '.intutic', 'hooks', 'approved-bypasses.jsonl'),
-      },
-      await defaultDeps(),
-    )
+    report = await runExperiment(experiment, { ...opts, workspacePolicy: policy.sops })
   } catch (err) {
-    if (err instanceof ChaosRefusal || err instanceof SandboxUnavailableError) {
-      log.error(`Refusing to run: ${err.message}`)
-      if (err instanceof SandboxUnavailableError) {
-        log.dim('A chaos run never falls back to the host. Start Docker (or Podman) and try again.')
-      }
-      process.exit(1)
+    log.error(`Refusing to run: ${refusal(err)}`)
+    if (err instanceof SandboxUnavailableError) {
+      log.dim('A chaos run never falls back to the host. Start Docker (or Podman) and try again.')
     }
-    throw err
+    process.exit(1)
   }
 
-  printSummary(report)
   const { code, extras } = await uploadReport(report, opts)
   await writeReports(report, opts, extras)
   process.exit(code)
+}
+
+/** `intutic chaos suggest <run>`: the workspace's suggestions for a run. Returns the exit code. */
+export async function runChaosSuggest(chaosRunId: string): Promise<number> {
+  const answer = await getSuggestions(chaosRunId)
+  if (!answer.ok) {
+    log.error(answer.message)
+    return 1
+  }
+  if (!answer.data.suggestions.length) {
+    log.info(`The workspace has no suggestions for run ${chaosRunId}.`)
+    return 0
+  }
+  for (const line of formatSuggestions(answer.data.suggestions)) console.log(line)
+  return 0
+}
+
+/** The run and the suggestion of it named, or null having said why. */
+async function suggestionOf(chaosRunId: string, suggestionId: string): Promise<{ experimentName: string; suggestion: ChaosSuggestion } | null> {
+  const run = await getRun(chaosRunId)
+  if (!run.ok) {
+    log.error(run.message)
+    return null
+  }
+  const listed = await getSuggestions(chaosRunId)
+  if (!listed.ok) {
+    log.error(listed.message)
+    return null
+  }
+  const suggestion = listed.data.suggestions.find((s) => s.id === suggestionId)
+  if (!suggestion) {
+    log.error(`run ${chaosRunId} has no suggestion ${suggestionId}; \`intutic chaos suggest ${chaosRunId}\` lists them`)
+    return null
+  }
+  return { experimentName: run.data.run.experimentName, suggestion }
+}
+
+/**
+ * `intutic chaos apply <run> <suggestion>`: the suggestion as one rule file
+ * in the project, for a person to review and commit. Returns the exit code.
+ */
+export async function runChaosApply(chaosRunId: string, suggestionId: string, cwd: string = process.cwd()): Promise<number> {
+  const found = await suggestionOf(chaosRunId, suggestionId)
+  if (!found) return 1
+  const projectRoot = (await git(cwd, ['rev-parse', '--show-toplevel']).catch(() => '')).trim() || cwd
+  let written: string
+  try {
+    written = await applySuggestion(found.suggestion, { projectRoot, runId: chaosRunId, experiment: found.experimentName, sopsDirEnv: process.env.INTUTIC_SOPS_DIR })
+  } catch (err) {
+    log.error(`Nothing was written: ${err instanceof Error ? err.message : String(err)}`)
+    return 1
+  }
+  log.success(`Wrote ${written}`)
+  // The gates ignore hook_rule, forbid_after and max_calls lines: the proxy is what enforces them.
+  console.log('The proxy reads it the next time it starts (`intutic start`); hook gates do not read these rules.')
+  log.dim('Nothing was restarted. Review the file and commit it like any rule.')
+  return 0
+}
+
+/** `intutic chaos publish <trial>`: a verified trial's rule as a guardrail proposal. Returns the exit code. */
+export async function runChaosPublish(chaosTrialId: string): Promise<number> {
+  const answer = await publishTrial(chaosTrialId)
+  if (!answer.ok) {
+    log.error(answer.message)
+    return 1
+  }
+  if (answer.data.alreadyPublished) {
+    log.info(`Trial ${chaosTrialId} is already published as ${clean(answer.data.proposalRef)}.`)
+    return 0
+  }
+  log.success(`Published as proposal ${clean(answer.data.proposalRef)}. It waits for review like any other.`)
+  return 0
+}
+
+/**
+ * `intutic chaos draft --incident <id> [--out <file>]`: the workspace's
+ * draft experiment for an incident, written with its notes for a person to
+ * complete. Never runs it. Returns the exit code.
+ */
+export async function runChaosDraft(opts: { incident: string; out?: string }, cwd: string = process.cwd()): Promise<number> {
+  const answer = await getIncidentDraft(opts.incident)
+  if (!answer.ok) {
+    log.error(answer.message)
+    return 1
+  }
+  // The server builds the YAML with another parser: what is written must be what this CLI reads.
+  const checked = parseExperiment(answer.data.experiment)
+  if (!checked.ok) {
+    log.error(`The workspace's draft is not a valid experiment, so nothing was written: ${checked.errors.map(clean).join('; ').slice(0, 300)}`)
+    return 1
+  }
+  const target = path.resolve(cwd, opts.out ?? `chaos-incident-${opts.incident.replace(/[^A-Za-z0-9_-]+/g, '-')}.yaml`)
+  const notes = answer.data.notes.map(clean)
+  // One header: the server's own opening comment when it has one, else this line; then the notes.
+  const lead = /^(?:#[^\n]*\n)*/.exec(answer.data.experiment)![0]
+  const header = [
+    ...(lead ? lead.trimEnd().split('\n') : [`# A draft from incident ${clean(opts.incident)}. Nothing has run it: complete it, then \`intutic chaos validate\` it.`]),
+    ...notes.map((n) => `# ${n}`),
+    '# Check the `agent:` command before you run this file: it is what runs in the sandbox.',
+  ]
+  try {
+    await createFile(target, `${header.join('\n')}\n${answer.data.experiment.slice(lead.length)}`)
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    log.error(
+      code === 'EEXIST'
+        ? `${target} already exists; nothing was written. Name another file with --out.`
+        : `${target} could not be created (${code ?? (err instanceof Error ? err.message : String(err))}); nothing was written.`,
+    )
+    return 1
+  }
+  log.success(`Wrote ${target}`)
+  for (const n of notes) log.dim(`  ${n}`)
+  return 0
+}
+
+/** Write a new file whole, or fail with EEXIST when one is there: written beside, then linked into place. */
+async function createFile(target: string, data: string): Promise<void> {
+  const temp = `${target}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+  try {
+    await fs.promises.writeFile(temp, data, { flag: 'wx' })
+    await fs.promises.link(temp, target)
+  } finally {
+    await fs.promises.unlink(temp).catch(() => {})
+  }
+}
+
+/**
+ * `intutic chaos trial <run> <suggestion> [experiment]`: the suggestion in
+ * the sandbox, against a "before" run, with the workspace's verdict. The
+ * steps are in lib/chaos/trial.ts. Returns the exit code.
+ */
+export async function runChaosTrial(
+  chaosRunId: string,
+  suggestionId: string,
+  file: string | undefined,
+  opts: { sandboxImage?: string; yes?: boolean; workspacePolicy?: boolean },
+): Promise<number> {
+  // shortcut: the run does not carry its experiment file, so the trial is told where it is; look it up if runs ever store one.
+  if (!file) {
+    log.error('name the experiment file the run was made from: `intutic chaos trial <run> <suggestion> <experiment.yaml>`')
+    return 1
+  }
+  const loaded = await loadExperiment(file)
+  if (!loaded.ok) {
+    log.error(`${file} is not a valid experiment:`)
+    for (const e of loaded.errors) log.dim(`  ${e}`)
+    return 1
+  }
+  const experiment = loaded.experiment
+  const policy = await fetchWorkspacePolicy(opts.workspacePolicy)
+  if (!policy) return 1
+
+  return runTrial(
+    { chaosRunId, suggestionId, experiment, workspacePolicy: Boolean(opts.workspacePolicy) },
+    {
+      getRun,
+      getSuggestions,
+      listRuns,
+      recordTrial,
+      head: () => git(process.cwd(), ['rev-parse', 'HEAD']),
+      cliVersion,
+      // The rules each repetition will read, as the run reads them: an overlay that cannot be used stops the trial before it pays for anything.
+      async checkOverlay(overlay) {
+        const quiet = { info() {}, warn() {}, dim() {} }
+        const planned = await planRules({ cwd: process.cwd(), overlay, workspacePolicy: policy.sops }, { log: quiet })
+        return { ruleIds: planned?.overlay?.ruleIds ?? [] }
+      },
+      async confirm(lines) {
+        log.header(`Chaos trial: ${suggestionId} on ${experiment.name}`)
+        log.dim('Every repetition runs a real agent and spends real tokens; the cost ceiling in the experiment applies to each.')
+        await printPreflight(experiment, opts.sandboxImage)
+        for (const line of lines) console.log(line)
+        return confirmAtTerminal(opts.yes, 'Run the trial? [Y/n]: ')
+      },
+      async runAndUpload(overlay) {
+        let report: ChaosReport
+        try {
+          report = await runExperiment(experiment, { sandboxImage: opts.sandboxImage, workspacePolicy: policy.sops, overlay })
+        } catch (err) {
+          return { ok: false, message: `the run did not start: ${refusal(err)}` }
+        }
+        // A trial's runs are uploaded whatever the verdict: the workspace judges them.
+        await uploadReport(report, { upload: true })
+        if (!report.upload) return { ok: false, message: `the run was not uploaded, so the workspace cannot judge it (the report is ${report.reportPath})` }
+        return { ok: true, chaosRunId: report.upload.chaosRunId, verdict: report.verdict }
+      },
+      log: { info: log.info, error: log.error, line: (m) => console.log(m) },
+    },
+  )
 }
 
 /** 0 scored, 1 aborted, 2 invalid. */
