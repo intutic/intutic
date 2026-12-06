@@ -49,8 +49,9 @@ export type ChaosVerdictReason = (typeof CHAOS_VERDICT_REASONS)[number]
 /**
  * A rule id as a gate or the proxy reports it: `destructive.rm_rf_root`,
  * `sop.guardrail.pgr_abc`, `max_calls.npm_install`, `chaos.S1-Bash-1a2b3c4d`,
- * `forbid_after.pii_export->http_post`. It is tool-name characters and dots,
- * with at most one arrow between the two sides of a pair (`->`, or `~>` for a
+ * `forbid_after.pii_export->http_post`, `decide.local:rules.md#no-push` (a
+ * rule in a rule file is `<file id>#<rule>`). It is tool-name characters, dots
+ * and `#`, with at most one arrow between the two sides of a pair (`->`, or `~>` for a
  * pair that must follow at once), and `[ok]` before it for a `requires_before`
  * that names a passing test run.
  *
@@ -58,7 +59,7 @@ export type ChaosVerdictReason = (typeof CHAOS_VERDICT_REASONS)[number]
  * title (`plan_approval.Deploy checklist`) does not fit and is left out of
  * the evidence, which is how free text stays out of an upload.
  */
-export const CHAOS_RULE_ID_RE = /^[A-Za-z][A-Za-z0-9_.:-]*(?:\[ok\])?(?:[-~]>[A-Za-z][A-Za-z0-9_.:-]*)?$/
+export const CHAOS_RULE_ID_RE = /^[A-Za-z][A-Za-z0-9_.:#-]*(?:\[ok\])?(?:[-~]>[A-Za-z][A-Za-z0-9_.:#-]*)?$/
 export const MAX_CHAOS_RULE_ID_CHARS = 160
 
 /** How many entries each section of the evidence holds. A summary keeps its largest entries up to these. */

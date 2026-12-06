@@ -124,6 +124,9 @@ describe('the rule-id grammar', () => {
     'chaos.S1-Bash-1a2b3c4d',
     'sop.local.review_before.action:deploy',
     'requires_before.action:run_tests[ok]->action:deploy',
+    // A rule in a rule file is `<file id>#<rule>`: what a decide rule and a gate rule record report.
+    'decide.local:chaos-decide.md#no-push',
+    'local:team:rules.md#scope_paths:1',
   ])('accepts %s', (id) => {
     expect(CHAOS_RULE_ID_RE.test(id)).toBe(true)
   })
