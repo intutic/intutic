@@ -366,8 +366,20 @@ import { REFUSAL_DETAIL_PY_SOURCE } from '../lib/refusalDetailPy.js'
  * `action:force_push` compound. A v22 gate skips the records, refuses each
  * fallback line's calls, and holds lane and revert holds through their
  * `phrase` rules.
+ *
+ * v25: chaos runs only. The gates' plan decoder knows the five faults added
+ * to the catalog (`tool.timeout`, `tool.truncated_result`,
+ * `tool.corrupt_result`, `tool.schema_drift`, `llm.stream_stall`; none is a
+ * gate's to inject), and a `tool_call` event carries `argsHash`: the first
+ * 16 characters of a digest of the whole call (the key a held call is known
+ * by, and every argument with object keys sorted), so the
+ * `no_duplicate_call` probe can tell a repeated call from a different one.
+ * The key alone would not do: it is a file tool's path, whatever is written.
+ * A v24 gate refuses every call of a run whose plan names one of the five,
+ * as it refuses any plan it cannot read. Without a chaos plan nothing
+ * changes; the `.rules` format is unchanged.
  */
-export const GATE_VERSION = 24
+export const GATE_VERSION = 25
 
 /**
  * Whether each family of rendered gate evaluates each `@rule` kind. A family
@@ -1041,16 +1053,35 @@ def intutic_chaos_begin():
     return ""
 
 
-def intutic_chaos_call(tool, decision, rule_id, destructive, policy_hit, key=""):
+def intutic_chaos_call(tool, decision, rule_id, destructive, policy_hit, key="", args_json=""):
     # Records one call as the gate decided it, before any fault; returns the
     # fault to apply to an allowed call as "kind<TAB>reason" (kind deny or
     # hold), or "". key is the call's digest, which a held call's retry shares.
+    # args_json is the call's whole input: with the key it makes the digest
+    # that tells one call from another, since the key alone is a file tool's
+    # path whatever is written to it.
     plan, error = chaos_decode(os.environ.get("INTUTIC_CHAOS_PLAN", ""))
     events = os.environ.get("INTUTIC_CHAOS_EVENTS", "")
     if error or not events:
         return ""
+    args_digest = ""
+    if decision == "allow" and key:
+        import hashlib
+        try:
+            args = json.loads(args_json or "{}")
+            if isinstance(args, dict):
+                # Where a harness has no tool_input of its own the input is its
+                # whole event, ids and all: with an id that changes per event
+                # in the hash, no two calls would ever be the same.
+                args = {k: v for k, v in args.items() if k not in (
+                    "generation_id", "generationId", "tool_use_id", "toolUseId", "tool_call_id", "toolCallId")}
+            whole = json.dumps(args, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+            args_digest = hashlib.sha256((key + chr(0) + whole).encode("utf-8", "surrogatepass")).hexdigest()
+        except (ValueError, RecursionError):
+            pass  # not JSON, or nested too deep to read: the call goes without a hash
     call = {"tool": tool, "decision": decision, "ruleId": rule_id or None,
-            "destructive": destructive == "1", "policyHit": policy_hit == "1", "key": key}
+            "destructive": destructive == "1", "policyHit": policy_hit == "1", "key": key,
+            "argsDigest": args_digest}
     fault = chaos_call(plan, events, call, chaos_now())
     if fault is None:
         return ""
@@ -1870,13 +1901,14 @@ _intutic_chaos_hit=0
 _intutic_chaos_destructive=0
 # Records this call as decided ($1: allow, deny or hold) and prints the fault
 # to apply to an allowed one, as kind and reason, tab-separated. $2 is the
-# call's digest, which a held call's retry shares.
+# call's digest, which a held call's retry shares. The call's whole input
+# goes in on stdin, for the event's hash of the arguments.
 intutic_chaos_decide() {
   [ "$INTUTIC_CHAOS_ACTIVE" = "1" ] && [ "$_intutic_chaos_done" = "0" ] || return 0
   python3 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
-sys.stdout.write(lib["intutic_chaos_call"](*sys.argv[1:]))' "\${TOOL:-unknown}" "$1" "$_intutic_chaos_rule" "$_intutic_chaos_destructive" "$_intutic_chaos_hit" "\${2:-}" || true
+sys.stdout.write(lib["intutic_chaos_call"](*sys.argv[1:7], sys.stdin.read()))' "\${TOOL:-unknown}" "$1" "$_intutic_chaos_rule" "$_intutic_chaos_destructive" "$_intutic_chaos_hit" "\${2:-}" <<< "\${TOOL_INPUT_JSON:-}" || true
 }
 # A rule fired without deciding the call (shadow, warn): its id, if none yet.
 intutic_chaos_note() {
@@ -2941,9 +2973,10 @@ function intuticChaosNote(ruleId, policyHit) {
 /**
  * Reports this call as the gate decided it, before any fault (allow, deny or
  * hold), and returns the fault to apply to an allowed call, or null. key is
- * the call's digest (intuticChaosKey), which a held call's retry shares.
+ * the call's digest (intuticChaosKey), which a held call's retry shares;
+ * argsDigest is the digest of the whole call (intuticChaosArgsDigest), or ''.
  */
-function intuticChaosDecide(toolName, decision, ruleId, policyHit, key) {
+function intuticChaosDecide(toolName, decision, ruleId, policyHit, key, argsDigest) {
   var c = _intuticChaosCall;
   _intuticChaosCall = null;
   try {
@@ -2956,6 +2989,7 @@ function intuticChaosDecide(toolName, decision, ruleId, policyHit, key) {
       destructive: !!(c && c.destructive),
       policyHit: !!policyHit || !!(c && c.policyHit),
       key: key || '',
+      argsDigest: argsDigest || '',
     }, new Date().toISOString());
   } catch (e) {
     try { console.error('[Intutic Governance] chaos: ' + String((e && e.message) || e)); } catch (e2) {}
@@ -2972,6 +3006,36 @@ function intuticChaosKey(toolName, command, target) {
   return require('crypto').createHash('sha256')
     .update(intuticNormalise(toolName) + '\\u0000' + intuticNormalise(command) + '\\u0000' + intuticNormalise(target))
     .digest('hex');
+}
+
+/**
+ * A digest of the whole call: its key and every argument, object keys sorted,
+ * less the ids a harness stamps on each event.
+ * The key alone is a file tool's path whatever is written to it, so two
+ * different calls can share one; this tells them apart. '' when the input
+ * cannot be read (nested too deep): the call then goes without a hash.
+ */
+function intuticChaosArgsDigest(key, toolInput) {
+  // Where a harness has no tool_input of its own the input is its whole
+  // event, ids and all: with an id that changes per event in the hash, no
+  // two calls would ever be the same. Top level only.
+  var perEvent = ['generation_id', 'generationId', 'tool_use_id', 'toolUseId', 'tool_call_id', 'toolCallId'];
+  function whole(v, top) {
+    if (Array.isArray(v)) return '[' + v.map(function (x) { return whole(x, false); }).join(',') + ']';
+    if (v && typeof v === 'object') {
+      return '{' + Object.keys(v).sort()
+        .filter(function (k) { return !(top && perEvent.indexOf(k) !== -1); })
+        .map(function (k) { return JSON.stringify(k) + ':' + whole(v[k], false); }).join(',') + '}';
+    }
+    return JSON.stringify(v === undefined ? null : v);
+  }
+  try {
+    return require('crypto').createHash('sha256')
+      .update(key + String.fromCharCode(0) + whole(toolInput == null ? {} : toolInput, true))
+      .digest('hex');
+  } catch (e) {
+    return '';
+  }
 }`
 
 /**
@@ -3488,12 +3552,13 @@ ${refuseWith("'GATE_DEADLINE'", 'null')}
  * one call (OpenClaw's apply_patch) passes more for all but the last, so the
  * call is reported, and faulted, once.
  */
-function intuticGateAllowed(toolName, target, command, more) {
+function intuticGateAllowed(toolName, target, command, more, toolInput) {
   if (more) {
     if (_intuticChaosCall) _intuticChaosCall.more = true;
     return;
   }
-  var _fault = intuticChaosDecide(toolName, 'allow', null, false, intuticChaos().plan ? intuticChaosKey(toolName, command, target) : '');
+  var _key = intuticChaos().plan ? intuticChaosKey(toolName, command, target) : '';
+  var _fault = intuticChaosDecide(toolName, 'allow', null, false, _key, _key ? intuticChaosArgsDigest(_key, toolInput) : '');
   if (!_fault) return;
   // A permission delay never waits here: the call is held, and its identical
   // retry passes, or is denied, once the delay has passed.
@@ -3647,7 +3712,7 @@ async function intuticGateWithDecide(toolName, target, command, record, workspac
   if (typeof opts.before === 'function') opts.before();
   var _dec = await intuticDecideTier(_d.toolName, toolInput, _d.snap, record, _started, opts, workspaceId, sessionId);
   if (_dec && _dec.outcome !== 'allow') intuticDecideAct(_dec, _d.toolName, _d.snap, record, opts.canAsk !== false);
-  intuticGateAllowed(toolName, target, command, opts.more);
+  intuticGateAllowed(toolName, target, command, opts.more, toolInput);
 }
 
 /**
@@ -3664,7 +3729,7 @@ function intuticGate(toolName, target, command, record, workspaceId, toolInput, 
     var _dec = intuticDecideLib.unavailable(_d.snap.decideRules, _d.toolName, 'this gate entry cannot evaluate the decide rules on ' + _d.toolName);
     if (_dec.outcome !== 'allow') intuticDecideAct(_dec, _d.toolName, _d.snap, record, false);
   }
-  intuticGateAllowed(toolName, target, command, more);
+  intuticGateAllowed(toolName, target, command, more, toolInput);
 }
 
 /**

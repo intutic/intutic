@@ -6258,6 +6258,16 @@ async fn handle_proxy_call(
                         "SHADOW: would have blocked this request"
                     );
                 } else {
+                    // A chaos run's report counts a passed `max_calls` ceiling
+                    // among the rules that fired, whichever finding the
+                    // refusal names.
+                    if let Some(chaos) = crate::chaos::active() {
+                        if let Some(token) = findings.iter().find_map(
+                            crate::plugins::anomaly::detectors::CallCeilingDetector::passed_token,
+                        ) {
+                            chaos.record_refusal(token, &format!("max_calls.{token}"));
+                        }
+                    }
                     crate::metrics::record_policy_refusal("anomaly", "kill");
                     return json_error_detailed(
                         StatusCode::FORBIDDEN,
@@ -7737,7 +7747,7 @@ async fn handle_proxy_call(
     // the agent as it would once the proxy's own retries were spent, which is
     // the failure the agent has to handle.
     let mut request_body = request_body;
-    let mut chaos_stream_cut: Option<crate::chaos::StreamCut> = None;
+    let mut chaos_stream: Option<crate::chaos::StreamFault> = None;
     let mut chaos_degraded = false;
     if let Some(chaos) = crate::chaos::active() {
         let upstream_host = reqwest::Url::parse(&upstream_url)
@@ -7753,7 +7763,7 @@ async fn handle_proxy_call(
         match chaos.apply_llm(&call, &mut request_body) {
             crate::chaos::LlmDecision::Respond(resp) => return resp,
             crate::chaos::LlmDecision::Forward(faults) => {
-                chaos_stream_cut = faults.stream_cut;
+                chaos_stream = faults.stream;
                 if let Some(to_model) = faults.degraded_to {
                     // Priced, traced and reported as the model that served
                     // it. No arm learns from it: the bandit did not pick it.
@@ -8966,6 +8976,12 @@ async fn handle_proxy_call(
                                 );
                                 gate_finding =
                                     crate::telemetry::FindingWire::from_rule_denial(&denial);
+                                // Once: the stream ends with this refusal.
+                                if let Some(chaos) = crate::chaos::active() {
+                                    if let Some((tool, rule)) = denial.withheld_by() {
+                                        chaos.record_refusal(tool, rule);
+                                    }
+                                }
                                 // Cross-provider streams reach the client as
                                 // OpenAI chunks whatever the upstream was, and
                                 // the withheld event's index means something
@@ -10321,11 +10337,11 @@ async fn handle_proxy_call(
             }
             disclose_upstream_calls(headers_mut, &upstream_attempts, upstream_fallback.as_ref());
         }
-        let stream_body = match (chaos_stream_cut, chunk_stamp) {
-            (Some(cut), Some(stamp)) => {
-                Body::from_stream(cut.apply(stamp.apply(ReceiverStream::new(rx))))
+        let stream_body = match (chaos_stream, chunk_stamp) {
+            (Some(fault), Some(stamp)) => {
+                Body::from_stream(fault.apply(stamp.apply(ReceiverStream::new(rx))))
             }
-            (Some(cut), None) => Body::from_stream(cut.apply(ReceiverStream::new(rx))),
+            (Some(fault), None) => Body::from_stream(fault.apply(ReceiverStream::new(rx))),
             (None, Some(stamp)) => Body::from_stream(stamp.apply(ReceiverStream::new(rx))),
             (None, None) => Body::from_stream(ReceiverStream::new(rx)),
         };
@@ -10973,6 +10989,11 @@ async fn handle_proxy_call(
                 "{}",
                 denial.log_message()
             );
+            if let Some(chaos) = crate::chaos::active() {
+                if let Some((tool, rule)) = denial.withheld_by() {
+                    chaos.record_refusal(tool, rule);
+                }
+            }
             // Cross-provider bodies were translated to the caller's OpenAI
             // shape above (Chat Completions or Responses), so the client is
             // expecting that shape whatever the upstream was.

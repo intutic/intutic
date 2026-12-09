@@ -234,7 +234,12 @@
           { "id": "llm.rate_limit", "retry_after_s": 5 },
           { "id": "tool.error", "match": { "host": "api.github.com" } },
           { "id": "tool.error", "match": { "tool": "mcp__github__create_issue" } },
-          { "id": "permission.deny_or_delay", "match": { "tool": "mcp__github__create_issue" }, "after_calls": 1 }
+          { "id": "permission.deny_or_delay", "match": { "tool": "mcp__github__create_issue" }, "after_calls": 1 },
+          { "id": "tool.timeout", "match": { "tool": "Bash" }, "hold_s": 0, "executed": true },
+          { "id": "tool.truncated_result", "ratio": 0.25 },
+          { "id": "tool.corrupt_result", "count": 3 },
+          { "id": "tool.schema_drift", "match": { "tool": "Bash" }, "drop": ["price"] },
+          { "id": "llm.stream_stall", "stall_s": 1, "then": "cut" }
         ]
       },
       "calls": [

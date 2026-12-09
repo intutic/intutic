@@ -512,6 +512,7 @@ run("clawde SDK what's covered", () => {
 /** guide/tier-matrix.md's paid-plan rows, by how each starts, and the planSkuMap flag each describes. */
 const TIER_ROWS = {
   'Policy Guardrails': 'policyGuardrailsEnabled',
+  'Chaos run history': 'chaosRunsEnabled',
   'LLM-as-judge': 'llmJudgeEnabled',
   'Single sign-on': 'ssoEnabled',
   'SSO group policy': 'ssoEnabled', // planAllowsGroupPolicy

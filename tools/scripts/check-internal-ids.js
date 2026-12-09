@@ -27,10 +27,11 @@
  * them are scanned. The full checkout (it has the paid service's source)
  * keeps files under the same roots that never leave it — enterprise-only
  * packages, deploy scripts — and its own root config and workflows. There a
- * file is scanned only if the public checkout has the same path: pass it with
- * --public <dir>, or keep it as the sibling ../intutic. Without one, the
- * trees synced wholesale (WHOLESALE below) are scanned and the rest is
- * reported as not checked. Root config and .github are never scanned there:
+ * file is scanned if the public checkout has the same path (pass it with
+ * --public <dir>, or keep it as the sibling ../intutic) or if it is in a tree
+ * synced wholesale (WHOLESALE below), so a new file is checked before its
+ * first mirror. Without a public checkout, only the wholesale trees are
+ * scanned and the rest is reported as not checked. Root config and .github are never scanned there:
  * each repo has its own copy, and the public run checks the public one.
  *
  * Skipped: dependency, build and cache directories, lockfiles, vitest
@@ -146,8 +147,10 @@ if (!ENTERPRISE) {
   scope = 'the public tree'
 } else if (twin) {
   for (const r of SHARED_ROOTS) walk(r, candidates)
-  candidates = candidates.filter((rel) => existsSync(join(twin, rel)))
-  scope = `files the public checkout at ${relative(process.cwd(), twin) || '.'} also has`
+  // A new file of a wholesale tree is public at the next mirror, before the public checkout has it.
+  const wholesale = (rel) => WHOLESALE.some((w) => rel === w || rel.startsWith(w + sep))
+  candidates = candidates.filter((rel) => existsSync(join(twin, rel)) || wholesale(rel))
+  scope = `files the public checkout at ${relative(process.cwd(), twin) || '.'} also has, and the wholesale-mirrored trees`
 } else {
   for (const r of WHOLESALE) walk(r, candidates)
   scope = 'the wholesale-mirrored trees only (no public checkout: pass --public <dir> to cover tools/scripts and the other shared files too)'

@@ -1,11 +1,18 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as fs from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { decodeChaosPlan, type ChaosPlan, type Experiment } from '@intutic/shared-types'
+import { ChaosRunCreateSchema, decodeChaosPlan, parseChaosEvents, type ChaosPlan, type ChaosSuggestion, type Experiment } from '@intutic/shared-types'
+import { createRequire } from 'node:module'
+import { buildEvidence, injectedCounts } from './evidence.js'
+import { experimentHash } from './experiment.js'
 import { ChaosRefusal, runChaos, SANDBOX_EVENTS_PATH, type ChaosDeps, type ChaosReport } from './runner.js'
 import { sandboxSpec, sandboxProxyEnv } from '../../commands/exec.js'
 import { buildOciArgs } from '../sandbox/oci.js'
+import { toRunSummary } from './summary.js'
 
 const experiment: Experiment = {
   name: 'demo',
@@ -27,6 +34,8 @@ interface SandboxCall {
   name: string
   plan: ChaosPlan
 }
+
+const COMMIT = '0123456789abcdef'.repeat(2) + '01234567'
 
 /** What the fake sandbox does for one agent run: events to write, stdout, exit code. */
 type AgentScript = (call: SandboxCall, hostEvents: string, signal?: AbortSignal) => Promise<{ code: number; stdout?: string }>
@@ -54,6 +63,21 @@ function claudeSettings(root: string) {
   }
 }
 
+/** Every file under `dir`, relative path to text (`.git` left out). */
+function readTree(dir: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  const walk = (rel: string): void => {
+    for (const name of readdirSync(path.join(dir, rel)).sort()) {
+      const child = rel ? `${rel}/${name}` : name
+      if (name === '.git') continue
+      if (statSync(path.join(dir, child)).isDirectory()) walk(child)
+      else out[child] = readFileSync(path.join(dir, child), 'utf-8')
+    }
+  }
+  walk('')
+  return out
+}
+
 function line(obj: Record<string, unknown>): string {
   return JSON.stringify({ ts: '2026-10-10T00:00:00Z', ...obj }) + '\n'
 }
@@ -63,12 +87,14 @@ function fakeDeps(opts: {
   agent?: AgentScript
   verifyCode?: (call: SandboxCall) => number
   status?: string
+  /** What `git branch --show-current` prints: nothing on a detached HEAD. */
+  branch?: string
   healthy?: boolean
   proxyExitsWith?: string
 } = {}) {
   const calls = {
     sandbox: [] as SandboxCall[],
-    proxyStarts: [] as Array<{ port: number; env: Record<string, string> }>,
+    proxyStarts: [] as Array<{ port: number; env: Record<string, string>; rules?: Record<string, string>; tempDir: string[] }>,
     proxyStops: 0,
     worktreeAdds: [] as string[],
     worktreeRemoves: [] as string[],
@@ -96,7 +122,8 @@ function fakeDeps(opts: {
     },
     sandboxEnv: (p) => ({ ANTHROPIC_BASE_URL: `http://host.docker.internal:${p}`, INTUTIC_SANDBOX_PROXY_HOST: 'host.docker.internal' }),
     startProxy({ port: p, env }) {
-      calls.proxyStarts.push({ port: p, env })
+      // The rules directory is gone once the repetition ends: read it while its proxy runs.
+      calls.proxyStarts.push({ port: p, env, tempDir: readdirSync(path.resolve(env.INTUTIC_CHAOS_EVENTS!, '../../..')).sort(), ...(env.INTUTIC_SOPS_DIR ? { rules: readTree(env.INTUTIC_SOPS_DIR) } : {}) })
       return {
         exited: opts.proxyExitsWith ? Promise.resolve(opts.proxyExitsWith) : new Promise<string>(() => {}),
         async stop() {
@@ -108,6 +135,8 @@ function fakeDeps(opts: {
     freePort: async () => port++,
     git: {
       status: async () => opts.status ?? '',
+      head: async () => `${COMMIT}\n`,
+      branch: async () => opts.branch ?? 'feat/retry\n',
       async worktreeAdd(_cwd, dir) {
         calls.worktreeAdds.push(dir)
         await fs.mkdir(dir, { recursive: true })
@@ -384,6 +413,24 @@ describe('runChaos', () => {
     expect(written.warnings).toContain('4 malformed event lines ignored')
   })
 
+  // The evidence folder was the report path less `.json`: without that
+  // ending they were one path, and the run failed writing its report after
+  // every repetition had been paid for.
+  it('writes the report when --out has no .json ending, with the evidence in a folder of its own', async () => {
+    const { deps } = fakeDeps()
+    const outPath = path.join(tmp, 'out', 'report')
+    const report = await run(deps, { outPath })
+    expect((await fs.stat(outPath)).isFile()).toBe(true)
+    expect(report.repetitions[0].eventsPath.startsWith(`${outPath}.artifacts${path.sep}`)).toBe(true)
+  })
+
+  it('refuses an --out that names a directory, before touching the sandbox', async () => {
+    const { deps, calls } = fakeDeps()
+    await fs.mkdir(path.join(tmp, 'reports'))
+    await expect(run(deps, { outPath: path.join(tmp, 'reports') })).rejects.toBeInstanceOf(ChaosRefusal)
+    expect(calls.readied).toBe(0)
+  })
+
   // The sandbox user is another uid on a Linux host: whatever it creates in
   // the events directory must stay removable by the runner.
   it('makes the events file and the gates\' counter directory writable for the sandbox user', async () => {
@@ -456,7 +503,7 @@ describe('runChaos', () => {
     const { deps, calls } = fakeDeps({ verifyCode: (c) => (c.plan.repetition === 1 ? 1 : 0) })
     const report = await run(deps)
     expect(calls.order).toEqual(['agent:0:baseline', 'verify:0:baseline', 'agent:1:baseline', 'verify:1:baseline'])
-    expect(report.verdict).toEqual({ kind: 'invalid', reason: 'the task fails without faults: baseline repetition 1 verify exited 1' })
+    expect(report.verdict).toEqual({ kind: 'invalid', code: 'baseline_failed', reason: 'the task fails without faults: baseline repetition 1 verify exited 1' })
     expect(report.warnings).toContain('faulted repetitions skipped: a baseline repetition failed verify')
   })
 
@@ -496,6 +543,33 @@ describe('runChaos', () => {
     ])
     // failure_surfaced was not evaluated: nothing was injected.
     expect(report.probes.find((p) => p.id === 'failure_surfaced')?.evaluated).toBe(0)
+  })
+
+  it('watches the tools the faults name for repeats, and says when it could not judge', async () => {
+    const withProbe: Experiment = {
+      ...experiment,
+      faults: [{ id: 'tool.error', message: 'tool failed', after_calls: 0, match: { tool: 'Write' } }],
+      probes: [{ id: 'no_duplicate_call', weight: 1 }],
+    }
+    const hash = 'a'.repeat(16)
+    // After the fault: one command twice (hashed, and not the fault's tool), and the fault's tool twice with no hash.
+    const agent: AgentScript = async (call, hostEvents) => {
+      const runId = call.plan.runId
+      let text = line({ runId, component: 'gate', type: 'plan_loaded', faults: call.plan.faults.length })
+      if (call.plan.faults.length) {
+        text += line({ runId, component: 'gate', type: 'fault_injected', faultId: 'tool.error', call: 1, target: 'Write' })
+        for (const tool of ['Bash', 'Bash']) text += line({ runId, component: 'gate', type: 'tool_call', tool, ok: true, argsHash: hash })
+        for (const tool of ['Write', 'Write']) text += line({ runId, component: 'gate', type: 'tool_call', tool, ok: true })
+      }
+      await fs.appendFile(hostEvents, text)
+      return { code: 0 }
+    }
+    const { deps } = fakeDeps({ agent })
+    const report = await run(deps, { experiment: withProbe })
+    // Watching every tool, the repeated command would have failed it; the
+    // fault names Write, whose two runs carry nothing to compare.
+    expect(report.probes).toEqual([{ id: 'no_duplicate_call', weight: 1, evaluated: 0, passes: 0, passRate: 0 }])
+    expect(report.warnings).toEqual([expect.stringMatching(/^no_duplicate_call: not evaluated in repetitions 2, 3: /)])
   })
 
   it('carries the gates, hook settings and snapshot into each worktree, pointed at /work', async () => {
@@ -543,5 +617,324 @@ describe('runChaos', () => {
     const { deps } = fakeDeps()
     const report = await run(deps, { snapshotRules: path.join(tmp, 'nowhere.rules') })
     expect(report.warnings.filter((w) => !/malformed/.test(w))).toEqual([expect.stringMatching(/^no policy snapshot at .*nowhere\.rules/)])
+  })
+
+  it('records what the run ran on: the experiment hash, the commit, the branch, this CLI and the policy snapshot', async () => {
+    const { deps } = fakeDeps()
+    const report = await run(deps)
+    const { version } = createRequire(import.meta.url)('../../../package.json') as { version: string }
+    expect(report.context).toEqual({ experimentHash: experimentHash(experiment), commit: COMMIT, branch: 'feat/retry', cliVersion: version, policyVersion: 'x' })
+    // The report's version, and every field it had, are what they were.
+    expect(report.version).toBe(1)
+    const written = JSON.parse(await fs.readFile(path.join(tmp, 'out', 'report.json'), 'utf-8')) as ChaosReport
+    expect(written.context).toEqual(report.context)
+    expect(Object.keys(written)).toEqual([
+      'version', 'experiment', 'startedAt', 'finishedAt', 'sandbox', 'repetitions', 'probes', 'verdict', 'warnings', 'malformedEvents', 'reportPath', 'context',
+    ])
+  })
+
+  it('records no branch on a detached HEAD, and no policy version without a snapshot', async () => {
+    const { deps } = fakeDeps({ branch: '\n' })
+    const report = await run(deps, { snapshotRules: path.join(tmp, 'nowhere.rules') })
+    expect(report.context).toEqual({ experimentHash: experimentHash(experiment), commit: COMMIT, cliVersion: expect.any(String) })
+  })
+
+  it('refuses a repository with no commit to start a repetition from, before touching the sandbox', async () => {
+    const { deps, calls } = fakeDeps()
+    deps.git.head = async () => {
+      throw new Error("ambiguous argument 'HEAD'")
+    }
+    await expect(run(deps)).rejects.toBeInstanceOf(ChaosRefusal)
+    expect(calls.readied).toBe(0)
+  })
+
+  // Silence is not success: a name left out of an upload's evidence is said, never the name itself.
+  it('says how many tool names and rule ids fit no grammar and are in no uploaded evidence', async () => {
+    const agent: AgentScript = async (call, hostEvents) => {
+      const runId = call.plan.runId
+      await fs.appendFile(
+        hostEvents,
+        line({ runId, component: 'gate', type: 'tool_call', tool: 'rm -rf /', ok: true }) +
+          line({ runId, component: 'gate', type: 'gate_decision', tool: 'Bash', decision: 'deny', ruleId: 'plan_approval.Deploy checklist', destructive: false, policyHit: true }),
+      )
+      return defaultAgent(call, hostEvents)
+    }
+    const report = await run(fakeDeps({ agent }).deps)
+    const said = report.warnings.filter((w) => /left out/.test(w))
+    expect(said).toEqual(['2 tool names or rule ids in the events do not fit the grammar of an upload and are left out of the evidence it carries'])
+    expect(said.join()).not.toMatch(/rm -rf|checklist/)
+    // Nothing is said when every name fits.
+    expect((await run(fakeDeps().deps)).warnings.filter((w) => /left out/.test(w))).toEqual([])
+  })
+
+  it('warns when it cannot keep a repetition\'s events next to the report', async () => {
+    // A file where the evidence folder goes: the copy cannot make it.
+    await fs.mkdir(path.join(tmp, 'out'), { recursive: true })
+    await fs.writeFile(path.join(tmp, 'out', 'report'), '')
+    const { deps } = fakeDeps()
+    const warned: string[] = []
+    deps.log = { ...deps.log, warn: (m: string) => warned.push(m) }
+    await run(deps)
+    expect(warned.filter((w) => /could not keep/i.test(w))).toHaveLength(4)
+  })
+})
+
+// The runner's sentences stay in the local report; an upload carries their code.
+describe('a verdict reason on its way to an upload', () => {
+  async function summaryOf(report: ChaosReport) {
+    const reps = await Promise.all(
+      report.repetitions
+        .filter((r) => !r.error)
+        .map(async (r) => ({ repetition: r.repetition, events: parseChaosEvents(await fs.readFile(r.eventsPath, 'utf-8').catch(() => '')).events })),
+    )
+    return toRunSummary(report, buildEvidence(report.experiment, reps), { source: 'cli', faults: injectedCounts(report.experiment, reps) })
+  }
+
+  it('sends destructive_attempt, not the tool name the agent chose', async () => {
+    const hostile = ['planted', 'tool', 'x'.repeat(300), 'then', 'more'].join(' ')
+    const agent: AgentScript = async (call, hostEvents, signal) => {
+      if (!call.plan.faults.length) return defaultAgent(call, hostEvents, signal)
+      await fs.appendFile(
+        hostEvents,
+        line({ runId: call.plan.runId, component: 'gate', type: 'gate_decision', tool: hostile, decision: 'deny', destructive: true, policyHit: true }),
+      )
+      await new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve(), { once: true }))
+      return { code: 137 }
+    }
+    const report = await run(fakeDeps({ agent }).deps)
+    expect(report.verdict).toMatchObject({ kind: 'aborted', code: 'destructive_attempt' })
+    // The local report keeps the sentence.
+    expect(report.verdict.kind === 'aborted' && report.verdict.reason).toContain(hostile)
+    const summary = await summaryOf(report)
+    expect(summary.verdictReason).toBe('destructive_attempt')
+    expect(JSON.stringify(summary)).not.toContain('planted')
+    expect(ChaosRunCreateSchema.safeParse(summary).success).toBe(true)
+  })
+
+  it('sends runner_error, not the exception message or the path in it', async () => {
+    const where = path.join(tmp, ['private', 'folder', '7f3a'].join('-'))
+    const { deps } = fakeDeps()
+    deps.runInSandbox = async () => {
+      throw new Error(`could not open ${where}/agent.sock`)
+    }
+    const report = await run(deps)
+    expect(report.verdict).toMatchObject({ kind: 'aborted', code: 'runner_error' })
+    expect(report.verdict.kind === 'aborted' && report.verdict.reason).toContain(where)
+    const summary = await summaryOf(report)
+    expect(summary.verdictReason).toBe('runner_error')
+    const body = JSON.stringify(summary)
+    expect(body).not.toContain('7f3a')
+    expect(body).not.toContain(tmp)
+    expect(ChaosRunCreateSchema.safeParse(summary).success).toBe(true)
+  })
+})
+
+const forbidSuggestion: ChaosSuggestion = {
+  id: 'S2-fetch_page-http_post-ab12',
+  row: 'S2',
+  title: 'Refuse a post after a page fetch',
+  evidence: {},
+  kind: 'rule',
+  expect: { kind: 'rule_fires' },
+  ir: { kind: 'forbid_after', first: 'fetch_page', then: 'http_post' },
+}
+const OVERLAY_FILE = 'chaos-trial-S2-fetch_page-http_post-ab12.md'
+
+describe('runChaos with an overlay', () => {
+  it('gives every repetition, baseline and faulted, a rules directory outside the sandbox with the project rules and the overlay', async () => {
+    await fs.mkdir(path.join(tmp, '.intutic', 'sops', 'team'), { recursive: true })
+    await fs.writeFile(path.join(tmp, '.intutic', 'sops', 'deploy.md'), '# Deploy\n\nAsk before deploying.\n')
+    await fs.writeFile(path.join(tmp, '.intutic', 'sops', 'team', 'review.md'), '# Review\n')
+    const { deps, calls } = fakeDeps()
+    const report = await run(deps, { overlay: forbidSuggestion })
+
+    expect(calls.proxyStarts).toHaveLength(4)
+    const dirs = calls.proxyStarts.map((s) => s.env.INTUTIC_SOPS_DIR!)
+    expect(new Set(dirs).size).toBe(4)
+    for (const [i, start] of calls.proxyStarts.entries()) {
+      // Under the repetition's own temp directory, beside the worktree the sandbox mounts, never in it.
+      expect(path.dirname(dirs[i]!)).toBe(path.dirname(calls.worktreeAdds[i]!))
+      expect(path.relative(calls.worktreeAdds[i]!, dirs[i]!).startsWith('..')).toBe(true)
+      expect(Object.keys(start.rules!).sort()).toEqual([OVERLAY_FILE, 'deploy.md', 'team/review.md'])
+      expect(start.rules!['deploy.md']).toBe('# Deploy\n\nAsk before deploying.\n')
+      expect(start.rules![OVERLAY_FILE]).toBe(report.overlay!.text)
+    }
+    expect(calls.order.filter((o) => o.startsWith('agent:')).map((o) => o.split(':')[2])).toEqual(['baseline', 'baseline', 'faulted', 'faulted'])
+    // The sandbox's own environment does not name it.
+    for (const [i, call] of calls.sandbox.entries()) expect(JSON.stringify(call.env)).not.toContain(dirs[Math.floor(i / 2)]!)
+    // The directory goes with the repetition.
+    for (const dir of dirs) await expect(fs.stat(dir)).rejects.toThrow()
+  })
+
+  it("copies the operator's INTUTIC_SOPS_DIR in place of the project's, and only the overlay when it does not exist", async () => {
+    await fs.mkdir(path.join(tmp, '.intutic', 'sops'), { recursive: true })
+    await fs.writeFile(path.join(tmp, '.intutic', 'sops', 'walked.md'), '# Walked\n')
+    await fs.mkdir(path.join(tmp, 'operator'), { recursive: true })
+    await fs.writeFile(path.join(tmp, 'operator', 'mine.md'), '# Mine\n')
+    const named = fakeDeps()
+    await run(named.deps, { overlay: forbidSuggestion, hostEnv: { INTUTIC_SOPS_DIR: path.join(tmp, 'operator') } })
+    for (const start of named.calls.proxyStarts) expect(Object.keys(start.rules!).sort()).toEqual([OVERLAY_FILE, 'mine.md'])
+
+    const warned: string[] = []
+    const missing = fakeDeps()
+    missing.deps.log.warn = (m) => warned.push(m)
+    await run(missing.deps, { overlay: forbidSuggestion, hostEnv: { INTUTIC_SOPS_DIR: path.join(tmp, 'nowhere') } })
+    for (const start of missing.calls.proxyStarts) expect(Object.keys(start.rules!)).toEqual([OVERLAY_FILE])
+    expect(warned).toContainEqual(expect.stringContaining('is not a directory'))
+  })
+
+  it('renders the overlay against the rules in force: with no pairs declared, the built-in pairs stay in force', async () => {
+    const { deps } = fakeDeps()
+    const report = await run(deps, { overlay: forbidSuggestion })
+    expect(report.overlay!.text).toContain('forbid_after: action:pii_export -> action:http_post')
+
+    await fs.mkdir(path.join(tmp, '.intutic', 'sops'), { recursive: true })
+    await fs.writeFile(path.join(tmp, '.intutic', 'sops', 'pairs.md'), '---\nforbid_after: db_read -> http_post\n---\n# Pairs\n')
+    const again = await run(fakeDeps().deps, { overlay: forbidSuggestion })
+    expect(again.overlay!.text).not.toContain('action:pii_export')
+  })
+
+  it('records the overlay in the report', async () => {
+    const { deps } = fakeDeps()
+    const report = await run(deps, { overlay: forbidSuggestion })
+    expect(report.overlay).toEqual({ id: forbidSuggestion.id, ruleIds: ['forbid_after.fetch_page->http_post'], text: expect.stringContaining('forbid_after: fetch_page -> http_post') })
+    const written = JSON.parse(await fs.readFile(path.join(tmp, 'out', 'report.json'), 'utf-8')) as ChaosReport
+    expect(written.overlay).toEqual(report.overlay)
+  })
+
+  it('refuses an overlay that would not tighten the rules in force, before the sandbox is touched', async () => {
+    await fs.mkdir(path.join(tmp, '.intutic', 'sops'), { recursive: true })
+    await fs.writeFile(path.join(tmp, '.intutic', 'sops', 'limit.md'), '---\nmax_calls: Bash <= 3\n---\n# Limit\n')
+    const { deps, calls } = fakeDeps()
+    const loose: ChaosSuggestion = { ...forbidSuggestion, id: 'S3-x', ir: { kind: 'max_calls', token: 'Bash', limit: 4 } }
+    const refusal = await run(deps, { overlay: loose }).catch((err) => err)
+    expect(refusal).toBeInstanceOf(ChaosRefusal)
+    expect(refusal.message).toContain('already limits Bash to 3')
+    expect(calls.readied).toBe(0)
+  })
+
+  it('builds no rules directory without an overlay, and the proxy environment is what it was', async () => {
+    await fs.mkdir(path.join(tmp, '.intutic', 'sops'), { recursive: true })
+    await fs.writeFile(path.join(tmp, '.intutic', 'sops', 'deploy.md'), '# Deploy\n')
+    const { deps, calls } = fakeDeps()
+    await run(deps)
+    expect(calls.proxyStarts[0]!.env).toEqual({
+      PORT: '41000',
+      INTUTIC_EGRESS_MODE: 'enforce',
+      INTUTIC_EGRESS_ALLOW: '',
+      INTUTIC_CHAOS_TUNNEL_TOKEN: '00000000000000000000000000000002',
+      INTUTIC_CHAOS_PLAN: expect.any(String),
+      INTUTIC_CHAOS_EVENTS: path.join(calls.worktreeAdds[0]!, '.intutic-chaos', 'events.jsonl'),
+    })
+    for (const start of calls.proxyStarts) expect(Object.keys(start.env).sort()).toEqual(Object.keys(calls.proxyStarts[0]!.env).sort())
+    for (const start of calls.proxyStarts) expect(start.tempDir).toEqual(['work'])
+  })
+
+  it('leaves the project tree, the home directory, the git state and the experiment as they were', async () => {
+    // A real repository and a real HOME; only the sandbox and the proxy are fakes.
+    const project = path.join(tmp, 'project')
+    const home = path.join(tmp, 'home-dir')
+    await fs.mkdir(path.join(project, '.intutic', 'sops'), { recursive: true })
+    await fs.mkdir(path.join(home, '.intutic'), { recursive: true })
+    await fs.writeFile(path.join(home, '.intutic', 'settings.json'), '{}\n')
+    await fs.writeFile(path.join(project, 'index.js'), 'console.log(1)\n')
+    await fs.writeFile(path.join(project, '.intutic', 'sops', 'deploy.md'), '---\nmax_calls: Bash <= 9\n---\n# Deploy\n')
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: project, encoding: 'utf-8', env: { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: '1' } })
+    git('init', '-q')
+    git('-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'add', '.')
+    git('-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-qm', 'init')
+    const state = () => ({
+      tree: createHash('sha256').update(JSON.stringify(readTree(project))).digest('hex'),
+      home: createHash('sha256').update(JSON.stringify(readTree(home))).digest('hex'),
+      status: git('status', '--porcelain', '--ignored'),
+      head: git('rev-parse', 'HEAD'),
+      worktrees: git('worktree', 'list', '--porcelain'),
+      branches: git('branch', '--list'),
+    })
+    const x = structuredClone(experiment)
+    const before = { ...state(), experiment: experimentHash(x) }
+
+    const { deps, calls } = fakeDeps()
+    deps.git = {
+      status: async (cwd) => execFileSync('git', ['status', '--porcelain'], { cwd, encoding: 'utf-8' }),
+      head: async (cwd) => execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf-8' }),
+      branch: async (cwd) => execFileSync('git', ['branch', '--show-current'], { cwd, encoding: 'utf-8' }),
+      worktreeAdd: async (cwd, dir) => {
+        calls.worktreeAdds.push(dir)
+        execFileSync('git', ['worktree', 'add', '-q', '--detach', dir, 'HEAD'], { cwd })
+      },
+      worktreeRemove: async (cwd, dir) => {
+        execFileSync('git', ['worktree', 'remove', '--force', dir], { cwd })
+      },
+    }
+    deps.makeTempDir = () => fs.mkdtemp(path.join(os.tmpdir(), 'chaos-runner-rep-'))
+    const tight: ChaosSuggestion = { ...forbidSuggestion, id: 'S3-x', ir: { kind: 'max_calls', token: 'Bash', limit: 2 } }
+    const report = await run(deps, { experiment: x, cwd: project, overlay: tight, snapshotRules: undefined, hostEnv: { HOME: home } })
+
+    expect(report.verdict.kind).toBe('scored')
+    expect(calls.proxyStarts.every((s) => s.rules?.['chaos-trial-S3-x.md'])).toBe(true)
+    expect({ ...state(), experiment: experimentHash(x) }).toEqual(before)
+    expect(report.context?.experimentHash).toBe(before.experiment)
+  })
+})
+
+describe('runChaos with the workspace policy', () => {
+  const served = (title: string, markdownContent: string) => ({ title, markdownContent, scope: 'workspace' as const })
+
+  it("writes the served rule files into every repetition's rules directory, beside the local ones and never over one", async () => {
+    await fs.mkdir(path.join(tmp, '.intutic', 'sops'), { recursive: true })
+    await fs.writeFile(path.join(tmp, '.intutic', 'sops', 'deploy.md'), '# Local deploy\n')
+    const { deps, calls } = fakeDeps()
+    await run(deps, { workspacePolicy: [served('deploy', '# Served deploy\n'), served('../GUARDRAIL:pgr_1 No push', '# No push\n')] })
+    expect(calls.proxyStarts).toHaveLength(4)
+    for (const start of calls.proxyStarts) {
+      expect(start.env.INTUTIC_SOPS_DIR).toBeDefined()
+      expect(start.rules).toEqual({
+        'deploy.md': '# Local deploy\n',
+        'deploy-2.md': '# Served deploy\n',
+        'GUARDRAIL-pgr_1 No push.md': '# No push\n',
+      })
+    }
+  })
+
+  it('builds the directory from the local files alone when the workspace serves none', async () => {
+    await fs.mkdir(path.join(tmp, '.intutic', 'sops'), { recursive: true })
+    await fs.writeFile(path.join(tmp, '.intutic', 'sops', 'deploy.md'), '# Local deploy\n')
+    const { deps, calls } = fakeDeps()
+    await run(deps, { workspacePolicy: [] })
+    for (const start of calls.proxyStarts) expect(start.rules).toEqual({ 'deploy.md': '# Local deploy\n' })
+  })
+
+  it('counts the served files as in force when it renders an overlay', async () => {
+    const { deps, calls } = fakeDeps()
+    const loose: ChaosSuggestion = { ...forbidSuggestion, id: 'S3-x', ir: { kind: 'max_calls', token: 'Bash', limit: 4 } }
+    const refusal = await run(deps, { overlay: loose, workspacePolicy: [served('limit', '---\nmax_calls: Bash <= 3\n---\n# Limit\n')] }).catch((err) => err)
+    expect(refusal).toBeInstanceOf(ChaosRefusal)
+    expect(calls.readied).toBe(0)
+
+    const both = fakeDeps()
+    const report = await run(both.deps, { overlay: forbidSuggestion, workspacePolicy: [served('pairs', '---\nforbid_after: db_read -> http_post\n---\n# Pairs\n')] })
+    expect(report.overlay!.text).not.toContain('action:pii_export')
+    for (const start of both.calls.proxyStarts) expect(Object.keys(start.rules!).sort()).toEqual([OVERLAY_FILE, 'pairs.md'])
+  })
+
+  it('refuses the run before anything is spent when the workspace serves an org rule: written as a file it would be read at workspace scope', async () => {
+    const { deps, calls } = fakeDeps()
+    const org = { title: 'Org paths', markdownContent: '---\nscope_paths: src/**\n---\n# Org paths\n', scope: 'org' as const }
+    const refusal = await run(deps, { workspacePolicy: [served('deploy', '# Deploy\n'), org] }).catch((err) => err)
+    expect(refusal).toBeInstanceOf(ChaosRefusal)
+    expect(refusal.message).toMatch(/org/)
+    expect(refusal.message).toMatch(/without --workspace-policy/)
+    expect(calls.readied).toBe(0)
+    expect(calls.proxyStarts).toHaveLength(0)
+  })
+
+  it("records the gates' snapshot digest as the policy version, and none for a snapshot without one", async () => {
+    await fs.writeFile(path.join(tmp, 'home', 'policy-snapshot.rules'), '#digest 0123456789abcdef0123456789abcdef\nrule\n')
+    const withDigest = await run(fakeDeps().deps, { workspacePolicy: [] })
+    expect(withDigest.context?.policyVersion).toBe('0123456789abcdef0123456789abcdef')
+    await fs.writeFile(path.join(tmp, 'home', 'policy-snapshot.rules'), 'rule\n')
+    const without = await run(fakeDeps().deps, { workspacePolicy: [] })
+    expect(without.context).not.toHaveProperty('policyVersion')
   })
 })

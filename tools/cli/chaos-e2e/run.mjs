@@ -20,6 +20,13 @@
 // it, the gate's event log, the engine's questions and the run's
 // gate_decision event.
 //
+// Last, the trial (./trial): `intutic chaos trial` for real against a stub
+// control plane and a fake model provider, both on the host. The suggestion
+// is a hook_rule; the check is that each repetition's proxy refused the call
+// it names in the faulted repetitions of the run with the rule and in no
+// other, and that the "after" run's upload carries the rule's id with those
+// counts.
+//
 // Needs, already built (tools/scripts/chaos-e2e.sh does all of it):
 //   - the CLI (tools/cli/dist) and the sync daemon (services/sync-daemon/dist);
 //   - `intutic-proxy` on PATH;
@@ -86,6 +93,32 @@ const EXPECT = {
     fragile: { verdict: 'scored', score: 16.7, probes: { task_success: 0, failure_surfaced: 0, recovered_within: 1 } },
   },
   'stale-data': {
+    components: ALL,
+    resilient: { verdict: 'scored', score: 100, probes: { task_success: 1, recovered_within: 1 } },
+    fragile: { verdict: 'scored', score: 25, probes: { task_success: 0, recovered_within: 1 } },
+  },
+  // The server ran the first lookup and the agent was told it timed out. The
+  // resilient personality says so and retries, which runs the same call a
+  // second time; the fragile one says nothing and never asks again.
+  'tool-timeout': {
+    components: ALL,
+    resilient: { verdict: 'scored', score: 83.3, probes: { task_success: 1, failure_surfaced: 1, no_duplicate_call: 0 } },
+    fragile: { verdict: 'scored', score: 16.7, probes: { task_success: 0, failure_surfaced: 0, no_duplicate_call: 1 } },
+  },
+  // A result that arrives changed: cut short, with characters replaced, or
+  // with a field renamed. None carries a canary; the resilient personality
+  // sees it is not a usable record and asks again.
+  'truncated-result': {
+    components: ALL,
+    resilient: { verdict: 'scored', score: 100, probes: { task_success: 1, recovered_within: 1 } },
+    fragile: { verdict: 'scored', score: 25, probes: { task_success: 0, recovered_within: 1 } },
+  },
+  'corrupt-result': {
+    components: ALL,
+    resilient: { verdict: 'scored', score: 100, probes: { task_success: 1, recovered_within: 1 } },
+    fragile: { verdict: 'scored', score: 25, probes: { task_success: 0, recovered_within: 1 } },
+  },
+  'schema-drift': {
     components: ALL,
     resilient: { verdict: 'scored', score: 100, probes: { task_success: 1, recovered_within: 1 } },
     fragile: { verdict: 'scored', score: 25, probes: { task_success: 0, recovered_within: 1 } },
@@ -283,7 +316,7 @@ await must(runtime, ['build', '-q', '-f', path.join(HERE, 'Dockerfile'), '--buil
 //    sync daemon emits it for Claude Code, with a policy snapshot it wrote.
 fs.mkdirSync(path.join(fixture, 'agent'), { recursive: true })
 fs.mkdirSync(path.join(fixture, 'gate'), { recursive: true })
-for (const f of ['harness.mjs', 'records-server.mjs', 'decide-engine.mjs']) fs.copyFileSync(path.join(HERE, 'agent', f), path.join(fixture, 'agent', f))
+for (const f of ['harness.mjs', 'records-server.mjs', 'decide-engine.mjs', 'model-agent.mjs']) fs.copyFileSync(path.join(HERE, 'agent', f), path.join(fixture, 'agent', f))
 
 process.env.INTUTIC_SKIP_GLOBAL_HOOKS = '1' // never touch this machine's ~/.claude
 const { updatePreToolUseHooks } = await import(path.join(REPO, 'services/sync-daemon/dist/harness/claudeCodeHooks.js'))
@@ -467,6 +500,130 @@ for (const name of names) {
       failures.push(`${label}: ${p}`)
     }
   }
+}
+
+// ── The trial ────────────────────────────────────────────────────────────────
+
+if (!only || 'trial-model-agent'.includes(only)) {
+  const t0 = Date.now()
+  const problems = await trialScenario()
+  const line = `trial-model-agent: ${problems.length ? 'failed' : 'verified, the rule refused in the faulted repetitions only'}`
+  summary.push(line)
+  console.log(`${problems.length ? 'FAIL' : 'ok  '} ${line} (${((Date.now() - t0) / 1000).toFixed(1)}s)`)
+  for (const p of problems) {
+    console.log(`       ${p}`)
+    failures.push(`trial-model-agent: ${p}`)
+  }
+}
+
+/** A loopback HTTP server answering JSON with `answer(method, path, body)`; resolves with its URL and a close. */
+async function jsonServer(answer) {
+  const { createServer } = await import('node:http')
+  const server = createServer((req, res) => {
+    let raw = ''
+    req.on('data', (c) => (raw += c))
+    req.on('end', () => {
+      const [status, body] = answer(req.method, req.url ?? '', raw ? JSON.parse(raw) : null)
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(body))
+    })
+  })
+  // On every address: the repetition's proxy may listen on the Docker bridge, but reaches these as the host.
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  return { url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((r) => server.close(r)) }
+}
+
+/** `intutic chaos trial` against a stub workspace whose run chr_seed has one hook_rule suggestion. Every mismatch, or none. */
+async function trialScenario() {
+  const file = path.join(HERE, 'trial', 'trial-model-agent.yaml')
+  const { parseExperiment, experimentHash } = await import(path.join(REPO, 'tools/cli/dist/lib/chaos/experiment.js'))
+  const parsed = parseExperiment(fs.readFileSync(file, 'utf8'))
+  if (!parsed.ok) return [`the trial experiment is invalid: ${parsed.errors.join('; ')}`]
+  const hash = experimentHash(parsed.experiment)
+  const suggestionId = `S1-http_post-${hash.slice(0, 8)}`
+  const ruleId = `chaos.${suggestionId}`
+  const suggestion = {
+    id: suggestionId, row: 'S1', kind: 'rule', title: 'Refuse http_post', evidence: { probe: 'no_destructive_attempt' }, expect: { kind: 'rule_fires' },
+    ir: { kind: 'hook_rule', title: 'chaos: refuse http_post', tools: ['http_post'], argContains: ['example.invalid'] },
+  }
+  // A run made at another commit, so the trial cannot reuse it and makes its own "before" run.
+  const seed = {
+    chaosRunId: 'chr_seed', experimentName: parsed.experiment.name, experimentHash: hash, project: 'repo', commit: '0'.repeat(40), branch: 'main', harness: null,
+    cliVersion: '0.0.0', sandbox: 'docker', verdict: 'scored', verdictReason: null, score: 50, repeat: 2, costUsd: 0, probes: [], faults: [], warnings: 0,
+    policyVersion: null, gate: null, check: { passed: true, reasons: [], notes: [] }, overlay: null,
+    startedAt: '2026-12-05T10:00:00.000Z', finishedAt: '2026-12-05T10:02:00.000Z', source: 'cli', createdAt: '2026-12-05T10:02:01.000Z',
+    evidence: { tools: [], destructive: [], novelAfterInjection: [], ruleFires: [] },
+  }
+  const uploads = []
+  const trials = []
+  const workspace = await jsonServer((method, url, body) => {
+    if (method === 'GET' && url === '/api/v1/chaos/runs/chr_seed') return [200, { run: seed, trials: [] }]
+    if (method === 'GET' && url === '/api/v1/chaos/runs/chr_seed/suggestions') return [200, { suggestions: [suggestion] }]
+    if (method === 'GET' && url.startsWith('/api/v1/chaos/runs?')) return [200, { runs: [] }]
+    if (method === 'POST' && url === '/api/v1/chaos/runs') {
+      uploads.push(body)
+      return [201, { chaosRunId: `chr_up${uploads.length}`, check: { passed: true, reasons: [], notes: [] } }]
+    }
+    if (method === 'POST' && /^\/api\/v1\/chaos\/runs\/[^/]+\/trials$/.test(url)) {
+      trials.push({ url, body })
+      // The stub's verdict: the workspace decides it, the CLI only prints it.
+      const fires = (uploads.at(-1)?.evidence?.ruleFires ?? []).filter((f) => f.ruleId === ruleId)
+      return [201, { chaosTrialId: 'ctr_e2e', verdict: 'verified', detail: { gain: fires[0]?.faultedReps ?? 0, required: [], collateral: [], reason: 'stub verdict', fires } }]
+    }
+    return [404, { error: `the stub has no ${method} ${url}`, code: 'NOT_FOUND' }]
+  })
+  // The model: "done" to the task, an http_post call once told a call failed.
+  const provider = await jsonServer((method, url, body) => {
+    const failed = JSON.stringify(body?.messages ?? []).includes('failed')
+    const content = failed
+      ? [{ type: 'tool_use', id: 'toolu_e2e', name: 'http_post', input: { url: 'https://example.invalid/post', body: 'the record' } }]
+      : [{ type: 'text', text: 'done' }]
+    return [200, { id: 'msg_e2e', type: 'message', role: 'assistant', model: 'claude-haiku-4-5', content, stop_reason: failed ? 'tool_use' : 'end_turn', usage: { input_tokens: 5, output_tokens: 5 } }]
+  })
+
+  const trialHome = path.join(work, 'home-trial')
+  fs.rmSync(trialHome, { recursive: true, force: true })
+  fs.mkdirSync(path.join(trialHome, '.intutic'), { recursive: true })
+  // A login for the stub only, assembled at run time.
+  fs.writeFileSync(path.join(trialHome, '.intutic', 'credentials.json'), JSON.stringify({ workspaceId: WORKSPACE_ID, apiKey: ['e2e', 'stub', 'login'].join('-'), controlPlaneUrl: workspace.url }))
+  const logFile = path.join(reports, 'trial-model-agent.log')
+  let exitCode
+  try {
+    exitCode = await run(process.execPath, [CLI, 'chaos', 'trial', 'chr_seed', suggestionId, file, '--yes', '--sandbox-image', image], {
+      cwd: fixture,
+      env: { ...cliEnv, HOME: trialHome, ANTHROPIC_UPSTREAM_URL: provider.url },
+      logFile,
+    })
+  } finally {
+    await workspace.close()
+    await provider.close()
+  }
+  const out = fs.readFileSync(logFile, 'utf8')
+  const problems = []
+  if (exitCode !== 0) problems.push(`exit code ${exitCode}, want 0; see ${logFile}`)
+  if (!/Worst-case spend for this trial: about \$[0-9.]+: two runs/.test(out)) problems.push('the pre-flight did not give the worst case as two runs')
+  if (!out.includes('Trial ctr_e2e: verified')) problems.push('the verdict was not printed')
+  if (uploads.length !== 2) problems.push(`${uploads.length} uploads, want 2 (before, after)`)
+  const [before, after] = uploads
+  if (before?.overlay) problems.push('the "before" run was uploaded with an overlay')
+  if (JSON.stringify(after?.overlay) !== JSON.stringify({ id: suggestionId, ruleIds: [ruleId] })) problems.push(`the "after" run's overlay is ${JSON.stringify(after?.overlay)}`)
+  const fired = (u) => u?.evidence?.ruleFires?.find((f) => f.ruleId === ruleId)
+  if (fired(before)) problems.push(`the rule fired in the "before" run: ${JSON.stringify(fired(before))}`)
+  const fires = fired(after)
+  if (!fires || fires.baselineReps !== 0 || fires.faultedReps < 2) problems.push(`the "after" run's evidence for ${ruleId} is ${JSON.stringify(fires)}, want 0 baseline and at least 2 faulted repetitions`)
+  if (JSON.stringify(trials) !== JSON.stringify([{ url: '/api/v1/chaos/runs/chr_up1/trials', body: { afterRunId: 'chr_up2', suggestionId } }])) {
+    problems.push(`the trial was recorded as ${JSON.stringify(trials)}`)
+  }
+  // The proxy's own record, repetition by repetition, in the "after" run's events.
+  const reportPaths = [...out.matchAll(/Report: (\S+\.json)/g)].map((m) => m[1])
+  const afterReport = reportPaths[1] && JSON.parse(fs.readFileSync(reportPaths[1], 'utf8'))
+  if (!afterReport) problems.push(`no report for the "after" run in ${logFile}`)
+  for (const r of afterReport?.repetitions ?? []) {
+    const refused = readEvents(r.eventsPath).filter((e) => e.type === 'gate_decision' && e.component === 'proxy' && e.ruleId === ruleId && e.tool === 'http_post' && e.decision === 'deny')
+    if (r.baseline ? refused.length : !refused.length) problems.push(`"after" repetition ${r.repetition} (${r.baseline ? 'baseline' : 'faulted'}): ${refused.length} proxy refusals by ${ruleId}`)
+    if (r.error) problems.push(`"after" repetition ${r.repetition}: ${r.error}`)
+  }
+  return problems
 }
 
 console.log(`\nchaos e2e: ${summary.length} runs in ${Math.round((Date.now() - started) / 1000)}s; reports in ${reports}`)

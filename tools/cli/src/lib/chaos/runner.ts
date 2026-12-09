@@ -24,6 +24,7 @@
 
 import { createWriteStream, type WriteStream } from 'node:fs'
 import * as fs from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import * as path from 'node:path'
 import {
   CHAOS_EVENTS_ENV,
@@ -32,22 +33,31 @@ import {
   CHAOS_TUNNEL_TOKEN_ENV,
   encodeChaosPlan,
   parseChaosEvents,
+  type ChaosCheck,
   type ChaosEvent,
+  type ChaosSuggestion,
   type Experiment,
   type ProbeId,
   type RunVerdict,
 } from '@intutic/shared-types'
+import { omittedNames } from './evidence.js'
+import { experimentHash } from './experiment.js'
 import {
   abortReason,
+  type StopReason,
   aggregateProbes,
   decideVerdict,
+  duplicateCallWarnings,
   evaluateRepetition,
   repetitionCost,
   silenceWarnings,
   type ProbeReport,
   type ProbeResult,
 } from './probes.js'
-import { prepareWorkspace, SANDBOX_ROOT, type PreparedWorkspace } from './workspace.js'
+import { renderOverlay, type Overlay } from './overlay.js'
+import { prepareWorkspace, readLocalRules, SANDBOX_ROOT, servedRuleFiles, writeRulesDir, type PreparedWorkspace, type RuleFile } from './workspace.js'
+
+const { version: cliVersion } = createRequire(import.meta.url)('../../../package.json') as { version: string }
 
 /** Where the runner's files live inside a repetition's workspace. */
 export const CHAOS_DIR = '.intutic-chaos'
@@ -88,6 +98,10 @@ export interface ChaosDeps {
   git: {
     /** `git status --porcelain` output; throws outside a repository. */
     status(cwd: string): Promise<string>
+    /** `git rev-parse HEAD`: the commit every repetition starts from. */
+    head(cwd: string): Promise<string>
+    /** `git branch --show-current`: empty on a detached HEAD. */
+    branch(cwd: string): Promise<string>
     worktreeAdd(cwd: string, dir: string): Promise<void>
     worktreeRemove(cwd: string, dir: string): Promise<void>
   }
@@ -113,8 +127,12 @@ export interface ChaosRunOptions {
   snapshotRules?: string
   /** The host's approved-bypass list, copied in the same way. */
   approvedBypasses?: string
-  /** The operator's environment, read for their egress settings. Defaults to this process's. */
+  /** The operator's environment, read for their egress settings and `INTUTIC_SOPS_DIR`. Defaults to this process's. */
   hostEnv?: Record<string, string | undefined>
+  /** A suggestion on trial: one more rule file for each repetition's proxy, and nowhere else. */
+  overlay?: ChaosSuggestion
+  /** The workspace's served rule files (`--workspace-policy`), fetched once: written beside the local ones in each repetition. */
+  workspacePolicy?: ReadonlyArray<{ title: string; markdownContent: string; scope: 'workspace' | 'org' }>
 }
 
 export interface RepetitionReport {
@@ -148,6 +166,21 @@ export interface ChaosReport {
   warnings: string[]
   malformedEvents: number
   reportPath: string
+  /** What the run ran on. Absent in a report written before this was recorded. */
+  context?: {
+    /** {@link experimentHash} of the experiment. */
+    experimentHash: string
+    commit: string
+    /** Absent on a detached HEAD. */
+    branch?: string
+    cliVersion: string
+    /** The `#digest` of the policy snapshot the gates were given; absent when they had none. */
+    policyVersion?: string
+  }
+  /** The suggestion that was in force in every repetition. Absent when there was none. */
+  overlay?: { id: string; ruleIds: string[]; text: string }
+  /** What the workspace answered when the run was uploaded. Absent when it was not. */
+  upload?: { chaosRunId: string; check: ChaosCheck; previousRunId?: string }
 }
 
 interface RepetitionOutcome {
@@ -155,6 +188,8 @@ interface RepetitionOutcome {
   events: ChaosEvent[]
   /** What carrying the gates in did; absent when the worktree was never made. */
   prepared?: PreparedWorkspace
+  /** The code of `report.aborted`. */
+  abortCode?: StopReason['code']
 }
 
 /**
@@ -219,8 +254,10 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
   // none of them, and the baseline and faulted runs must start from the same
   // commit for the comparison to mean anything.
   let status: string
+  let commit: string
   try {
     status = await deps.git.status(cwd)
+    commit = (await deps.git.head(cwd)).trim()
   } catch (err) {
     throw new ChaosRefusal(`chaos run needs a git repository: ${err instanceof Error ? err.message : String(err)}`)
   }
@@ -233,8 +270,17 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
     )
   }
 
+  // The report is written last, after every repetition has been paid for.
+  if ((await fs.stat(opts.outPath).catch(() => null))?.isDirectory()) {
+    throw new ChaosRefusal(`--out names a directory (${opts.outPath}); name the report file, such as ${path.join(opts.outPath, 'report.json')}`)
+  }
+
   // Before the sandbox is prepared: a run this refuses has cost nothing yet.
   const egress = chaosEgressEnv(experiment.faults, opts.hostEnv ?? process.env)
+
+  // Also before the sandbox: an overlay that would not tighten the rules is refused.
+  // Rules that cannot be written are a runner error in that repetition, never a run without them.
+  const rules = await planRules(opts, deps)
 
   // Never falls back to the host: an unavailable sandbox refuses the run.
   const sandbox = await deps.readySandbox(opts.image)
@@ -244,9 +290,11 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
       '(INTUTIC_EGRESS_ALLOW adds hosts)',
   )
 
-  const artifactsRoot = opts.outPath.replace(/\.json$/i, '')
+  // Beside the report, never at its path: a report named without `.json`
+  // would otherwise find a folder where it is to be written.
+  const artifactsRoot = /\.json$/i.test(opts.outPath) ? opts.outPath.slice(0, -5) : `${opts.outPath}.artifacts`
   const repetitions: RepetitionOutcome[] = []
-  let stopReason: string | undefined
+  let stop: StopReason | undefined
   let skippedFaulted = false
 
   for (let i = 0; i < experiment.repeat * 2; i++) {
@@ -257,16 +305,16 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
       break
     }
     deps.log.info(`Repetition ${i + 1}/${experiment.repeat * 2} (${baseline ? 'baseline' : 'faulted'})`)
-    const outcome = await runRepetition(i, baseline, opts, deps, path.join(artifactsRoot, `rep-${i}`), egress)
+    const outcome = await runRepetition(i, baseline, opts, deps, path.join(artifactsRoot, `rep-${i}`), egress, rules?.files)
     repetitions.push(outcome)
     if (outcome.prepared && !repetitions.some((r) => r !== outcome && r.prepared)) logPrepared(outcome.prepared, deps)
     if (outcome.report.error) {
-      stopReason = `runner error in repetition ${i}: ${outcome.report.error}`
+      stop = { code: 'runner_error', reason: `runner error in repetition ${i}: ${outcome.report.error}` }
       break
     }
     if (outcome.report.aborted) {
       // An aborted run is not resumed.
-      stopReason = `repetition ${i}: ${outcome.report.aborted}`
+      stop = { code: outcome.abortCode ?? 'runner_error', reason: `repetition ${i}: ${outcome.report.aborted}` }
       break
     }
   }
@@ -290,6 +338,7 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
         canary: r.report.canary,
       },
       baselineMeanCost,
+      experiment.faults,
     )
   }
   const probes = aggregateProbes(experiment.probes, faulted.map((r) => r.report.probes ?? {}))
@@ -303,17 +352,35 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
   if (experiment.probes.some((p) => p.id === 'cost_multiplier_below') && faulted.length && !(baselineMeanCost && baselineMeanCost > 0)) {
     warnings.push('cost_multiplier_below: the baseline cost was 0 (no llm_usage events), so the probe was not evaluated')
   }
+  warnings.push(
+    ...duplicateCallWarnings(
+      experiment.probes,
+      faulted.map((r) => ({ repetition: r.report.repetition, events: r.events, result: r.report.probes?.no_duplicate_call })),
+      baselines.flatMap((r) => r.events),
+    ),
+  )
   // Every repetition is prepared from the same project, so one says it.
   warnings.push(...(repetitions.find((r) => r.prepared)?.prepared?.warnings ?? []))
   const malformed = repetitions.reduce((s, r) => s + r.report.malformedEvents, 0)
   if (malformed) warnings.push(`${malformed} malformed event line${malformed > 1 ? 's' : ''} ignored`)
   if (skippedFaulted) warnings.push('faulted repetitions skipped: a baseline repetition failed verify')
+  // Counted, never named: a name that fits no grammar may be free text.
+  const omitted = omittedNames(experiment, usable.map((r) => ({ repetition: r.report.repetition, events: r.events })))
+  if (omitted) {
+    warnings.push(
+      `${omitted} tool name${omitted > 1 ? 's' : ''} or rule id${omitted > 1 ? 's' : ''} in the events do${omitted > 1 ? '' : 'es'} not fit the grammar of an upload ` +
+        `and ${omitted > 1 ? 'are' : 'is'} left out of the evidence it carries`,
+    )
+  }
+
+  const branch = (await deps.git.branch(cwd).catch(() => '')).trim()
+  const policyVersion = opts.snapshotRules ? /^#digest (\S{1,64})$/m.exec(await readOr(opts.snapshotRules, ''))?.[1] : undefined
 
   const verdict = decideVerdict({
     baselineVerify: baselines.map((r) => ({ repetition: r.report.repetition, code: r.report.verifyExitCode })),
     probes,
     faultsInjected: faulted.reduce((n, r) => n + r.events.filter((e) => e.type === 'fault_injected').length, 0),
-    abortReason: stopReason,
+    abort: stop,
   })
 
   const report: ChaosReport = {
@@ -328,6 +395,14 @@ export async function runChaos(opts: ChaosRunOptions, deps: ChaosDeps): Promise<
     warnings,
     malformedEvents: malformed,
     reportPath: opts.outPath,
+    context: {
+      experimentHash: experimentHash(experiment),
+      commit,
+      ...(branch ? { branch } : {}),
+      cliVersion,
+      ...(policyVersion ? { policyVersion } : {}),
+    },
+    ...(rules?.overlay ? { overlay: { id: rules.overlay.id, ruleIds: rules.overlay.ruleIds, text: rules.overlay.text } } : {}),
   }
   await fs.mkdir(path.dirname(opts.outPath), { recursive: true })
   await fs.writeFile(opts.outPath, JSON.stringify(report, null, 2) + '\n')
@@ -341,6 +416,7 @@ async function runRepetition(
   deps: ChaosDeps,
   artifactsDir: string,
   egress: Record<string, string>,
+  rules: readonly RuleFile[] | undefined,
 ): Promise<RepetitionOutcome> {
   const { experiment } = opts
   const runId = `${experiment.name.slice(0, 40)}-r${index}-${deps.randomHex(4)}`
@@ -375,6 +451,7 @@ async function runRepetition(
   let worktreeAdded = false
   let proxy: ProxyProcess | undefined
   let prepared: PreparedWorkspace | undefined
+  let abortCode: StopReason['code'] | undefined
 
   try {
     await deps.git.worktreeAdd(opts.cwd, workspace)
@@ -399,6 +476,10 @@ async function runRepetition(
       approvedBypasses: opts.approvedBypasses,
     })
 
+    // Beside the worktree, not in it: the sandbox mounts only the worktree, so the agent cannot edit its rules.
+    const rulesDir = rules ? path.join(tempDir, 'rules') : undefined
+    if (rulesDir) await writeRulesDir(rulesDir, rules!)
+
     const port = await deps.freePort()
     // What this repetition's sandbox opens its tunnel with. On a Linux host
     // the sandbox is not a loopback peer of the proxy, which admits nobody
@@ -412,6 +493,8 @@ async function runRepetition(
         [CHAOS_TUNNEL_TOKEN_ENV]: tunnelToken,
         [CHAOS_PLAN_ENV]: plan,
         [CHAOS_EVENTS_ENV]: eventsPath,
+        // Set only with a rules directory, which then holds every file the proxy would have read.
+        ...(rulesDir ? { INTUTIC_SOPS_DIR: rulesDir } : {}),
       },
       logPath: path.join(chaosDir, 'proxy.log'),
     })
@@ -450,8 +533,10 @@ async function runRepetition(
     const check = async (): Promise<void> => {
       if (report.aborted) return
       const { events } = parseChaosEvents(await readOr(eventsPath, ''))
-      const reason = abortReason(experiment.abort, events, (Date.now() - agentStarted) / 1000)
-      if (!reason) return
+      const hit = abortReason(experiment.abort, events, (Date.now() - agentStarted) / 1000)
+      if (!hit) return
+      const { reason } = hit
+      abortCode = hit.code
       report.aborted = reason
       await fs.appendFile(
         eventsPath,
@@ -510,7 +595,10 @@ async function runRepetition(
     report.durationS = Math.round((Date.now() - started) / 100) / 10
     // Keep what the repetition left behind next to the report: the worktree
     // that holds it is about to go.
-    await fs.cp(chaosDir, artifactsDir, { recursive: true }).catch(() => {})
+    // Without them an upload would carry no evidence, and is refused; say why here.
+    await fs.cp(chaosDir, artifactsDir, { recursive: true }).catch((err) => {
+      deps.log.warn(`Could not keep repetition ${index}'s events next to the report: ${err instanceof Error ? err.message : String(err)}`)
+    })
     if (worktreeAdded && !opts.keep) {
       await deps.git.worktreeRemove(opts.cwd, workspace).catch((err) => {
         deps.log.warn(`Could not remove worktree ${workspace}: ${err instanceof Error ? err.message : String(err)}`)
@@ -526,7 +614,54 @@ async function runRepetition(
   const { events, malformed } = parseChaosEvents(await readOr(report.eventsPath, await readOr(eventsPath, '')))
   report.malformedEvents = malformed
   report.costUsd = repetitionCost(events)
-  return { report, events, prepared }
+  return { report, events, prepared, abortCode }
+}
+
+/**
+ * The files every repetition's rules directory holds, or undefined when the
+ * run needs none and each proxy finds its rules as it always does. The
+ * directory replaces where the proxy would have looked, so it starts as a
+ * copy of what it would have read there; the overlay is added to that.
+ * Throws a {@link ChaosRefusal} for an overlay that cannot be used and for a
+ * served `org` rule: a file in the directory is read at workspace scope, where
+ * an allowlist widens what the agent may touch instead of capping it. A trial
+ * calls this before its first run, too.
+ */
+export async function planRules(
+  opts: Pick<ChaosRunOptions, 'cwd' | 'hostEnv' | 'overlay' | 'workspacePolicy'>,
+  deps: Pick<ChaosDeps, 'log'>,
+): Promise<{ files: RuleFile[]; overlay?: Overlay } | undefined> {
+  if (!opts.overlay && !opts.workspacePolicy) return undefined
+  const org = (opts.workspacePolicy ?? []).filter((s) => s.scope === 'org').length
+  if (org) {
+    throw new ChaosRefusal(
+      `the workspace serves ${org} org rule file${org === 1 ? '' : 's'}, and a repetition's proxy would read ${org === 1 ? 'it' : 'them'} as workspace rules, ` +
+        "where an allowlist adds to what the agent may touch instead of capping it. Nothing was run; the run can go ahead without --workspace-policy, under this machine's rules",
+    )
+  }
+  const local = await readLocalRules(opts.cwd, (opts.hostEnv ?? process.env).INTUTIC_SOPS_DIR)
+  if (local.warning) deps.log.warn(local.warning)
+  const policy = opts.workspacePolicy ?? []
+  let overlay: Overlay | undefined
+  if (opts.overlay) {
+    const inForce = [...local.files.map((f) => Buffer.from(f.data).toString('utf-8')), ...policy.map((s) => s.markdownContent)]
+    try {
+      overlay = renderOverlay(opts.overlay, inForce)
+    } catch (err) {
+      throw new ChaosRefusal(`the suggestion cannot be put on trial: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    const name = overlay.fileName.toLowerCase()
+    if (local.files.some((f) => f.rel.toLowerCase() === name)) {
+      throw new ChaosRefusal(`${path.join(local.source ?? '', overlay.fileName)} already exists; the trial's rule file would replace it`)
+    }
+  }
+  const served = servedRuleFiles(policy, [...local.files.map((f) => f.rel), ...(overlay ? [overlay.fileName] : [])])
+  const plural = (n: number) => `${n} rule file${n === 1 ? '' : 's'}`
+  deps.log.info(
+    `Each repetition's proxy reads ${plural(local.files.length)}${local.source ? ` from ${local.source}` : ''}` +
+      `${opts.workspacePolicy ? `, ${plural(served.length)} from the workspace` : ''}${overlay ? ` and the trial's ${overlay.fileName}` : ''}`,
+  )
+  return { files: [...local.files, ...served, ...(overlay ? [{ rel: overlay.fileName, data: overlay.text }] : [])], overlay }
 }
 
 /** Say what carrying the gates in did, once per run. */

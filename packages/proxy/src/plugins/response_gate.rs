@@ -296,6 +296,17 @@ impl Denial {
         })
     }
 
+    /// The tool withheld and the id of the rule that withheld it, when that
+    /// rule is a `hook_rule` or a `forbid_after` pair: the refusals a chaos
+    /// run records (`Chaos::record_refusal`).
+    pub(crate) fn withheld_by(&self) -> Option<(&str, &str)> {
+        match &self.reason {
+            DenialReason::HookRule(hit) => Some((&hit.tool, &hit.rule_id)),
+            DenialReason::Succession { tool, rule, .. } => Some((tool, rule)),
+            _ => None,
+        }
+    }
+
     /// The mode this refusal is shown to the agent under. Every denial but
     /// [`DenialReason::Unparseable`] names a rule (the tool an SOP denies, the
     /// SSO group rule, the SQL guard's DSN list) and follows the workspace's

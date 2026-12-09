@@ -146,6 +146,91 @@ export async function prepareWorkspace(opts: PrepareOptions): Promise<PreparedWo
   return out
 }
 
+/** A rule file for a repetition's proxy, relative to its rules directory. */
+export interface RuleFile {
+  rel: string
+  data: string | Uint8Array
+}
+
+/** How far up from its working directory the proxy looks for `.intutic/sops` (`MAX_ANCESTOR_WALK` in `sops.rs`). */
+const SOPS_WALK = 12
+
+/**
+ * The rule files a proxy started in `cwd` reads (`resolve_sops_dir_from` and
+ * `sop_files` in `packages/proxy/src/sops.rs`): the directory
+ * `INTUTIC_SOPS_DIR` names, else the nearest `.intutic/sops` in `cwd` or its
+ * ancestors; `*.md` there and one folder down, dot folders skipped. An
+ * `INTUTIC_SOPS_DIR` that is not a directory loads nothing, and the walk is
+ * not tried. Read as bytes, so a copy is the file the proxy would have read.
+ */
+export async function readLocalRules(cwd: string, sopsDirEnv: string | undefined): Promise<{ source?: string; files: RuleFile[]; warning?: string }> {
+  const named = sopsDirEnv?.trim()
+  let source: string | undefined
+  if (named) {
+    if (!(await isDir(named))) {
+      return { files: [], warning: `INTUTIC_SOPS_DIR=${named} is not a directory, so the proxy loads no rule files from it; each repetition's proxy gets none either` }
+    }
+    source = named
+  } else {
+    let dir = path.resolve(cwd)
+    for (let i = 0; i < SOPS_WALK; i++) {
+      const candidate = path.join(dir, '.intutic', 'sops')
+      if (await isDir(candidate)) {
+        source = candidate
+        break
+      }
+      const parent = path.dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+  }
+  if (!source) return { files: [] }
+  const rels: string[] = []
+  for (const name of await fs.readdir(source).catch(() => [] as string[])) {
+    const full = path.join(source, name)
+    if (!(await isDir(full))) {
+      if (name.endsWith('.md') && (await isFile(full))) rels.push(name)
+    } else if (!name.startsWith('.')) {
+      for (const inner of await fs.readdir(full).catch(() => [] as string[])) {
+        if (inner.endsWith('.md') && (await isFile(path.join(full, inner)))) rels.push(`${name}/${inner}`)
+      }
+    }
+  }
+  const files: RuleFile[] = []
+  for (const rel of rels.sort()) files.push({ rel, data: await fs.readFile(path.join(source, rel)) })
+  return { source, files }
+}
+
+/**
+ * The workspace's served rule files (`GET /api/v1/workspace/sops-policy`) as
+ * files beside the local ones. A title is the server's and becomes a file
+ * name: anything but letters, digits, space, `_`, `.` and `-` becomes `-`, a
+ * leading dot or dash is dropped, and a name already `taken` (a local file,
+ * another served one; compared without case) gets `-2`, `-3`. A file is
+ * read at workspace scope, so an `org` entry is refused before this
+ * (`planRules` in runner.ts).
+ */
+export function servedRuleFiles(sops: ReadonlyArray<{ title: string; markdownContent: string }>, taken: readonly string[]): RuleFile[] {
+  const used = new Set(taken.map((rel) => rel.toLowerCase()))
+  return sops.map(({ title, markdownContent }) => {
+    const stem = title.replace(/[^A-Za-z0-9 _.-]+/g, '-').replace(/^[.\s-]+/, '').slice(0, 100).replace(/[.\s]+$/, '') || 'rule'
+    let rel = `${stem}.md`
+    for (let n = 2; used.has(rel.toLowerCase()); n++) rel = `${stem}-${n}.md`
+    used.add(rel.toLowerCase())
+    return { rel, data: markdownContent }
+  })
+}
+
+/** Write a repetition's rules directory. A name already written (two names a case-insensitive volume folds together) fails, never replaces a rule. */
+export async function writeRulesDir(dir: string, files: readonly RuleFile[]): Promise<void> {
+  for (const { rel, data } of files) {
+    const target = path.resolve(dir, rel)
+    if (!target.startsWith(path.resolve(dir) + path.sep)) throw new Error(`rule file ${rel} would be written outside ${dir}`)
+    await fs.mkdir(path.dirname(target), { recursive: true })
+    await fs.writeFile(target, data, { flag: 'wx' })
+  }
+}
+
 /**
  * Every spelling of the project root the files use: as given, as resolved,
  * and any other absolute path in front of `/.intutic/` in `files` that
@@ -234,6 +319,14 @@ async function filesUnder(root: string, dir: string): Promise<string[]> {
 async function isFile(p: string): Promise<boolean> {
   try {
     return (await fs.stat(p)).isFile()
+  } catch {
+    return false
+  }
+}
+
+async function isDir(p: string): Promise<boolean> {
+  try {
+    return (await fs.stat(p)).isDirectory()
   } catch {
     return false
   }

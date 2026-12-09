@@ -508,7 +508,8 @@ export class Gate {
       fs,
       plan,
       events,
-      { tool: toolName, decision, ruleId: note.ruleId, destructive: note.destructive, policyHit: policyHit || note.policyHit, key },
+      // The key is a hash of the tool and all of its input here, so it is also the digest of the whole call.
+      { tool: toolName, decision, ruleId: note.ruleId, destructive: note.destructive, policyHit: policyHit || note.policyHit, key, argsDigest: key },
       new Date().toISOString(),
     )
   }

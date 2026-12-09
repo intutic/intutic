@@ -194,6 +194,15 @@ describe('internal ids in the enterprise checkout', () => {
     expect(r.out).not.toContain('deploy.sh')
   })
 
+  it('scans a new file of a wholesale-mirrored tree before the public checkout has it', async () => {
+    const pub = join(base, 'public')
+    await put('apps/docs/guide/page.md', 'Clean.\n', pub)
+    await put('tools/cli/src/lib/new.ts', `// see ${id('LLD #', '')}\n`)
+    const r = await runGate(root, '--public', pub)
+    expect(r.status, r.out).toBe(1)
+    expect(r.out).toContain('tools/cli/src/lib/new.ts:1')
+  })
+
   it('refuses a --public path that does not exist', async () => {
     const r = await runGate(root, '--public', join(base, 'nope'))
     expect(r.status, r.out).toBe(2)

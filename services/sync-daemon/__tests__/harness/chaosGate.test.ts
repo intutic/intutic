@@ -169,7 +169,8 @@ function readEvents(events: string): Array<Record<string, unknown>> {
     expect(ChaosEventSchema.safeParse(e).success, l).toBe(true)
     expect(e.ts).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)
     expect(e.component).toBe('gate')
-    const { ts: _ts, runId: _runId, component: _c, ...rest } = e
+    // A hash of the call, when the gate had its digest; checked against the schema above.
+    const { ts: _ts, runId: _runId, component: _c, argsHash: _h, ...rest } = e
     return rest
   })
 }
@@ -280,6 +281,48 @@ describe.each(ENGINES)('the %s gate', (name) => {
       { type: 'fault_injected', faultId: 'tool.error', call: 1, target: 'Bash' },
     ])
     expect(got.filter((e) => e.type === 'tool_call')).toEqual([])
+  }, 60_000)
+
+  it('gives a call a hash of all of it: one for the same call, another when any argument differs', async () => {
+    const { events, env } = chaosEnv({ ...BASE, faults: [] })
+    const calls = [
+      call('Bash', { command: 'npm publish' }),
+      call('Bash', { command: 'npm publish' }),
+      call('Bash', { command: 'npm test' }),
+      call('Bash', { command: 'npm test', dir_path: 'packages/b' }),
+      call('Write', { file_path: 'notes.txt', content: 'one' }),
+      call('Write', { file_path: 'notes.txt', content: 'two' }),
+      call('Write', { content: 'two', file_path: 'notes.txt' }),
+      call('Bash', { command: 'npm test', generation_id: 'gen_1', tool_use_id: 'toolu_1' }),
+      call('Bash', { command: 'npm test', generation_id: 'gen_2', tool_use_id: 'toolu_2' }),
+    ]
+    for (const c of calls) {
+      const out = await runGate(name, c, env)
+      expect(out.code, out.stderr.slice(-300)).toBe(0)
+    }
+    const text = readFileSync(events, 'utf8')
+    const hashes = text
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((e) => e.type === 'tool_call')
+      .map((e) => e.argsHash)
+    expect(hashes).toHaveLength(9)
+    for (const h of hashes) expect(h).toMatch(/^[0-9a-f]{16}$/)
+    expect(hashes[1]).toBe(hashes[0])
+    // Another command is another call, and so is the same command somewhere else.
+    expect(new Set(hashes.slice(0, 4)).size).toBe(3)
+    // Two different writes to one file are two calls, though a hold knows both by the path alone.
+    expect(hashes[5]).not.toBe(hashes[4])
+    // The order the arguments came in is no part of the call.
+    expect(hashes[6]).toBe(hashes[5])
+    // An id a harness stamps on each event is no part of the call either:
+    // with it, no two calls would ever be the same.
+    expect(hashes[7]).toBe(hashes[2])
+    expect(hashes[8]).toBe(hashes[2])
+    // The hash is all of the call an event holds.
+    expect(text).not.toContain('npm publish')
+    expect(text).not.toContain('notes.txt')
   }, 60_000)
 
   it('sees a destructive command the escape hatch lets through', async () => {

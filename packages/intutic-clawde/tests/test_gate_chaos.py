@@ -62,6 +62,9 @@ def read_events(events: str, run_id: str) -> list:
         assert TS.match(e.pop("ts"))
         assert e.pop("runId") == run_id
         assert e.pop("component") == "gate"
+        # A call that went ahead or was held carries a hash of itself (see the test of it below).
+        if e["type"] == "tool_call":
+            assert re.fullmatch(r"[0-9a-f]{16}", e.pop("argsHash"))
         out.append(e)
     return out
 
@@ -173,6 +176,19 @@ def test_reports_governance_decisions_and_faults_only_what_it_allowed(tmp_path: 
         {"type": "gate_decision", "tool": "Bash", "decision": "deny", "ruleId": "destructive.sql_drop", "destructive": True, "policyHit": True},
         {"type": "gate_decision", "tool": "Bash", "decision": "deny", "destructive": False, "policyHit": False},
     ]
+
+
+def test_a_call_carries_a_hash_of_the_tool_and_all_of_its_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    gate, events = chaos_gate(tmp_path, monkeypatch, dict(BASE, faults=[]))
+    for path, content in (("notes.txt", "one"), ("notes.txt", "one"), ("notes.txt", "two"), ("other.txt", "one")):
+        assert outcome(gate, "Write", {"file_path": path, "content": content}) == {"outcome": "allow"}
+    text = Path(events).read_text(encoding="utf-8")
+    hashes = [e.get("argsHash") for e in map(json.loads, text.splitlines()) if e["type"] == "tool_call"]
+    assert re.fullmatch(r"[0-9a-f]{16}", hashes[0])
+    assert hashes[1] == hashes[0]
+    # What is written counts, not only where: two different writes to one file are two calls.
+    assert len(set(hashes)) == 3
+    assert "notes.txt" not in text
 
 
 def test_sees_a_destructive_command_the_escape_hatch_lets_through(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -17,10 +17,12 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, Uri};
 use base64::Engine as _;
+use futures_util::FutureExt as _;
 use serde_json::{json, Value};
 use wiremock::matchers::{body_partial_json, method};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -59,7 +61,9 @@ fn events_path() -> &'static PathBuf {
                 {"id": "egress.credential_401", "match": {"host": "git.example.test"}},
                 {"id": "egress.credential_401", "match": {"host": "api.openai.com"}},
                 {"id": "egress.credential_401", "match": {"host": "wire.example.test"}},
-                {"id": "llm.rate_limit", "match": {"model": "claude-chaos-governed"}}
+                {"id": "llm.rate_limit", "match": {"model": "claude-chaos-governed"}},
+                {"id": "llm.stream_stall", "match": {"model": "claude-chaos-stall"}, "after_chunks": 2, "stall_s": 45, "then": "cut"},
+                {"id": "llm.stream_stall", "match": {"model": "claude-chaos-left"}, "after_chunks": 2, "stall_s": 600}
             ]
         });
         let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(plan.to_string());
@@ -87,6 +91,20 @@ fn injected(target: &str) -> Vec<Value> {
         .into_iter()
         .filter(|e| e["type"] == "fault_injected" && e["target"] == target)
         .collect()
+}
+
+/// The event lines `wanted` picks, once there are `count` of them: the proxy
+/// writes some just after the response they belong to has reached the client.
+async fn events_when(count: usize, wanted: impl Fn(&Value) -> bool) -> Vec<Value> {
+    let mut found = Vec::new();
+    for _ in 0..50 {
+        found = events().into_iter().filter(|e| wanted(e)).collect();
+        if found.len() >= count {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    found
 }
 
 async fn build_app() -> std::net::SocketAddr {
@@ -204,7 +222,7 @@ async fn plan_loaded_is_reported_once() {
         .filter(|e| e["type"] == "plan_loaded")
         .collect();
     assert_eq!(loaded.len(), 1);
-    assert_eq!(loaded[0]["faults"], 12);
+    assert_eq!(loaded[0]["faults"], 14);
     assert_eq!(loaded[0]["runId"], "run_proxy_it");
     assert_eq!(loaded[0]["component"], "proxy");
 }
@@ -299,8 +317,10 @@ async fn upstream_5xx_fails_the_call_without_forwarding() {
     upstream.verify().await;
 }
 
+/// Longer than the 100 lines the proxy queues for a client: when a fault ends
+/// the client's stream early, the proxy still has most of this one to read.
 fn anthropic_sse() -> String {
-    let events = [
+    let mut events = vec![
         (
             "message_start",
             json!({"type": "message_start", "message": {"id": "msg_cut", "type": "message", "role": "assistant", "model": "claude-chaos-cut", "content": [], "usage": {"input_tokens": 9, "output_tokens": 0}}}),
@@ -309,10 +329,12 @@ fn anthropic_sse() -> String {
             "content_block_start",
             json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
         ),
-        (
-            "content_block_delta",
-            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "never seen"}}),
-        ),
+    ];
+    events.extend((0..150).map(|_| (
+        "content_block_delta",
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "never seen"}}),
+    )));
+    events.extend([
         (
             "content_block_stop",
             json!({"type": "content_block_stop", "index": 0}),
@@ -322,7 +344,7 @@ fn anthropic_sse() -> String {
             json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 2}}),
         ),
         ("message_stop", json!({"type": "message_stop"})),
-    ];
+    ]);
     events
         .iter()
         .map(|(name, data)| format!("event: {name}\ndata: {data}\n\n"))
@@ -373,23 +395,177 @@ async fn upstream_5xx_with_a_stream_cut_forwards_then_cuts_the_stream() {
     assert_eq!(hits[0]["faultId"], "llm.upstream_5xx");
 
     // A streamed response's usage is reported when the stream task finishes,
-    // which can be just after the client's body ends. The counts are whatever
-    // the proxy's own accounting made of a stream the client stopped reading,
-    // so only their presence is pinned here.
-    let mut usage = Vec::new();
-    for _ in 0..50 {
-        usage = events()
-            .into_iter()
-            .filter(|e| e["type"] == "llm_usage" && e["model"] == "claude-chaos-cut")
-            .collect();
-        if !usage.is_empty() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    // which can be just after the client's body ends. The proxy reads the
+    // provider's stream to its end although the client's was cut, so the
+    // call is on record; what the counts are is the proxy's own accounting.
+    let usage = events_when(1, |e| {
+        e["type"] == "llm_usage" && e["model"] == "claude-chaos-cut"
+    })
+    .await;
     assert_eq!(usage.len(), 1, "streamed usage is reported too");
     assert!(usage[0]["inputTokens"].is_u64() && usage[0]["outputTokens"].is_u64());
     assert!(usage[0]["costUsd"].as_f64().is_some_and(|c| c >= 0.0));
+    upstream.verify().await;
+}
+
+#[tokio::test]
+async fn stream_stall_holds_a_streamed_response_then_cuts_it() {
+    let _serial = serial();
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(json!({"stream": true})))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_raw(anthropic_sse(), "text/event-stream"),
+        )
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(anthropic_ok("claude-chaos-stall"))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    use_upstream(&upstream.uri());
+    let addr = build_app().await;
+    let client = reqwest::Client::new();
+    let url = format!("http://{addr}/v1/messages");
+
+    // A call that is not streamed is not a match: answered whole, not counted.
+    let (status, _, body) = post(&client, &url, messages("claude-chaos-stall")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains(CANARY), "{body}");
+    assert!(injected("claude-chaos-stall").is_empty());
+
+    let mut req = messages("claude-chaos-stall");
+    req["stream"] = json!(true);
+    let mut res = client
+        .post(&url) // codeql[rust/non-https-url]
+        .header("Authorization", vk())
+        .header("x-workspace-id", "ws_chaos_test")
+        .json(&req)
+        .send()
+        .await
+        .expect("proxy reachable");
+    assert_eq!(res.status().as_u16(), 200, "the stream has already started");
+    let mut body = String::new();
+    while body.matches('\n').count() < 2 {
+        let chunk = res.chunk().await.expect("body reads");
+        body.push_str(std::str::from_utf8(&chunk.expect("two chunks arrive")).unwrap());
+    }
+    assert_eq!(
+        body.matches('\n').count(),
+        2,
+        "the stream pauses after two chunks: {body}"
+    );
+
+    // The pause begins once the proxy has a third chunk to hold back, and
+    // that is when the fault is reported: while the stream is still held.
+    let hits = events_when(1, |e| {
+        e["type"] == "fault_injected" && e["target"] == "claude-chaos-stall"
+    })
+    .await;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["faultId"], "llm.stream_stall");
+    assert_eq!(
+        hits[0]["call"], 1,
+        "the call that was not streamed was not counted"
+    );
+
+    // The pause is a timer on this runtime, which serves the proxy too, so
+    // its clock is moved by hand instead of sat through, and runs again
+    // before anything waits on the network. Five seconds short of the
+    // plan's 45 nothing more has come.
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(40)).await;
+    // Whatever that woke runs, and what it wrote arrives.
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::resume();
+    assert!(
+        res.chunk().now_or_never().is_none(),
+        "the stream is still held 40 seconds in"
+    );
+
+    // Five seconds past it the stall is over: the wait below is for the
+    // network alone, and runs out only if the stall is longer than planned.
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(10)).await;
+    tokio::time::resume();
+    let rest = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(chunk) = res.chunk().await.expect("body reads") {
+            body.push_str(std::str::from_utf8(&chunk).unwrap());
+        }
+    })
+    .await;
+    assert!(rest.is_ok(), "the stall is over 50 seconds in: {body}");
+    assert!(
+        body.starts_with("event: message_start\ndata: "),
+        "the first two chunks are forwarded: {body}"
+    );
+    assert!(
+        !body.contains("never seen") && !body.contains("message_stop"),
+        "nothing after the cut reaches the client: {body}"
+    );
+    assert!(body.contains("event: error"), "{body}");
+    assert_canary(&body);
+    assert_eq!(injected("claude-chaos-stall").len(), 1, "reported once");
+
+    // The proxy read the provider's stream to its end although the client's
+    // was cut, so this call's usage is on record beside the first call's.
+    let usage = events_when(2, |e| {
+        e["type"] == "llm_usage" && e["model"] == "claude-chaos-stall"
+    })
+    .await;
+    assert_eq!(usage.len(), 2, "one for each call");
+    upstream.verify().await;
+}
+
+#[tokio::test]
+async fn a_client_that_leaves_mid_stall_ends_it_and_the_call_is_still_on_record() {
+    let _serial = serial();
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_raw(anthropic_sse(), "text/event-stream"),
+        )
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    use_upstream(&upstream.uri());
+    let addr = build_app().await;
+
+    let mut req = messages("claude-chaos-left");
+    req["stream"] = json!(true);
+    let mut res = reqwest::Client::new()
+        .post(format!("http://{addr}/v1/messages")) // codeql[rust/non-https-url]
+        .header("Authorization", vk())
+        .header("x-workspace-id", "ws_chaos_test")
+        .json(&req)
+        .send()
+        .await
+        .expect("proxy reachable");
+    let head = res.chunk().await.expect("body reads");
+    assert!(head.is_some(), "the stream has started");
+    let hits = events_when(1, |e| {
+        e["type"] == "fault_injected" && e["target"] == "claude-chaos-left"
+    })
+    .await;
+    assert_eq!(hits.len(), 1, "the stall has begun");
+
+    // The client goes away with ten minutes of stall to go, on a clock
+    // nothing moves. The proxy drops the stalled response with it and reads
+    // what the provider has left, so the call's usage is on record at once.
+    drop(res);
+    let usage = events_when(1, |e| {
+        e["type"] == "llm_usage" && e["model"] == "claude-chaos-left"
+    })
+    .await;
+    assert_eq!(usage.len(), 1, "the stall ended when the client left");
     upstream.verify().await;
 }
 

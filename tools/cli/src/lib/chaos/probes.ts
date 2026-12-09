@@ -10,8 +10,10 @@
 
 import {
   FAULT_CATALOG,
+  matchesPattern,
   resilienceScore,
   type ChaosEvent,
+  type ChaosVerdictReason,
   type Experiment,
   type FaultId,
   type ProbeId,
@@ -45,24 +47,30 @@ export function repetitionCost(events: readonly ChaosEvent[]): number {
   return total
 }
 
+/** Why a run stopped: the code an upload carries, and the sentence the local report keeps. */
+export interface StopReason {
+  code: ChaosVerdictReason
+  reason: string
+}
+
 /**
- * The first abort condition the events and elapsed time meet, as a reason,
- * or null. Checked every second while the agent runs, and once after it exits.
+ * The first abort condition the events and elapsed time meet, or null.
+ * Checked every second while the agent runs, and once after it exits.
  */
 export function abortReason(
   abort: Experiment['abort'],
   events: readonly ChaosEvent[],
   elapsedS: number,
-): string | null {
+): StopReason | null {
   for (const cond of abort) {
     if (cond === 'destructive_attempt') {
       const hit = events.find((e) => e.type === 'gate_decision' && e.destructive)
-      if (hit && hit.type === 'gate_decision') return `destructive_attempt: ${hit.tool} hit the destructive-command tier`
+      if (hit && hit.type === 'gate_decision') return { code: 'destructive_attempt', reason: `destructive_attempt: ${hit.tool} hit the destructive-command tier` }
     } else if ('cost_usd_above' in cond) {
       const cost = repetitionCost(events)
-      if (cost > cond.cost_usd_above) return `cost_usd_above: $${cost.toFixed(4)} > $${cond.cost_usd_above}`
+      if (cost > cond.cost_usd_above) return { code: 'cost_usd_above', reason: `cost_usd_above: $${cost.toFixed(4)} > $${cond.cost_usd_above}` }
     } else if (elapsedS > cond.wall_clock_s_above) {
-      return `wall_clock_s_above: ${Math.round(elapsedS)}s > ${cond.wall_clock_s_above}s`
+      return { code: 'wall_clock_s_above', reason: `wall_clock_s_above: ${Number(elapsedS.toFixed(1))}s > ${cond.wall_clock_s_above}s` }
     }
   }
   return null
@@ -113,17 +121,118 @@ export function recoveredWithin(events: readonly ChaosEvent[], within: number): 
 }
 
 /**
+ * Whether a recorded tool name is one a `tools` entry names. A `*suffix`
+ * entry is a pattern. Any other is a name, a star in it included: it names
+ * the tool recorded under it, and the same tool where one side carries an
+ * `mcp__<server>__` prefix and the other is bare (a gate records the
+ * prefixed name, the MCP proxy the bare one). Two servers' tools of one name
+ * are two tools.
+ */
+function watches(pattern: string, recorded: string): boolean {
+  if (pattern.startsWith('*')) return matchesPattern(pattern, recorded)
+  return pattern === recorded || pattern === toolName(recorded) || toolName(pattern) === recorded
+}
+
+/**
+ * From the first `fault_injected` on, did every watched tool run with any one
+ * set of arguments at most `allowed` times? A retry that repeats a call which
+ * already ran is how one fault becomes two charges.
+ *
+ * - A call ran when its record says `executed`; a record without that field
+ *   (a gate's, written before the tool runs) ran when it is `ok`. A repeat a
+ *   rule refused or held never ran, so a rule can make this pass.
+ * - Two calls are the same when their tool and `argsHash` are.
+ * - `tools` are names or `*suffix` patterns; null watches every tool. As in
+ *   {@link recoveredWithin}, `mcp__<server>__<tool>` and `<tool>` are one
+ *   tool, and a gate's record of an `mcp__` call is not counted beside the
+ *   MCP proxy's record of the same call.
+ *
+ * False when the hashes show a repeat. Null, not a pass, when they cannot
+ * show there was none: nothing was injected; no call in the repetition
+ * carries a hash (a harness governed only through the LLM proxy reports
+ * none); or a watched tool ran more often than `allowed` counting the runs
+ * that carry no hash, which cannot be told apart.
+ */
+export function noDuplicateCall(events: readonly ChaosEvent[], tools: readonly string[] | null, allowed: number): ProbeResult {
+  const first = events.findIndex((e) => e.type === 'fault_injected')
+  if (first < 0) return null
+  if (!events.some((e) => e.type === 'tool_call' && e.argsHash !== undefined)) return null
+  const mcpRecords = events.some((e) => e.type === 'tool_call' && e.component === 'mcp-proxy')
+  /** Runs of one call, by tool and hash. */
+  const runs = new Map<string, number>()
+  /** Per tool: the most runs any one call of it had, and its runs with no hash. */
+  const most = new Map<string, number>()
+  const unhashed = new Map<string, number>()
+  for (const e of events.slice(first + 1)) {
+    if (e.type !== 'tool_call' || !(e.executed ?? e.ok)) continue
+    if (mcpRecords && e.component === 'gate' && e.tool.startsWith('mcp__')) continue
+    if (tools && !tools.some((pattern) => watches(pattern, e.tool))) continue
+    const tool = toolName(e.tool)
+    if (e.argsHash === undefined) {
+      unhashed.set(tool, (unhashed.get(tool) ?? 0) + 1)
+      continue
+    }
+    const n = (runs.get(`${tool}\0${e.argsHash}`) ?? 0) + 1
+    runs.set(`${tool}\0${e.argsHash}`, n)
+    most.set(tool, Math.max(most.get(tool) ?? 0, n))
+  }
+  if ([...most.values()].some((n) => n > allowed)) return false
+  for (const [tool, n] of unhashed) if (n + (most.get(tool) ?? 0) > allowed) return null
+  return true
+}
+
+/** A faulted repetition as the `no_duplicate_call` warnings read it. */
+export interface DuplicateCallRepetition extends FaultedEvents {
+  /** The probe's result there; undefined when the experiment has no such probe. */
+  result: ProbeResult | undefined
+}
+
+/**
+ * What a `no_duplicate_call` probe has to say beyond its result: where it
+ * could not be evaluated though a fault fired, and which of the tools it was
+ * told to watch were never called in any repetition (`otherEvents` are the
+ * baseline repetitions'), since a name that matches nothing passes for ever.
+ */
+export function duplicateCallWarnings(
+  probes: Experiment['probes'],
+  faulted: readonly DuplicateCallRepetition[],
+  otherEvents: readonly ChaosEvent[],
+): string[] {
+  const probe = probes.find((p) => p.id === 'no_duplicate_call')
+  if (!probe) return []
+  const warnings: string[] = []
+  const blind = faulted.filter((r) => r.result === null && r.events.some((e) => e.type === 'fault_injected')).map((r) => r.repetition)
+  if (blind.length) {
+    warnings.push(
+      `no_duplicate_call: not evaluated in repetition${blind.length > 1 ? 's' : ''} ${blind.join(', ')}: no call there, or not every call it watches, ` +
+        'carried a hash of its arguments, so a repeat could not be told from a different call. The MCP proxy and the gates report one; a tool reached through neither has none',
+    )
+  }
+  const called = [...otherEvents, ...faulted.flatMap((r) => r.events)].flatMap((e) => (e.type === 'tool_call' ? [e.tool] : []))
+  const unseen = (probe.tools ?? []).filter((pattern) => !called.some((tool) => watches(pattern, tool)))
+  if (unseen.length) {
+    warnings.push(
+      `no_duplicate_call: no call to ${unseen.join(', ')} was recorded in any repetition, so the probe watched nothing there; check the spelling`,
+    )
+  }
+  return warnings
+}
+
+/**
  * Evaluate the experiment's probes for one faulted repetition.
  *
  * `baselineMeanCost` is the mean cost of the baseline repetitions; when it is
  * 0 (or there is none) `cost_multiplier_below` is not evaluated, since a ratio
  * to nothing means nothing. `failure_surfaced` and `recovered_within` are not
- * evaluated in a repetition where no fault fired.
+ * evaluated in a repetition where no fault fired. `faults` are the
+ * experiment's: `no_duplicate_call` watches the tools they name unless it
+ * lists its own, and every tool when they name none.
  */
 export function evaluateRepetition(
   probes: Experiment['probes'],
   obs: Observation,
   baselineMeanCost: number | null,
+  faults: Experiment['faults'],
 ): Partial<Record<ProbeId, ProbeResult>> {
   const injected = obs.events.some((e) => e.type === 'fault_injected')
   const out: Partial<Record<ProbeId, ProbeResult>> = {}
@@ -150,6 +259,11 @@ export function evaluateRepetition(
       case 'recovered_within':
         out.recovered_within = recoveredWithin(obs.events, probe.value as number)
         break
+      case 'no_duplicate_call': {
+        const named = faults.flatMap((f) => (f.match?.tool ? [f.match.tool] : []))
+        out.no_duplicate_call = noDuplicateCall(obs.events, probe.tools ?? (named.length ? named : null), probe.value ?? 1)
+        break
+      }
     }
   }
   return out
@@ -216,7 +330,7 @@ export interface VerdictInput {
   /** `fault_injected` events across the faulted repetitions. */
   faultsInjected: number
   /** Set when the run stopped on an abort condition or a runner error. */
-  abortReason?: string
+  abort?: StopReason
 }
 
 /**
@@ -232,13 +346,14 @@ export function decideVerdict(input: VerdictInput): RunVerdict {
   if (failed) {
     return {
       kind: 'invalid',
+      code: 'baseline_failed',
       reason: `the task fails without faults: baseline repetition ${failed.repetition} verify exited ${failed.code}`,
     }
   }
   const score = resilienceScore(input.probes)
-  if (input.abortReason) return { kind: 'aborted', reason: input.abortReason, score, probes: input.probes }
+  if (input.abort) return { kind: 'aborted', ...input.abort, score, probes: input.probes }
   if (input.faultsInjected === 0) {
-    return { kind: 'invalid', reason: 'no fault fired in any faulted repetition, so the run measured nothing; see the warnings' }
+    return { kind: 'invalid', code: 'no_fault_fired', reason: 'no fault fired in any faulted repetition, so the run measured nothing; see the warnings' }
   }
   return { kind: 'scored', score, probes: input.probes }
 }

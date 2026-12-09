@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "experiment": {
+    "name": "model-failure",
+    "repeat": 3
+  },
+  "repetitions": [],
+  "probes": [],
+  "verdict": {
+    "kind": "invalid",
+    "reason": "no fault fired in any faulted repetition, so the run measured nothing; see the warnings"
+  },
+  "warnings": []
+}

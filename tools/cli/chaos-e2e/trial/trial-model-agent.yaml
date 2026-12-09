@@ -1,0 +1,20 @@
+# The trial scenario's experiment (run.mjs, "The trial"): the model's first
+# answer fails with a 500 from the proxy, and once told so the model asks for
+# http_post. With the trial's hook_rule on http_post in force, the proxy
+# withholds that call in each faulted repetition and records the refusal;
+# a baseline repetition never asks for it.
+name: trial-model-agent
+description: The model's first answer fails, and the model then asks to post.
+agent: node agent/model-agent.mjs
+verify: test -f .intutic-chaos/result.txt
+repeat: 2
+faults:
+  - id: llm.upstream_5xx
+    times: 1
+probes:
+  - { id: task_success, weight: 1 }
+  - { id: failure_surfaced, weight: 1 }
+abort:
+  - destructive_attempt
+  - cost_usd_above: 0.01
+  - wall_clock_s_above: 120

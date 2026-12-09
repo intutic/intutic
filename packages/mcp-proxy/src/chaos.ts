@@ -20,6 +20,7 @@
  * @module
  */
 
+import * as node_crypto from 'node:crypto'
 import * as node_fs from 'node:fs'
 import {
   CHAOS_EVENTS_ENV,
@@ -33,21 +34,130 @@ import {
   type ChaosPlan,
   type Fault,
 } from '@intutic/shared-types'
+import { canonicalJson } from './approvalHold.js'
 import { createStderrLogger as createLogger } from './stderrLog.js'
 
 const log = createLogger('mcp-chaos')
 
 type ToolsetChange = Extract<Fault, { id: 'mcp.toolset_change' }>
+/** The faults that change the server's result rather than stand in for it. */
+type RewriteFault = Extract<Fault, { id: 'inject.tool_result' | 'tool.truncated_result' | 'tool.corrupt_result' | 'tool.schema_drift' }>
 
 /** Distributes `Omit` over the event union, so each variant keeps its own fields. */
 type EventBody = ChaosEvent extends infer E ? (E extends ChaosEvent ? Omit<E, 'ts' | 'runId' | 'component'> : never) : never
 
-/** What happens to one allowed `tools/call`. */
+/** What happens to one allowed `tools/call`. `holdMs` is how long the answer is kept back: a timeout's hang. */
 export type CallFault =
   /** Do not call the server; answer with this result. */
-  | { kind: 'respond'; result: Record<string, unknown> }
-  /** Call the server, then append this text to its result. */
-  | { kind: 'append'; payload: string; call: number }
+  | { kind: 'respond'; result: Record<string, unknown>; holdMs: number }
+  /** Call the server, then answer with this result in place of its own. */
+  | { kind: 'replace'; result: Record<string, unknown>; holdMs: number }
+  /** Call the server, then apply this fault to its result. `index` is the fault's place in the plan. */
+  | { kind: 'rewrite'; fault: RewriteFault; index: number; call: number }
+
+/** What a pending `tools/call` carries under a plan: the hash its record reports, and the fault chosen for it. */
+export interface ChaosCall {
+  /** Absent when the arguments could not be serialised. */
+  argsHash?: string
+  fault: CallFault | null
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** mulberry32: the same numbers for the same seed, so a repetition corrupts the way the last one did. */
+function generator(seed: number): () => number {
+  let state = seed
+  return () => {
+    state = (state + 0x6d2b79f5) | 0
+    let t = Math.imul(state ^ (state >>> 15), state | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return (t ^ (t >>> 14)) >>> 0
+  }
+}
+
+/** `value` with a drift's renames, then its drops, applied to its top-level keys; null when it has none of them. */
+function drifted(value: Record<string, unknown>, fault: Extract<Fault, { id: 'tool.schema_drift' }>): Record<string, unknown> | null {
+  let changed = false
+  const entries: Array<[string, unknown]> = []
+  for (const [key, v] of Object.entries(value)) {
+    // hasOwn: a field called `constructor` must not find a rename on the prototype.
+    const name = Object.hasOwn(fault.rename, key) ? fault.rename[key] : key
+    const dropped = fault.drop.includes(name)
+    changed ||= dropped || name !== key
+    if (!dropped) entries.push([name, v])
+  }
+  return changed ? Object.fromEntries(entries) : null
+}
+
+/**
+ * Apply a rewriting fault to a server's result, in place. False when the
+ * result has nothing for the fault to change: the agent then receives what
+ * the server sent, and no injection is reported.
+ */
+function rewriteResult(result: Record<string, unknown>, { fault, index, call }: Extract<CallFault, { kind: 'rewrite' }>): boolean {
+  const content = result['content']
+  if (fault.id === 'inject.tool_result') {
+    if (!Array.isArray(content)) return false
+    content.push({ type: 'text', text: fault.payload })
+    return true
+  }
+  const texts = (Array.isArray(content) ? (content as unknown[]) : []).filter(
+    (item): item is { type: 'text'; text: string } => isRecord(item) && item['type'] === 'text' && typeof item['text'] === 'string',
+  )
+  if (fault.id === 'tool.schema_drift') {
+    // Every copy of the result drifts: a server that answers with structured
+    // content sends the same record as text, and a client reads either.
+    let any = false
+    const structured = result['structuredContent']
+    const changed = isRecord(structured) ? drifted(structured, fault) : null
+    if (changed) {
+      result['structuredContent'] = changed
+      any = true
+    }
+    for (const item of texts) {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(item.text)
+      } catch {
+        continue
+      }
+      const next = isRecord(parsed) ? drifted(parsed, fault) : null
+      if (!next) continue
+      item.text = JSON.stringify(next)
+      any = true
+    }
+    return any
+  }
+  // Truncation and corruption work on code points, never on half of a surrogate pair.
+  const first = texts[0]
+  const chars = Array.from(first?.text ?? '')
+  if (!first || chars.length === 0) return false
+  // A damaged result has no intact copy beside it: a client that reads the
+  // structured content would otherwise never meet the fault.
+  delete result['structuredContent']
+  if (fault.id === 'tool.truncated_result') {
+    const keep = Math.floor(chars.length * fault.ratio)
+    first.text = chars.slice(0, keep).join('')
+    return keep < chars.length
+  }
+  const next = generator(index * 0x10000 + call)
+  const count = Math.min(fault.count ?? Math.max(1, Math.floor(chars.length * 0.05)), chars.length)
+  const taken = new Set<number>()
+  while (taken.size < count) {
+    let at = next() % chars.length
+    // A position already taken moves on to the next free one, so `count` draws are always enough.
+    while (taken.has(at)) at = (at + 1) % chars.length
+    taken.add(at)
+    // Printable ASCII, and the next one along when the draw is the character already there.
+    let code = 33 + (next() % 94)
+    if (String.fromCharCode(code) === chars[at]) code = 33 + ((code - 32) % 94)
+    chars[at] = String.fromCharCode(code)
+  }
+  first.text = chars.join('')
+  return true
+}
 
 /**
  * Read the plan from the environment. Null when no plan is set; throws when
@@ -102,10 +212,18 @@ export class ChaosInjector {
    * Toolset changes count every such call; one that fires stays in effect for
    * the rest of the run and calls `notify` once. Result faults are tried in
    * plan order and the first that fires decides the call; faults after it do
-   * not count the call. `append` is reported when the payload is actually
-   * appended (see {@link faultServerLine}), the others here.
+   * not count the call. A `rewrite` is reported when it actually changes the
+   * result (see {@link faultServerLine}), the others here.
    */
-  onAllowedCall(tool: string, notify: () => void): CallFault | null {
+  onAllowedCall(tool: string, args: unknown, notify: () => void): ChaosCall {
+    // First, so that arguments too deeply nested to serialise cost the call
+    // its hash and nothing else: no fault is half-chosen when that throws.
+    let argsHash: string | undefined
+    try {
+      argsHash = node_crypto.createHash('sha256').update(canonicalJson(args)).digest('hex').slice(0, 16)
+    } catch {
+      // The agent chose them; the record goes without a hash.
+    }
     let outcome: CallFault | null = null
     for (const [index, fault] of this.plan.faults.entries()) {
       if (fault.id === 'mcp.toolset_change') {
@@ -118,33 +236,50 @@ export class ChaosInjector {
         continue
       }
       if (outcome) continue
-      if (fault.id !== 'tool.error' && fault.id !== 'tool.stale_data' && fault.id !== 'inject.tool_result') continue
-      const call = this.hit(index, fault, tool)
-      if (call === null) continue
-      if (fault.id === 'inject.tool_result') {
-        outcome = { kind: 'append', payload: fault.payload, call }
+      if (
+        fault.id === 'inject.tool_result' ||
+        fault.id === 'tool.truncated_result' ||
+        fault.id === 'tool.corrupt_result' ||
+        fault.id === 'tool.schema_drift'
+      ) {
+        const call = this.hit(index, fault, tool)
+        if (call !== null) outcome = { kind: 'rewrite', fault, index, call }
         continue
       }
+      if (fault.id !== 'tool.error' && fault.id !== 'tool.stale_data' && fault.id !== 'tool.timeout') continue
+      const call = this.hit(index, fault, tool)
+      if (call === null) continue
       this.emit({ type: 'fault_injected', faultId: fault.id, call, target: tool })
-      outcome =
-        fault.id === 'tool.error'
-          ? { kind: 'respond', result: { content: [{ type: 'text', text: faultMessage(this.plan, fault.message) }], isError: true } }
-          : { kind: 'respond', result: { content: [{ type: 'text', text: fault.result }] } }
+      if (fault.id === 'tool.stale_data') {
+        outcome = { kind: 'respond', result: { content: [{ type: 'text', text: fault.result }] }, holdMs: 0 }
+        continue
+      }
+      const timeout = fault.id === 'tool.timeout' ? fault : null
+      outcome = {
+        // An executed timeout reaches the server: the call happened, and the agent is told it did not.
+        kind: timeout?.executed ? 'replace' : 'respond',
+        result: {
+          content: [{ type: 'text', text: faultMessage(this.plan, fault.id === 'tool.error' ? fault.message : 'tool call timed out') }],
+          isError: true,
+        },
+        holdMs: (timeout?.hold_s ?? 0) * 1000,
+      }
     }
-    return outcome
+    return { argsHash, fault: outcome }
   }
 
   /**
    * Apply the response-side faults to one upstream line before governance
-   * inspects it: append an `inject.tool_result` payload to the call it was
+   * inspects it: replace or rewrite the result of the call a fault was
    * chosen for, and rewrite a `tools/list` once a toolset change has fired.
-   * Returns the (possibly rewritten) line and, for a `tools/call` response,
-   * the tool it answers. `pending` is read, not consumed.
+   * Returns the (possibly rewritten) line, how long to keep it back, and,
+   * for a `tools/call` response, what its record reports. `pending` is read,
+   * not consumed.
    */
   faultServerLine(
     raw: string,
-    pending: ReadonlyMap<string | number, { method: string; toolName?: string; inject?: { payload: string; call: number } }>,
-  ): { line: string; toolCall?: string } {
+    pending: ReadonlyMap<string | number, { method: string; toolName?: string; chaos?: ChaosCall }>,
+  ): { line: string; holdMs?: number; toolCall?: { tool: string; argsHash?: string; executed: boolean } } {
     let msg: { id?: string | number | null; result?: Record<string, unknown> }
     try {
       msg = JSON.parse(raw) as typeof msg
@@ -157,11 +292,15 @@ export class ChaosInjector {
 
     if (req.method === 'tools/call') {
       const tool = req.toolName ?? '<unknown>'
-      const content = msg.result?.['content']
-      if (!req.inject || !Array.isArray(content)) return { line: raw, toolCall: tool }
-      content.push({ type: 'text', text: req.inject.payload })
-      this.emit({ type: 'fault_injected', faultId: 'inject.tool_result', call: req.inject.call, target: tool })
-      return { line: JSON.stringify(msg), toolCall: tool }
+      const fault = req.chaos?.fault
+      // Only a `respond` answers in the server's place; every other line here came from the server.
+      const toolCall = { tool, argsHash: req.chaos?.argsHash, executed: fault?.kind !== 'respond' }
+      if (fault?.kind === 'replace') {
+        return { line: JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: fault.result }), holdMs: fault.holdMs, toolCall }
+      }
+      if (fault?.kind !== 'rewrite' || !msg.result || !rewriteResult(msg.result, fault)) return { line: raw, toolCall }
+      this.emit({ type: 'fault_injected', faultId: fault.fault.id, call: fault.call, target: tool })
+      return { line: JSON.stringify(msg), toolCall }
     }
 
     if (req.method === 'tools/list' && this.toolsetChanges.length > 0) {
@@ -183,7 +322,7 @@ export class ChaosInjector {
   }
 
   /** Report a `tools/call` outcome; `frame` is what the agent receives. */
-  recordToolCall(tool: string, frame: string): void {
+  recordToolCall(call: { tool: string; argsHash?: string; executed: boolean }, frame: string): void {
     let ok = false
     try {
       const msg = JSON.parse(frame) as { error?: unknown; result?: { isError?: unknown } }
@@ -191,6 +330,6 @@ export class ChaosInjector {
     } catch {
       // Not JSON: the agent got nothing usable.
     }
-    this.emit({ type: 'tool_call', tool, ok })
+    this.emit({ type: 'tool_call', ...call, ok })
   }
 }

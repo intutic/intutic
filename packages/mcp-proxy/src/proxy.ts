@@ -67,7 +67,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
 import { watchWasmDir, type WasmDirWatcher } from './wasm/watch.js'
-import type { ChaosInjector } from './chaos.js'
+import type { ChaosCall, ChaosInjector } from './chaos.js'
 
 const log = createLogger('mcp-governance-proxy')
 
@@ -180,8 +180,8 @@ function writeFrame(frame: unknown): void {
 export interface PendingRequest {
   method: 'tools/call' | 'tools/list' | 'resources/read'
   toolName?: string
-  /** A chaos `inject.tool_result` chosen for this call: appended to the server's result (chaos.ts). */
-  inject?: { payload: string; call: number }
+  /** Under a chaos plan: the call's argument hash and the fault chosen for it, until its result is recorded (chaos.ts). */
+  chaos?: ChaosCall
 }
 
 /** What `handleHarnessLine` needs to inject faults when a chaos plan is loaded (chaos.ts). */
@@ -578,15 +578,18 @@ export function handleHarnessLine(
         // considered only here, after governance allowed the call, and
         // their results go back through the response path like a real one.
         if (chaos && decision.action === 'allow' && msg.id !== null && msg.id !== undefined) {
-          const fault = chaos.injector.onAllowedCall(toolName, () =>
+          const call = chaos.injector.onAllowedCall(toolName, toolInput, () =>
             writeFrame({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }),
           )
+          pending.set(msg.id, { method: 'tools/call', toolName, chaos: call })
+          const fault = call.fault
           if (fault?.kind === 'respond') {
-            chaos.respond(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: fault.result }))
+            const answer = (): void => chaos.respond(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: fault.result }))
+            // A timeout's hold. Not referenced: it must not keep the process
+            // alive once the harness has gone.
+            if (fault.holdMs > 0) setTimeout(answer, fault.holdMs).unref()
+            else answer()
             return
-          }
-          if (fault?.kind === 'append') {
-            pending.set(msg.id, { method: 'tools/call', toolName, inject: { payload: fault.payload, call: fault.call } })
           }
         }
         forward(line)
@@ -976,18 +979,20 @@ export class McpGovernanceProxy {
     rawLine: string,
     pending: Map<string | number, PendingRequest>,
   ): Promise<void> {
+    // A chaos plan's response-side faults rewrite the upstream line first,
+    // so every check below inspects the faulted response. An executed
+    // timeout keeps it back before anything reads the policy, as a server
+    // answering late would; the timer is not referenced, so a hold never
+    // keeps the process alive once the harness has gone.
+    const faulted = this.chaos?.faultServerLine(rawLine, pending)
+    if (faulted) {
+      rawLine = faulted.line
+      if (faulted.holdMs) await new Promise<void>((resolve) => { setTimeout(resolve, faulted.holdMs).unref() })
+    }
     const injectionAction = this.policy.getInjectionAction() ?? this.config.mcpInjectionAction
     // Results are redacted with the workspace's PII detector actions too —
     // a resources/read answer can arrive before any tools/call set them.
     setWorkspacePii(this.policy.getPiiDetectors())
-    // A chaos plan's response-side faults rewrite the upstream line first,
-    // so every check below inspects the faulted response.
-    let chaosToolCall: string | undefined
-    if (this.chaos) {
-      const faulted = this.chaos.faultServerLine(rawLine, pending)
-      rawLine = faulted.line
-      chaosToolCall = faulted.toolCall
-    }
     const outcome = processServerLine(
       rawLine,
       pending,
@@ -1030,7 +1035,7 @@ export class McpGovernanceProxy {
         }
       }
     }
-    if (chaosToolCall !== undefined) this.chaos?.recordToolCall(chaosToolCall, outcome.line)
+    if (faulted?.toolCall) this.chaos?.recordToolCall(faulted.toolCall, outcome.line)
     if (outcome.redactedTool) {
       log.warn(
         {

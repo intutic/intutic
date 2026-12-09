@@ -416,7 +416,7 @@ describe('reversibility lanes', () => {
 describe('requires_before: action:run_tests[ok] at every gate', () => {
   it('registers the refusal codes the gates use', () => {
     for (const code of ['PREREQUISITE_UNMET', 'OUT_OF_SCOPE', 'COMMAND_NOT_ALLOWED', 'PLAN_NOT_APPROVED', 'OFF_PLAN']) expect(HOOK_REFUSAL_CODES).toContain(code)
-    expect(GATE_VERSION).toBe(24)
+    expect(GATE_VERSION).toBe(25)
   })
 
   for (const g of ALL) {

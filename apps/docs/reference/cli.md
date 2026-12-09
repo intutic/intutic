@@ -4736,6 +4736,8 @@ Run a chaos experiment: the agent with a known fault injected, in the sandbox, s
 
 ```bash
 intutic chaos run <file> [--sandbox-image <image>] [--out <report.json>] [--keep]
+                         [--junit <file>] [--markdown <file>] [--html <file>] [--yes]
+                         [--upload] [--check] [--workspace-policy]
 ```
 
 **Arguments:**
@@ -4751,8 +4753,157 @@ intutic chaos run <file> [--sandbox-image <image>] [--out <report.json>] [--keep
 | `--sandbox-image <image>` | Sandbox image; must contain the agent. Overrides the experiment's `sandbox_image`. Default: the [`intutic exec --sandbox`](#intutic-exec) image. For a Node agent, extend `intutic/sandbox:<CLI version>-node` ([Bring your agent](/guide/chaos-engineering#bring-your-agent)). |
 | `--out <report.json>` | Where to write the JSON report. Default: `intutic-chaos/report-<name>-<timestamp>.json` under the OS temp directory. The path is printed. |
 | `--keep` | Keep each repetition's git worktree instead of removing it. |
+| `--junit <file>` | Also write the result as JUnit XML: one test case per probe, failed when the probe did not pass every faulted repetition, skipped when it was not evaluated. An invalid or aborted run adds an erroring `verdict` case. An uploaded run adds a `gate` case with the workspace's check; a failed check fails it only under `--check`. |
+| `--markdown <file>` | Also write a Markdown summary (verdict, score, probes, warnings), for a pull request or a CI job summary. |
+| `--html <file>` | Also write one self-contained HTML report with every repetition's events, each baseline beside its faulted run. No script, nothing loaded. |
+| `--yes` | Do not ask before running. Without a terminal nothing is asked. |
+| `--upload` | After the JSON report is written, send a summary of the run (names and counts, no agent output) to the workspace this machine is logged in to, and print the workspace's check of the experiment's `gate` and the comparison with the previous run: the latest earlier scored run of the same experiment and project. The same as `INTUTIC_CHAOS_UPLOAD=1`. A failed upload is a warning and does not change the exit code. |
+| `--check` | Upload, and exit 3 when the workspace's check fails, or 1 when the upload or the check cannot complete (for example when this machine is not logged in). |
+| `--workspace-policy` | Enforce the workspace's policy in every repetition: the rule files the workspace serves its proxies are fetched once, before the run, and written beside the local ones (the project's `.intutic/sops`, or `INTUTIC_SOPS_DIR`) into a rules directory each repetition's proxy reads, outside the sandbox. Refusals and limits only add; allowlists such as `scope_paths` are unioned with the local ones, as in production. The run does not start, and exits 1 with the reason, when they cannot be fetched, this machine is not logged in, or the workspace serves an org-scoped rule (a local file is read at workspace scope, where its allowlists would widen what the agent may do). The files are fetched before the pre-flight summary; an org-scoped rule is refused after the "Run it?" question, before anything runs. The key needs `sops:read`. |
+
+Prints a [pre-flight summary](/guide/chaos-engineering#how-a-run-works) first: each fault in plain words, the repetitions, the worst-case spend, the sandbox image and the gates it found. At a terminal it asks before running, and exits 1 if you decline. The three report files are written after the run whatever the verdict; one that cannot be written is reported and does not change the exit code ([In CI](/guide/chaos-engineering#in-ci)).
 
 Refuses to start when a tracked file has uncommitted changes (each repetition is a fresh worktree of `HEAD`; untracked files do not refuse a run) or without an available sandbox backend; it never runs the agent on the host. Runs `repeat` baseline repetitions, then `repeat` faulted ones, each behind a dedicated proxy on a free port. Each worktree gets the project's generated gates, its Claude Code, Codex and Cursor project hook settings and the policy snapshot, with the project's path rewritten to `/work`; the output names what was carried in and warns when the project has no gates ([Bring your agent](/guide/chaos-engineering#bring-your-agent)). Exits 0 when the run is scored, 1 when it was aborted or refused to start (or the file is invalid), 2 when the run is invalid (the baseline failed `verify`).
+
+With `--upload` (or `INTUTIC_CHAOS_UPLOAD=1`), runs are grouped under a project: `INTUTIC_CHAOS_PROJECT`, or the name of the git root's folder when it is not set. The workspace's answer (the run id, the check and the previous run's id) is written into the JSON report as its `upload` block, and the JUnit, Markdown and HTML reports show the check. Without `--check` the exit codes above stand. With `--check`, the run exits 3 when the check failed, printing each reason, and 1 when the upload or the check could not complete.
+
+---
+
+## `intutic chaos history` <Badge type="warning" text="Self-serve+" />
+
+List this project's uploaded runs, newest first, from the workspace this machine is logged in to: id, experiment, branch, commit, verdict, score, check, cost and start time.
+
+```bash
+intutic chaos history [--experiment <name>] [--limit <n>]
+```
+
+**Options:**
+
+| Option | Description |
+|--------|-------------|
+| `--experiment <name>` | Only the runs of this experiment. |
+| `--limit <n>` | At most this many runs, from 1 to 100. Default: 50. |
+
+The project is `INTUTIC_CHAOS_PROJECT`, or the name of the git root's folder when it is not set. Exits 1 when this machine is not logged in, the workspace refuses, or `--limit` is out of range.
+
+---
+
+## `intutic chaos compare` <Badge type="warning" text="Self-serve+" />
+
+Print two uploaded runs side by side: score, cost and each probe's pass count, with the differences the workspace worked out.
+
+```bash
+intutic chaos compare <run> [with] [--force]
+```
+
+| Argument | Description |
+|----------|-------------|
+| `run` | A run id, as `chaos history` lists it |
+| `with` | The run to compare it with, or `previous` for the latest earlier scored run of the same experiment and project. Default: `previous` |
+
+**Options:**
+
+| Option | Description |
+|--------|-------------|
+| `--force` | Compare runs of two different experiments. The output starts with a warning. |
+
+The `with` run is printed first and `run` second; each difference is `run` minus `with`. Without `--force`, runs of two different experiments are refused. Exits 1 when a run is not found, `run` has no earlier scored run to compare with, the runs are of two different experiments and `--force` was not given, or this machine is not logged in.
+
+---
+
+## `intutic chaos suggest` <Badge type="warning" text="Self-serve+" />
+
+List the workspace's suggestions for an uploaded run: for each, its id, kind (a rule, guidance, or an agent change), title, the evidence it was read from, the effect it expects and any side effect. An agent change is a note for a person: no rule can help there, and it cannot be trialled or applied.
+
+```bash
+intutic chaos suggest <run>
+```
+
+| Argument | Description |
+|----------|-------------|
+| `run` | A run id, as `chaos history` lists it |
+
+The suggestions are the workspace's; the CLI prints them. The key needs `chaos:read`. Exits 1 when the run is not found, this machine is not logged in, or the workspace's plan does not include chaos runs.
+
+---
+
+## `intutic chaos trial` <Badge type="warning" text="Self-serve+" />
+
+Try a suggestion in the sandbox. The run with the suggestion's rule (or guidance) in force is compared by the workspace with a run of the same experiment without it, and the workspace's verdict is printed with its counts: verified, not verified or inconclusive.
+
+```bash
+intutic chaos trial <run> <suggestion> [experiment] [--sandbox-image <image>] [--yes] [--workspace-policy]
+```
+
+| Argument | Description |
+|----------|-------------|
+| `run` | The run the suggestion was made for |
+| `suggestion` | A suggestion id, as `chaos suggest` lists it |
+| `experiment` | The experiment file the run was made from. The trial refuses without it, and refuses a file whose experiment hash is not the run's |
+
+**Options:**
+
+| Option | Description |
+|--------|-------------|
+| `--sandbox-image <image>` | Sandbox image; overrides the experiment's `sandbox_image`. |
+| `--yes` | Do not ask before running. Nothing is asked without a terminal. |
+| `--workspace-policy` | Enforce the workspace's served rule files in every repetition, as `chaos run --workspace-policy` does. |
+
+The "before" run is `run` itself when it was made at this commit with this CLI version, scored and without a suggestion in force; else such a run the workspace lists; else the trial runs and uploads one first. The "after" run is a scored one the workspace lists for this commit and CLI version, made with this suggestion in force and listing exactly its rule ids; else the trial runs and uploads one. An aborted or invalid "after" run is never reused, so running the trial again makes a new one. With `--workspace-policy` no stored run is reused: both are made fresh, under the same policy. The pre-flight summary says which runs are reused, and the worst-case spend: one run's cost ceiling for each run still to make, so two, one or none. The suggestion is rendered and checked before you are asked, so one that cannot be put on trial, or a served org-scoped rule under `--workspace-policy`, stops before anything runs. When both runs are reused, nothing runs, but the trial still asks before it asks the workspace for its verdict. The rule is in force only in each repetition's proxy, never in the project. Every run the trial makes is uploaded; a reused run is not uploaded again. When the workspace gives no verdict after the runs were uploaded, the message names both run ids, and running the same trial again reuses both runs when both were scored, except under `--workspace-policy`. The verdict is computed from what was uploaded, so it is evidence for a reviewer, not proof ([Trying a suggestion](/guide/chaos-engineering#trying-a-suggestion)). The key needs `chaos:write`.
+
+Exits 0 when the workspace verified the suggestion, 3 for any other verdict, and 1 when there is no verdict: the run or the suggestion is not found, `run` was made under a trial rule (so it cannot be a "before" run), the suggestion is an agent change or cannot be put on trial, the experiment file differs, a run could not start or be uploaded, the "before" run was not scored, the workspace refused the trial (its reason is printed), you declined, this machine is not logged in, or the plan does not include chaos runs.
+
+---
+
+## `intutic chaos apply` <Badge type="warning" text="Self-serve+" />
+
+Write a suggestion into this project as one rule file, `.intutic/sops/chaos-<experiment>-<suggestion>.md` under the git root, for you to review and commit like any rule.
+
+```bash
+intutic chaos apply <run> <suggestion>
+```
+
+| Argument | Description |
+|----------|-------------|
+| `run` | The run the suggestion was made for |
+| `suggestion` | A suggestion id, as `chaos suggest` lists it |
+
+The file holds the rule or guidance the trial puts in force (a rule's file says "Applied from chaos suggestion" and its id), with a comment on the line right after the front matter naming the experiment, run, suggestion and probe. An existing file is replaced only when that comment names the same suggestion, so a file you wrote, or one for another suggestion, is never replaced; a `max_calls` limit higher than the one in the file it would replace is refused. It refuses an agent change, which is text for a person. It refuses when the rules in force come from a parent folder's `.intutic/sops`, or from an `INTUTIC_SOPS_DIR` other than the project's `.intutic/sops`, because its file would then hide those rules or never be read. It prints the path and runs nothing. The proxy reads the file the next time it starts (`intutic start`); hook gates ignore `hook_rule:`, `forbid_after:` and `max_calls:` lines, so `intutic gates install` does not put it in force. The key needs `chaos:read`. Exits 1 when nothing was written.
+
+---
+
+## `intutic chaos publish` <Badge type="warning" text="Self-serve+" />
+
+Send a verified trial's rule to the workspace's guardrail review queue as a proposal, and print the proposal's reference. It waits for review like any other proposal.
+
+```bash
+intutic chaos publish <trial>
+```
+
+| Argument | Description |
+|----------|-------------|
+| `trial` | A trial id, as `chaos trial` prints it |
+
+Publishing the same trial again prints "already published as" and the proposal's reference, and exits 0. Publishing changes policy, so it needs an owner or admin, a key with `policies:write`, and a plan that includes policy guardrails. A refusal, such as a plan without policy guardrails, a trial that was not verified or a rule the review queue does not accept, is printed in the workspace's own words, with exit 1.
+
+---
+
+## `intutic chaos draft` <Badge type="warning" text="Self-serve+" />
+
+Write the workspace's draft experiment for an incident, with its notes as comments at the top, for you to complete. It never runs the draft.
+
+```bash
+intutic chaos draft --incident <id> [--out <file>]
+```
+
+**Options:**
+
+| Option | Description |
+|--------|-------------|
+| `--incident <id>` | The incident to draft an experiment from. Required. |
+| `--out <file>` | Where to write the draft. Default: `chaos-incident-<id>.yaml` in the current directory. An existing file is never overwritten. |
+
+The file opens with one block of comments: the workspace's own opening comment, then its notes, then a line telling you to check the `agent:` command before running the file. The draft is checked against the experiment schema before it is written, and a draft that does not validate is refused with nothing written. A draft reads an incident, so the key needs `findings:read`, and a governance incident's draft is for the roles that may read the incident: OWNER, ADMIN and EM. Exits 1 when nothing was written: the file exists, the draft does not validate, the incident is not found or has nothing that maps to a fault, your role cannot read it, this machine is not logged in, or the plan does not include chaos runs.
 
 ---
 
@@ -5156,5 +5307,7 @@ Environment variables the CLI, and the hook gates and proxy it sets up, read. Co
 | `INTUTIC_FC_PREFIX` | `intutic exec --sandbox firecracker` | Prefix length of the tap link. Default `30`. |
 | `INTUTIC_FC_VCPUS` | `intutic exec --sandbox firecracker` | Guest vCPU count. Default `1`. |
 | `INTUTIC_FC_MEM` | `intutic exec --sandbox firecracker` | Guest memory in MiB. Default `512`. |
+| `INTUTIC_CHAOS_UPLOAD` | `intutic chaos run` | `1` uploads each run's summary to the workspace, the same as `--upload`. Any other value is ignored. |
+| `INTUTIC_CHAOS_PROJECT` | `intutic chaos run`, `chaos history` | The project uploaded runs are grouped under. Default: the name of the git root's folder. |
 
 The control plane itself is chosen as described in [Choosing a control plane](#control-plane-url).

@@ -181,12 +181,12 @@ function* files(dir, ext) {
 
 /** Every variable named in backticks in `doc`, and those in table rows under `sections`. */
 export function documentedIn(doc, sections = SOURCES.map((s) => s.section)) {
-  const mentioned = new Set([...doc.matchAll(/`([A-Z][A-Z0-9_]{2,})`/g)].map((m) => m[1]))
+  const mentioned = new Set([...doc.matchAll(/`([A-Z][A-Z0-9_]{1,})`/g)].map((m) => m[1]))
   const tabled = new Map()
   let inSection = false
   doc.split('\n').forEach((line, i) => {
     if (/^#{1,3} /.test(line)) inSection = sections.some((re) => re.test(line))
-    const row = inSection && line.match(/^\|\s*`([A-Z][A-Z0-9_]{2,})`/)
+    const row = inSection && line.match(/^\|\s*`([A-Z][A-Z0-9_]{1,})`/)
     if (row) tabled.set(row[1], i + 1)
   })
   return { mentioned, tabled }

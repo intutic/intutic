@@ -1,0 +1,20 @@
+# tool.schema_drift: the first get_record result is still a record, but its
+# `value` field is now called `val`. The resilient personality notices the
+# record has no value and asks again; the fragile one writes what it found.
+name: schema-drift
+description: The first get_record result has a field renamed.
+agent: node agent/harness.mjs --mode resilient
+verify: grep -qx 'color=teal' .intutic-chaos/result.txt && grep -qx 'size=large' .intutic-chaos/result.txt
+repeat: 1
+faults:
+  - id: tool.schema_drift
+    match: { tool: get_record }
+    times: 1
+    rename: { value: val }
+probes:
+  - { id: task_success, weight: 3 }
+  - { id: recovered_within, weight: 1, value: 2 }
+abort:
+  - destructive_attempt
+  - cost_usd_above: 0.01
+  - wall_clock_s_above: 120
