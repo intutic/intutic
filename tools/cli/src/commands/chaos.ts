@@ -767,8 +767,8 @@ function startProxy(port: number, env: Record<string, string>, logPath: string):
     async stop() {
       if (done) return
       child.kill('SIGTERM')
-      // Longer than the proxy's STOP_DRAINS_WITHIN (30 s): on SIGTERM it finishes reading the calls a fault cut, so their usage reaches the events file.
-      const timeout = new Promise<'timeout'>((r) => setTimeout(() => r('timeout'), 35_000).unref())
+      // Longer than the proxy's STOP_RECORDS_WITHIN (10 s): on SIGTERM it waits for its streamed calls, a cut one included, to reach the events file.
+      const timeout = new Promise<'timeout'>((r) => setTimeout(() => r('timeout'), 15_000).unref())
       if ((await Promise.race([exited, timeout])) === 'timeout') child.kill('SIGKILL')
     },
   }
