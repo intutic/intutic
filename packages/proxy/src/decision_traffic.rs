@@ -402,7 +402,7 @@ pub fn append_log(dir: &std::path::Path, record: &DecisionTrafficRecord) -> std:
 
 /// Writes the record to this machine's log. A shared gateway keeps it on the
 /// call's trace only: its disk is no one's machine.
-fn write_log(record: &DecisionTrafficRecord) {
+pub(crate) fn write_log(record: &DecisionTrafficRecord) {
     if crate::proxy::is_shared_gateway_env() {
         return;
     }
@@ -444,6 +444,67 @@ pub(crate) struct Call<'a> {
     pub started: Instant,
     pub tpm_key_id: Option<&'a str>,
     pub loop_run_id: Option<String>,
+    /// The call's record should its client leave once the state is sent
+    /// (`proxy::RecordIfDropped`).
+    pub unrecorded: &'a mut Option<crate::proxy::UnrecordedCall>,
+}
+
+/// The trace a decision call publishes, which is one Governed Request.
+fn trace_of(
+    record: &DecisionTrafficRecord,
+    session_id: &str,
+    harness_type: &str,
+    loop_run_id: Option<String>,
+    input_tokens: u32,
+    output_tokens: u32,
+    cost: f64,
+) -> crate::telemetry::ExecutionTrace {
+    crate::telemetry::ExecutionTrace {
+        decision_traffic: Some(record.clone()),
+        trace_id: record.trace_id.clone(),
+        session_id: session_id.to_string(),
+        proxy_instance_id: crate::proxy::proxy_instance_id().to_string(),
+        workspace_id: record.workspace_id.clone(),
+        virtual_key_id: record.virtual_key_id.clone(),
+        model: record.model.clone(),
+        provider: record.provider.clone(),
+        raw_input_tokens: input_tokens,
+        compressed_input_tokens: input_tokens,
+        tool_result_bytes_saved: 0,
+        wasm_shadow_reports: Vec::new(),
+        sop_shadow_reports: Vec::new(),
+        routing_shadow_model: None,
+        response_integrity: None,
+        quality_fault: None,
+        upstream_error: None,
+        upstream_attempts: Vec::new(),
+        upstream_fallback: None,
+        output_tokens,
+        raw_cost_usd: cost,
+        actual_cost_usd: cost,
+        cache_hit: false,
+        cache_read_input_tokens: None,
+        cache_creation_input_tokens: None,
+        reasoning_tokens: None,
+        latency_ms: u32::try_from(record.latency_ms).unwrap_or(u32::MAX),
+        verdict: "allowed".to_string(),
+        harness_type: harness_type.to_string(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        requested_model: record.model.clone(),
+        actual_model_routed: record.model.clone(),
+        task_type: "decision".to_string(),
+        tools: Vec::new(),
+        change_manifest: Vec::new(),
+        reconstruction_quality: 100,
+        token_anomaly: false,
+        break_glass: false,
+        break_glass_request_id: None,
+        loop_run_id,
+        findings: Vec::new(),
+        response_injection_findings: Vec::new(),
+        context_snapshot: None,
+        graph: crate::telemetry::GraphTrace::default(),
+    }
 }
 
 fn error(status: StatusCode, error_type: &str, message: &str) -> Response {
@@ -628,6 +689,7 @@ pub(crate) async fn handle(call: Call<'_>) -> Response {
         started,
         tpm_key_id,
         loop_run_id,
+        unrecorded,
     } = call;
     let cfg = &state.config.intutic_settings.decision_traffic;
 
@@ -857,6 +919,28 @@ pub(crate) async fn handle(call: Call<'_>) -> Response {
     );
 
     // ── Forward ─────────────────────────────────────────────────────────
+    // From here the state is with the model, which bills for it. A call
+    // whose client leaves is recorded all the same, on the pre-call estimate
+    // (`proxy::RecordIfDropped`).
+    let estimated_tokens = u32::try_from(bytes.len() / 4).unwrap_or(u32::MAX).max(1);
+    let estimate =
+        crate::metering::decision_call_cost(route.provider, &request.model, estimated_tokens, 0);
+    *unrecorded = Some(crate::proxy::UnrecordedCall {
+        store: Arc::clone(&state.store),
+        trace: trace_of(
+            &record,
+            session_id,
+            harness_type,
+            loop_run_id.clone(),
+            estimated_tokens,
+            0,
+            estimate,
+        ),
+        graph_id: String::new(),
+        has_graph: false,
+        tpm_key_id: tpm_key_id.map(str::to_string),
+        started,
+    });
     let upstream = state
         .http_client
         .post(&route.url)
@@ -887,6 +971,32 @@ pub(crate) async fn handle(call: Call<'_>) -> Response {
             record.status = StatusCode::BAD_GATEWAY.as_u16();
             record.latency_ms = started.elapsed().as_millis() as u64;
             write_log(&record);
+            // The model had the state and answered: recorded on the pre-call
+            // estimate, as for a client that left.
+            *unrecorded = None;
+            let mut trace = trace_of(
+                &record,
+                session_id,
+                harness_type,
+                loop_run_id,
+                estimated_tokens,
+                0,
+                estimate,
+            );
+            trace.verdict = "upstream_error".to_string();
+            trace.upstream_error = Some(crate::telemetry::UpstreamError {
+                provider: record.provider.clone(),
+                status: Some(status.as_u16()),
+                kind: crate::telemetry::UpstreamErrorKind::TransportError,
+            });
+            let _ = crate::proxy::record_call(
+                Arc::clone(&state.store),
+                trace,
+                String::new(),
+                false,
+                tpm_key_id.map(str::to_string),
+            )
+            .await;
             return error(
                 StatusCode::BAD_GATEWAY,
                 "upstream_error",
@@ -942,69 +1052,27 @@ pub(crate) async fn handle(call: Call<'_>) -> Response {
         parsed.input_tokens,
         parsed.output_tokens,
     );
-    let trace = crate::telemetry::ExecutionTrace {
-        decision_traffic: Some(record.clone()),
-        trace_id: record.trace_id.clone(),
-        session_id: session_id.to_string(),
-        proxy_instance_id: crate::proxy::proxy_instance_id().to_string(),
-        workspace_id: workspace_id.to_string(),
-        virtual_key_id: key_prefix.to_string(),
-        model: request.model.clone(),
-        provider: route.provider.to_string(),
-        raw_input_tokens: parsed.input_tokens,
-        compressed_input_tokens: parsed.input_tokens,
-        tool_result_bytes_saved: 0,
-        wasm_shadow_reports: Vec::new(),
-        sop_shadow_reports: Vec::new(),
-        routing_shadow_model: None,
-        response_integrity: None,
-        quality_fault: None,
-        upstream_error: None,
-        upstream_attempts: Vec::new(),
-        upstream_fallback: None,
-        output_tokens: parsed.output_tokens,
-        raw_cost_usd: cost,
-        actual_cost_usd: cost,
-        cache_hit: false,
-        cache_read_input_tokens: None,
-        cache_creation_input_tokens: None,
-        reasoning_tokens: None,
-        latency_ms: u32::try_from(record.latency_ms).unwrap_or(u32::MAX),
-        verdict: "allowed".to_string(),
-        harness_type: harness_type.to_string(),
-        created_at: chrono::Utc::now().to_rfc3339(),
-        requested_model: request.model.clone(),
-        actual_model_routed: request.model.clone(),
-        task_type: "decision".to_string(),
-        tools: Vec::new(),
-        change_manifest: Vec::new(),
-        reconstruction_quality: 100,
-        token_anomaly: false,
-        break_glass: false,
-        break_glass_request_id: None,
+    let trace = trace_of(
+        &record,
+        session_id,
+        harness_type,
         loop_run_id,
-        findings: Vec::new(),
-        response_injection_findings: Vec::new(),
-        context_snapshot: None,
-        graph: crate::telemetry::GraphTrace::default(),
-    };
-    crate::proxy::accrue_spend(
-        &state.store,
+        parsed.input_tokens,
+        parsed.output_tokens,
         cost,
-        "",
+    );
+    write_log(&record);
+    // Recorded here, so not a second time if this future is dropped on the
+    // way out; answered once the spend is accrued.
+    *unrecorded = None;
+    let _ = crate::proxy::record_call(
+        Arc::clone(&state.store),
+        trace,
+        String::new(),
         false,
-        trace.loop_run_id.as_deref(),
-        tpm_key_id,
-        &trace,
+        tpm_key_id.map(str::to_string),
     )
     .await;
-    let store = Arc::clone(&state.store);
-    tokio::spawn(async move {
-        if let Err(e) = store.publish_trace(&trace).await {
-            tracing::warn!("Failed to publish decision trace: {}", e);
-        }
-    });
-    write_log(&record);
 
     response
         .body(Body::from(reply))
