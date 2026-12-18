@@ -1,7 +1,7 @@
 {
   "_meta": {
-    "source": "https://raw.githubusercontent.com/BerriAI/litellm/cf1ebf8577c0ca640693485c681d34bd73125aa9/model_prices_and_context_window.json",
-    "generated_at": "2026-12-03",
+    "source": "https://raw.githubusercontent.com/BerriAI/litellm/8a1ce206d7c5b2daf57a657f00d555f33969051c/model_prices_and_context_window.json",
+    "generated_at": "2026-12-18",
     "refresh_script": "tools/scripts/build-offline-pricing-bundle.ts",
     "note": "Baked into the proxy binary via include_str!(), so editing this file does nothing until the image is rebuilt. Regenerate with tools/scripts/build-offline-pricing-bundle.ts; drift against published rates is reported monthly by .github/workflows/pricing-drift.yml. Override with OFFLINE_PRICING_PATH."
   },
@@ -740,6 +740,26 @@
       "output_cost_per_1k": 0.0021,
       "cache_read_cost_per_1k": 0.00007
     },
+    "mistral/mistral-5-flash": {
+      "input_cost_per_1k": 0.00021,
+      "output_cost_per_1k": 0.0006,
+      "cache_read_cost_per_1k": 0.000025
+    },
+    "mistral/mistral-5-0-flash": {
+      "input_cost_per_1k": 0.00021,
+      "output_cost_per_1k": 0.0006,
+      "cache_read_cost_per_1k": 0.000025
+    },
+    "mistral/mistral-5-nano": {
+      "input_cost_per_1k": 0.000105,
+      "output_cost_per_1k": 0.0003,
+      "cache_read_cost_per_1k": 0.0000125
+    },
+    "mistral/mistral-5-0-nano": {
+      "input_cost_per_1k": 0.000105,
+      "output_cost_per_1k": 0.0003,
+      "cache_read_cost_per_1k": 0.0000125
+    },
     "mistral/mistral-large-latest": {
       "input_cost_per_1k": 0.0007,
       "output_cost_per_1k": 0.0021,
@@ -1018,22 +1038,6 @@
       "input_cost_per_1k": 0,
       "output_cost_per_1k": 0
     },
-    "typesafe/jev-1.13.0": {
-      "input_cost_per_1k": 0.000042,
-      "output_cost_per_1k": 0
-    },
-    "typesafe/jev-1.14.0": {
-      "input_cost_per_1k": 0.000042,
-      "output_cost_per_1k": 0
-    },
-    "typesafe/jev-latest": {
-      "input_cost_per_1k": 0.000042,
-      "output_cost_per_1k": 0
-    },
-    "typesafe/jev-preview": {
-      "input_cost_per_1k": 0.000042,
-      "output_cost_per_1k": 0
-    },
     "deepseek.r1-v1:0": {
       "input_cost_per_1k": 0.00135,
       "output_cost_per_1k": 0.0054
@@ -1086,6 +1090,22 @@
     "gemini/genie-4": {
       "input_cost_per_1k": 0.0015,
       "output_cost_per_1k": 0.009
+    },
+    "typesafe/jev-1.13.0": {
+      "input_cost_per_1k": 0.000042,
+      "output_cost_per_1k": 0
+    },
+    "typesafe/jev-1.14.0": {
+      "input_cost_per_1k": 0.000042,
+      "output_cost_per_1k": 0
+    },
+    "typesafe/jev-latest": {
+      "input_cost_per_1k": 0.000042,
+      "output_cost_per_1k": 0
+    },
+    "typesafe/jev-preview": {
+      "input_cost_per_1k": 0.000042,
+      "output_cost_per_1k": 0
     },
     "claude-3-7-sonnet-20250219": {
       "input_cost_per_1k": 0.003,
