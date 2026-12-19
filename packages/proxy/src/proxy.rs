@@ -8565,8 +8565,11 @@ async fn handle_proxy_call(
             .intutic_settings
             .response_injection_snippet
             .clone();
+        // A stopping chaos proxy waits for this call's record.
+        let recording = crate::chaos::active().map(|_| crate::chaos::Recording::begin());
 
         spawn(async move {
+            let _recording = recording;
             let mut stream = upstream_stream;
             let mut accumulated_content = String::new();
             let mut prompt_tokens = 0;

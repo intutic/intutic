@@ -395,9 +395,9 @@ async fn upstream_5xx_with_a_stream_cut_forwards_then_cuts_the_stream() {
     assert_eq!(hits[0]["faultId"], "llm.upstream_5xx");
 
     // A streamed response's usage is reported when the stream task finishes,
-    // which can be just after the client's body ends. The proxy reads the
-    // provider's stream to its end although the client's was cut, so the
-    // call is on record; what the counts are is the proxy's own accounting.
+    // which can be just after the client's body ends. The client's stream was
+    // cut, so the proxy hung up on the provider and recorded the call from
+    // what it had read; what the counts are is the proxy's own accounting.
     let usage = events_when(1, |e| {
         e["type"] == "llm_usage" && e["model"] == "claude-chaos-cut"
     })
@@ -513,8 +513,8 @@ async fn stream_stall_holds_a_streamed_response_then_cuts_it() {
     assert_canary(&body);
     assert_eq!(injected("claude-chaos-stall").len(), 1, "reported once");
 
-    // The proxy read the provider's stream to its end although the client's
-    // was cut, so this call's usage is on record beside the first call's.
+    // The client's stream was cut, and the call is still recorded, from what
+    // the proxy had read, beside the first call's.
     let usage = events_when(2, |e| {
         e["type"] == "llm_usage" && e["model"] == "claude-chaos-stall"
     })

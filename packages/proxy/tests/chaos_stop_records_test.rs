@@ -1,10 +1,12 @@
 //! Stopping a chaos run's proxy while a cut call is still arriving.
 //!
 //! A chaos run stops each repetition's proxy as soon as the agent has
-//! finished. A call a stream fault cut is still being read from the provider
-//! then, and its usage is recorded when that read ends: an agent that gives
-//! up at the cut is done seconds before a real model is. A proxy that died at
-//! the signal left the call out of the run's cost.
+//! finished, which an agent that gives up at a cut is seconds before a real
+//! model is. The proxy hangs up on the provider once its next chunk shows the
+//! client has gone, as it does for any client that leaves, and records the
+//! call from what it had read; a stopping proxy waits for that record, not for
+//! the rest of the answer. A proxy that
+//! died at the signal left the call out of the run's cost.
 //!
 //! Run on the built binary, because the signal is handled in `main`.
 #![cfg(unix)]
@@ -18,7 +20,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 /// How long the provider below takes over its answer.
-const ANSWER_TAKES: Duration = Duration::from_millis(1500);
+const ANSWER_TAKES: Duration = Duration::from_secs(5);
 
 fn sse(events: &[(&str, Value)]) -> String {
     events
@@ -74,6 +76,7 @@ async fn slow_provider() -> SocketAddr {
             ("content_block_delta", delta.clone()),
             ("content_block_delta", delta.clone()),
         ]);
+        let more = sse(&[("content_block_delta", delta.clone())]);
         let tail = sse(&[
             ("content_block_delta", delta),
             (
@@ -96,6 +99,11 @@ async fn slow_provider() -> SocketAddr {
             )
             .await
             .expect("head writes");
+        socket.flush().await.ok();
+        // The model goes on generating: the next chunk is what shows the proxy
+        // that the client has gone.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let _ = socket.write_all(chunk(&more).as_bytes()).await;
         socket.flush().await.ok();
         tokio::time::sleep(ANSWER_TAKES).await;
         // The proxy may be gone by now: that is the failure the test reports.
@@ -190,6 +198,7 @@ async fn a_proxy_told_to_stop_first_records_the_call_a_stream_fault_cut() {
     );
 
     // What `intutic chaos run` does when the agent has finished.
+    let told = Instant::now();
     let stopped = std::process::Command::new("kill")
         .args(["-TERM", &proxy.id().to_string()])
         .status()
@@ -204,6 +213,11 @@ async fn a_proxy_told_to_stop_first_records_the_call_a_stream_fault_cut() {
         exit.is_ok(),
         "the proxy stops once the call is on record: {}",
         said()
+    );
+    assert!(
+        told.elapsed() < ANSWER_TAKES / 2,
+        "it did not wait for the rest of the provider's answer: {:?}",
+        told.elapsed()
     );
 
     let lines: Vec<Value> = std::fs::read_to_string(&events)

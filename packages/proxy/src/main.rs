@@ -147,12 +147,14 @@ fn handle_enforce(args: &[String]) -> anyhow::Result<()> {
     }
 }
 
-/// How long a chaos run's proxy, told to stop, keeps reading the calls a
-/// stream fault cut. A call still arriving after this is left out of the
-/// run's cost. `intutic chaos run` waits longer than this before it kills
-/// the proxy (`startProxy` in the CLI's chaos command).
+/// How long a chaos run's proxy, told to stop, waits for its streamed calls to
+/// be recorded. A call a fault cut is recorded when the provider's next chunk
+/// shows its stream's task that the client has gone, which for a model still
+/// generating is a moment; one the provider sends nothing more on within this
+/// is left out of the run's cost. `intutic chaos run` waits longer than
+/// this before it kills the proxy (`startProxy` in the CLI's chaos command).
 #[cfg(unix)]
-const STOP_DRAINS_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+const STOP_RECORDS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -298,7 +300,7 @@ async fn main() -> anyhow::Result<()> {
         let mut stop = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
         tokio::spawn(async move {
             stop.recv().await;
-            chaos::finish_drains(STOP_DRAINS_WITHIN).await;
+            chaos::finish_recording(STOP_RECORDS_WITHIN).await;
             std::process::exit(0);
         });
     }
