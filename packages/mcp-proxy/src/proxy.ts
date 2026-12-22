@@ -47,7 +47,8 @@ import {
   registryStatus,
 } from './agentTools.js'
 import { isOpaqueRefusal, opaqueRefusalData, type RefusalData } from './refusals.js'
-import { redactText as redactMcpText, setWorkspacePii } from './dlp.js'
+import { redactText as redactMcpText, setWorkspacePii, type DlpFinding } from './dlp.js'
+import { answeredRequest, isAnswer, isEnvelope } from './openRequest.js'
 import { scanText, injectionSeverity, setDynamicInjectionPatterns, type InjectionSource } from './injection.js'
 import { toolPoisoning, dlpEscalation, type AnomalyFinding } from './anomaly/index.js'
 import { SessionState } from './session.js'
@@ -121,12 +122,29 @@ function refusalResponse(
 const BLOCKED = '[Intutic Governance] Tool call blocked: '
 
 /**
- * A withheld result in an OPAQUE workspace: not which pattern, but still that
- * the call already ran, so the agent does not run it again expecting output.
+ * The error that takes the place of an answer the harness must not get. It
+ * says the call ran (or the server answered), because it did: only delivery
+ * is refused, and an agent told nothing ran would run it again. In an OPAQUE
+ * workspace it does not say why.
  */
-const RESULT_WITHHELD_OPAQUE =
-  `[Intutic Governance] Result withheld: ${OPAQUE_REFUSAL_MESSAGE} The tool call already ran; ` +
-  `its output was not delivered.`
+function withheldAnswer(
+  id: string | number | null | undefined,
+  method: string,
+  data: RefusalData,
+  why: string,
+  opaque: boolean,
+): string {
+  const ran = method === 'tools/call' ? 'The tool call already ran' : `The server answered ${method}`
+  return JSON.stringify(
+    refusalResponse(
+      id ?? null,
+      data,
+      opaque,
+      `[Intutic Governance] Result withheld: ${why}. ${ran}; its output was not delivered.`,
+      `[Intutic Governance] Result withheld: ${OPAQUE_REFUSAL_MESSAGE} ${ran}; its output was not delivered.`,
+    ),
+  )
+}
 
 /**
  * Build a JSON-RPC 2.0 error response for a blocked tool call. `data` names
@@ -178,7 +196,7 @@ function writeFrame(frame: unknown): void {
 
 /** What the harness asked for under a given request id, awaiting its response. */
 export interface PendingRequest {
-  method: 'tools/call' | 'tools/list' | 'resources/read'
+  method: string
   toolName?: string
   /** Under a chaos plan: the call's argument hash and the fault chosen for it, until its result is recorded (chaos.ts). */
   chaos?: ChaosCall
@@ -195,7 +213,25 @@ export interface ChaosHooks {
 export interface ServerLineOutcome {
   /** The line to forward — possibly rewritten. */
   line: string
-  /** Set when result content was redacted: the tool (or resource) it came from. */
+  /**
+   * Set when the line carried a result or an error that answers no open
+   * request, was a batch, or was not a JSON-RPC object at all: nothing is
+   * forwarded, and `line` is empty.
+   */
+  dropped?: true
+  /**
+   * Set with `dropped` on a line that is not a JSON-RPC object (not JSON, or
+   * JSON that is not an object): a server printing to stdout, more likely than
+   * a server smuggling, so it is logged but not reported as a finding.
+   */
+  notJsonRpc?: true
+  /**
+   * Set when inspecting the line threw (one nested deeper than the proxy can
+   * walk, say). An answer is replaced by a withheld error, so the harness is
+   * not left waiting on it; a request or notification goes on as its envelope.
+   */
+  uninspectable?: true
+  /** Set when content was redacted: the tool it came from, else the method (`resources/read`, `sampling/createMessage`…). */
   redactedTool?: string
   /** Pattern descriptions redacted out of the result. */
   redactions?: string[]
@@ -226,9 +262,10 @@ export interface ServerLineOutcome {
   toolsListMsgId?: string | number | null
   /**
    * Prompt-injection findings (injection.ts) from this line, one entry per
-   * scanned surface that matched — a `tools/call`/`resources/read` result
-   * (`tool_result`) yields at most one entry; a `tools/list` response can
-   * yield one per tool whose (post-curation) description matched. The
+   * scanned surface that matched — an answer, or what a request or
+   * notification from the server carries (`tool_result`), yields at most one
+   * entry; a `tools/list` response can yield one per tool whose
+   * (post-curation) definition matched. The
    * caller (`handleServerLine`) emits `injection_detected` (and, on a
    * response-direction block, `tool_blocked`) from these — `processServerLine`
    * itself stays a pure function with no emitter access, the same reason
@@ -239,8 +276,9 @@ export interface ServerLineOutcome {
   /**
    * Set when a response-direction injection match, under `mcpInjectionAction:
    * 'block'`, caused `line` to carry a withheld-result error frame instead of
-   * the real result — mirrors `redactedTool` for the injection path, so the
-   * caller can log/emit the block distinctly from a plain redaction.
+   * the real result (or, for a request or notification from the server, the
+   * line without what it carried) — mirrors `redactedTool` for the injection
+   * path, so the caller can log/emit the block distinctly from a redaction.
    */
   injectionBlocked?: boolean
   /**
@@ -261,6 +299,191 @@ export interface ServerLineOutcome {
    * blocks a listing.
    */
   toolPoisoning?: AnomalyFinding
+}
+
+/** The members that route a JSON-RPC message, which inspection never rewrites. */
+const ENVELOPE: ReadonlySet<string> = new Set(['jsonrpc', 'id', 'method'])
+
+/**
+ * Members that route an exchange rather than reach the model: the client hands
+ * a cursor back for the next page, and matches a progress token or a
+ * cancelled request's id to a request of its own. A redacted one breaks the
+ * exchange, so it is left as the server sent it (and still scanned).
+ */
+const NEXT_CURSOR = ['result', 'nextCursor'] as const
+const ROUTING = new Map<string, readonly [string, string]>([
+  ['notifications/progress', ['params', 'progressToken']],
+  ['notifications/cancelled', ['params', 'requestId']],
+])
+
+const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+/** The refusal for an answer the proxy could not inspect: the call ran, its output is not delivered. */
+const UNINSPECTABLE: RefusalData = { code: 'RESULT_WITHHELD_DLP', ruleId: 'dlp.uninspectable' }
+
+/** Splits a server line into its envelope and what it carries: result, error, params, anything else. */
+function splitLine(msg: object): { envelope: Record<string, unknown>; content: Record<string, unknown> } {
+  // No prototype: a member named `__proto__` is kept as a member, not taken as one.
+  const envelope: Record<string, unknown> = Object.create(null)
+  const content: Record<string, unknown> = Object.create(null)
+  for (const [key, value] of Object.entries(msg)) (ENVELOPE.has(key) ? envelope : content)[key] = value
+  return { envelope, content }
+}
+
+/**
+ * DLP-redacts what a server line carries, except the string or number at
+ * `routing` (see NEXT_CURSOR). `content` is the redacted copy (the input itself
+ * when nothing matched), or undefined when a redaction spanned JSON syntax and
+ * the copy no longer parses.
+ */
+function redactContent(
+  content: Record<string, unknown>,
+  routing?: readonly [string, string],
+  redact: (text: string) => { redacted: string; findings: DlpFinding[] } = redactMcpText,
+): { content?: Record<string, unknown>; findings: DlpFinding[] } {
+  const { subject, held } = holdRouting(content, routing)
+  const { redacted, findings } = redact(JSON.stringify(subject))
+  if (findings.length === 0) return { content, findings }
+  let parsed: Record<string, unknown>
+  try {
+    parsed = JSON.parse(redacted) as Record<string, unknown>
+  } catch {
+    return { findings }
+  }
+  const restored = routing && parsed[routing[0]]
+  if (routing && held !== undefined && isRecord(restored)) restored[routing[1]] = held
+  return { content: parsed, findings }
+}
+
+/** `content` without the string or number at `routing`, and that value. */
+function holdRouting(
+  content: Record<string, unknown>,
+  routing?: readonly [string, string],
+): { subject: Record<string, unknown>; held?: string | number } {
+  const [outerKey = '', innerKey = ''] = routing ?? []
+  const outer = content[outerKey]
+  const held = routing && isRecord(outer) ? outer[innerKey] : undefined
+  if (!isRecord(outer) || (typeof held !== 'string' && typeof held !== 'number')) return { subject: content }
+  return { subject: { ...content, [outerKey]: { ...outer, [innerKey]: undefined } }, held }
+}
+
+/** What routes a message the harness sends: a listing's cursor, which the server handed out, or a ROUTING value. */
+const sentRouting = (method: string | undefined): readonly [string, string] | undefined =>
+  method?.endsWith('/list') ? ['params', 'cursor'] : ROUTING.get(method ?? '')
+
+/**
+ * The error a server gets in place of an answer the agent sent that may not
+ * reach it, so its request does not hang. It never says what matched.
+ */
+function withheldSent(id: string | number | null | undefined, data: RefusalData): string {
+  const message = `[Intutic Governance] The client's answer was withheld: ${OPAQUE_REFUSAL_MESSAGE}`
+  return JSON.stringify(refusalResponse(id ?? null, data, true, message, message))
+}
+
+/**
+ * DLP over what a harness message carries besides a call's arguments, which
+ * `decide` scans. What the agent asks for is refused, as a call is: a request
+ * (a resource URI, a prompt's arguments, a call's name or `_meta`). What it
+ * hands over is redacted, as a result is on the way back: an answer to a
+ * request of the server's (the model's sampling output, what the user typed
+ * for an elicitation) and a notification. An answer whose redaction no longer
+ * parses is replaced by an error, and such a notification is not sent.
+ * `initialize` is the harness describing itself, and is not scanned. True when
+ * the line was dealt with here, so the caller sends nothing more.
+ */
+function inspectSent(msg: Record<string, unknown>, interceptor: ToolCallInterceptor, forward: (line: string) => void): boolean {
+  const method = typeof msg['method'] === 'string' ? msg['method'] : undefined
+  if (method === 'initialize') return false
+  const { envelope, content } = splitLine(msg)
+  if (Object.keys(content).length === 0) return false
+  const id = msg['id'] as string | number | null | undefined
+  const routing = sentRouting(method)
+
+  if (method !== undefined && (method === 'tools/call' || (id !== undefined && id !== null))) {
+    const params = content['params']
+    const scanned = method === 'tools/call'
+      ? isRecord(params) ? { ...content, params: { ...params, arguments: undefined } } : content
+      : holdRouting(content, routing).subject
+    const refused = interceptor.checkSent(method, `${method} request`, scanned)
+    if (!refused) return false
+    writeFrame(refusalResponse(id ?? null, blockData(refused), interceptor.opaque, `[Intutic Governance] ${refused.reason}`,
+      `[Intutic Governance] ${method} request blocked: ${OPAQUE_REFUSAL_MESSAGE}`))
+    return true
+  }
+
+  const label = method ?? 'answer to a server request'
+  let redaction: { content?: Record<string, unknown>; findings: DlpFinding[] }
+  try {
+    redaction = redactContent(content, routing, (text) => interceptor.redactSent(text))
+  } catch {
+    // Too deep to write out is too deep to scan: the tool-call rule applies.
+    log.warn({ action: 'harness_line_uninspectable', method: label }, 'A harness message could not be inspected')
+    if (interceptor.failOpen) return false
+    if (method === undefined) forward(withheldSent(id, { code: 'GOVERNANCE_UNAVAILABLE', ruleId: 'mcpProxyFailBehavior' }))
+    return true
+  }
+  if (redaction.findings.length === 0) return false
+  const found = redaction.findings.map((f) => f.description).join('; ')
+  if (redaction.content) {
+    interceptor.reportSent('tool_redacted', label, `Redacted before it reached the server: ${found}`)
+    forward(JSON.stringify({ ...envelope, ...redaction.content }))
+  } else {
+    interceptor.reportSent('tool_blocked', label, `Not sent: a redaction left it unreadable. Found: ${found}`)
+    if (method === undefined) forward(withheldSent(id, { code: 'DLP', ruleId: `dlp.${redaction.findings[0]?.pattern ?? 'input'}` }))
+  }
+  return true
+}
+
+/**
+ * The injection patterns found in any string a value holds, keys included.
+ * Each string is scanned as itself, not as JSON text: in JSON a newline is
+ * `\n` and a string starts after a quote, so a pattern anchored to the start
+ * of a line could never match.
+ */
+function scanContent(value: unknown): string[] {
+  const found = new Set<string>()
+  const visit = (v: unknown): void => {
+    if (typeof v === 'string') {
+      for (const pattern of scanText(v)) found.add(pattern)
+    } else if (Array.isArray(v)) {
+      v.forEach(visit)
+    } else if (v !== null && typeof v === 'object') {
+      for (const [key, inner] of Object.entries(v)) {
+        visit(key)
+        visit(inner)
+      }
+    }
+  }
+  visit(value)
+  return [...found]
+}
+
+/**
+ * Inspect a server line that answers nothing: a request from the server (a
+ * sampling request's messages reach the model), a notification, or neither.
+ * Its envelope is kept, so the client can still answer a request; what it
+ * carries is redacted and scanned, and left off when the redaction does not
+ * survive re-parsing or, in block mode, it carries an injection.
+ */
+function inspectMessage(raw: string, msg: Record<string, unknown>, injectionAction: 'warn' | 'block'): ServerLineOutcome {
+  const { envelope, content } = splitLine(msg)
+  if (Object.keys(content).length === 0) return { line: raw }
+  const label = typeof msg['method'] === 'string' ? msg['method'] : '<server message>'
+  const redaction = redactContent(content, ROUTING.get(label))
+  const redactions = redaction.findings.length > 0 ? redaction.findings.map((f) => f.description) : undefined
+  const patterns = redaction.content ? scanContent(redaction.content) : []
+  const injectionBlocked = patterns.length > 0 && injectionAction === 'block' ? true : undefined
+  let line = raw
+  if (!redaction.content || injectionBlocked) line = JSON.stringify(envelope)
+  else if (redactions) line = JSON.stringify({ ...envelope, ...redaction.content })
+  return {
+    line,
+    redactedTool: redactions ? label : undefined,
+    redactions,
+    injectionFindings: patterns.length > 0 ? [{ source: 'tool_result', toolName: label, patterns }] : undefined,
+    injectionBlocked,
+    dlpEscalation: (redactions && dlpEscalation(redactions)) || undefined,
+  }
 }
 
 /**
@@ -289,6 +512,20 @@ export interface ServerLineOutcome {
  * backstop. Operator description overrides apply to what remains, which is
  * also the counter to a poisoned upstream description — the pin detects the
  * change; the override controls what the agent actually reads.
+ *
+ * Which line is an answer: one carrying a `result` or an `error`, for a
+ * request in `pending` (forwarded, not yet answered; see openRequest.ts). It
+ * takes that request out of `pending` and is inspected as its answer, error
+ * text included, whatever the method. A second such line for the same id, one
+ * for an id never forwarded or with no id, and any batch are dropped
+ * (`dropped`), not passed along: a well-behaved server sends none of them, and
+ * passing them along is how a result used to arrive uninspected. Nothing here
+ * depends on the line being well formed, because a client that rejects a
+ * malformed answer keeps waiting for the next line with that id.
+ *
+ * Every other line — a request or a notification from the server — is
+ * forwarded with what it carries redacted and scanned too: a sampling
+ * request's messages reach the model just as a tool result does.
  */
 export function processServerLine(
   raw: string,
@@ -307,20 +544,71 @@ export function processServerLine(
   const trimmed = raw.trim()
   if (!trimmed) return { line: raw }
   let msg: JsonRpcResponse & { result?: Record<string, unknown> }
+  // A line that is not a JSON-RPC object is not passed along: a client in
+  // another language may read what JSON.parse rejects (Python reads NaN), and
+  // take as an answer a line this function never inspected.
   try {
     msg = JSON.parse(trimmed)
   } catch {
-    return { line: raw } // not JSON-RPC (or partial) — forward untouched
+    return { line: '', dropped: true, notJsonRpc: true }
   }
-  if (msg.id === undefined || msg.id === null) return { line: raw } // notification
-  const req = pending.get(msg.id)
-  if (!req) return { line: raw }
-  pending.delete(msg.id)
-  if (!msg.result || typeof msg.result !== 'object') return { line: raw }
+  if (msg === null || typeof msg !== 'object') return { line: '', dropped: true, notJsonRpc: true }
+  // A batch is not unpacked here, so nothing in one is inspected, and a client
+  // that reads batches would take all of it: a batch is dropped. MCP has had
+  // no batches since 2025-06-18, and the SDK client rejects them.
+  if (Array.isArray(msg)) return { line: '', dropped: true }
+  if (!isEnvelope(msg)) return { line: '', dropped: true, notJsonRpc: true }
+  // What goes out, when inspection changes nothing, is the line as JSON.parse
+  // read it, which is the server's own line when it wrote the compact form the
+  // SDKs write. What is delivered is then what was inspected: JSON.parse keeps
+  // the last of two members with one name, and some parsers keep the first.
+  // A line with neither member is not an answer, whatever id it carries: ids
+  // are numbered per direction, so a request from the server may reuse one of
+  // the harness's. It is forwarded with what it carries inspected, and the
+  // harness's request stays open. One that cannot be inspected goes on as its
+  // envelope, so the client can still answer a request.
+  if (!isAnswer(msg)) {
+    try {
+      return inspectMessage(JSON.stringify(msg), msg as Record<string, unknown>, injectionAction)
+    } catch {
+      return { line: JSON.stringify(splitLine(msg).envelope), uninspectable: true }
+    }
+  }
+  // A line with either one is delivered only as the answer to a request this
+  // proxy forwarded and that is still unanswered. The server writes every byte
+  // of the line, id included, so "no request of ours has this id" says nothing
+  // about what the harness is waiting on: a call still being decided, one that
+  // was blocked, or one whose first answer its client threw away as malformed.
+  const open = answeredRequest(pending, msg)
+  if (!open) return { line: '', dropped: true }
+  pending.delete(open.key)
+  try {
+    return inspectAnswer(JSON.stringify(msg), msg, open.req, allowedTools, overrides, injectionAction, disabledTools, opaque)
+  } catch {
+    // The request is answered all the same, so the harness is not left waiting on it.
+    return { line: withheldAnswer(msg.id, open.req.method, UNINSPECTABLE, 'it could not be inspected', opaque), uninspectable: true }
+  }
+}
 
-  if (req.method === 'tools/call' || req.method === 'resources/read') {
-    const serialized = JSON.stringify(msg.result)
-    const { redacted, findings } = redactMcpText(serialized)
+/**
+ * Inspect `msg`, the answer to `req` (see processServerLine). `raw` is the
+ * line as it goes out when nothing in it changes.
+ */
+function inspectAnswer(
+  raw: string,
+  msg: JsonRpcResponse & { result?: Record<string, unknown> },
+  req: PendingRequest,
+  allowedTools: readonly string[],
+  overrides: Readonly<Record<string, string>>,
+  injectionAction: 'warn' | 'block',
+  disabledTools: readonly string[],
+  opaque: boolean,
+): ServerLineOutcome {
+  // A tools/list answer that lists tools is curated below. Every other answer,
+  // to any method, is inspected whole: the result, the error (its message and
+  // data reach the model too), and anything else the line carries.
+  if (req.method !== 'tools/list' || !Array.isArray(msg.result?.['tools'])) {
+    const { envelope, content } = splitLine(msg)
     const label = req.toolName ?? req.method
 
     // DLP redaction runs FIRST — a secret must never reach the injection
@@ -328,54 +616,58 @@ export function processServerLine(
     // JSON syntax and the redacted text no longer parses, this withholds the
     // whole result exactly as before Phase 1 existed; the injection scanner
     // never sees a body that DLP already decided to withhold.
-    let resultText = serialized
-    let resultObj: Record<string, unknown> = msg.result
+    const { content: redactedContent, findings } = redactContent(content, req.method.endsWith('/list') ? NEXT_CURSOR : undefined)
     let redactedTool: string | undefined
     let redactions: string[] | undefined
     if (findings.length > 0) {
       redactedTool = label
       redactions = findings.map((f) => f.description)
-      try {
-        resultObj = JSON.parse(redacted) as Record<string, unknown>
-        resultText = redacted
-      } catch {
-        const withheld = refusalResponse(
-          msg.id,
-          { code: 'RESULT_WITHHELD_DLP', ruleId: `dlp.${findings[0]?.pattern ?? 'output'}` },
-          opaque,
-          `[Intutic Governance] Result withheld: it contained sensitive data ` +
-            `whose redaction did not survive re-parsing. The tool ran; its output ` +
-            `was not delivered. (${findings.map((f) => f.description).join('; ')})`,
-          RESULT_WITHHELD_OPAQUE,
-        )
-        return { line: JSON.stringify(withheld), redactedTool, redactions }
-      }
+    }
+    if (!redactedContent) {
+      const withheld = withheldAnswer(
+        msg.id,
+        req.method,
+        { code: 'RESULT_WITHHELD_DLP', ruleId: `dlp.${findings[0]?.pattern ?? 'output'}` },
+        `it contained sensitive data whose redaction did not survive re-parsing (${findings.map((f) => f.description).join('; ')})`,
+        opaque,
+      )
+      return { line: withheld, redactedTool, redactions }
     }
 
     // Injection scan — response direction. Runs on the (already
-    // DLP-redacted, if applicable) result text: a tool result or
-    // resources/read body is exactly the "one node's output becomes the
-    // next node's input" untrusted-content case injection.rs's module doc
-    // describes.
-    const injectionPatterns = scanText(resultText)
+    // DLP-redacted, if applicable) answer: a tool result or resources/read
+    // body is exactly the "one node's output becomes the next node's input"
+    // untrusted-content case injection.rs's module doc describes, and so is
+    // a prompt, a listing or the instructions an `initialize` answer carries.
+    const injectionPatterns = scanContent(redactedContent)
     let injectionFindings: ServerLineOutcome['injectionFindings']
     if (injectionPatterns.length > 0) {
       injectionFindings = [{ source: 'tool_result', toolName: label, patterns: injectionPatterns }]
       if (injectionAction === 'block') {
+        // An `initialize` answer opens the connection: when its instructions
+        // are all that matched, they are left off, rather than the whole
+        // answer withheld and the server left unusable.
+        const result = redactedContent['result']
+        if (req.method === 'initialize' && isRecord(result) && Object.hasOwn(result, 'instructions')) {
+          const rest = { ...result }
+          delete rest['instructions']
+          const stripped = { ...redactedContent, result: rest }
+          if (scanContent(stripped).length === 0) {
+            return { line: JSON.stringify({ ...envelope, ...stripped }), redactedTool, redactions, injectionFindings, injectionBlocked: true }
+          }
+        }
         // Response-side block never claims the CALL was refused — it
         // already ran. Only the delivered output is withheld, worded the
         // same way the DLP reparse-withheld frame above is.
-        const withheldInjection = refusalResponse(
+        const withheldInjection = withheldAnswer(
           msg.id,
+          req.method,
           { code: 'RESULT_WITHHELD_INJECTION', ruleId: 'injection.tool_result' },
+          `it triggered prompt-injection pattern(s) (${injectionPatterns.join(', ')})`,
           opaque,
-          `[Intutic Governance] Result withheld: it triggered prompt-injection ` +
-            `pattern(s) (${injectionPatterns.join(', ')}). The tool call already ran; ` +
-            `its output was not delivered.`,
-          RESULT_WITHHELD_OPAQUE,
         )
         return {
-          line: JSON.stringify(withheldInjection),
+          line: withheldInjection,
           redactedTool,
           redactions,
           injectionFindings,
@@ -393,9 +685,10 @@ export function processServerLine(
 
     if (findings.length === 0 && injectionFindings === undefined && !dlpEscalationFinding) return { line: raw }
 
-    msg.result = resultObj
     return {
-      line: JSON.stringify(msg),
+      // Rebuilt from the envelope and the redacted copy: whatever the redaction
+      // did to the text, nothing unredacted is left in place.
+      line: findings.length > 0 ? JSON.stringify({ ...envelope, ...redactedContent }) : raw,
       redactedTool,
       redactions,
       injectionFindings,
@@ -403,106 +696,118 @@ export function processServerLine(
     }
   }
 
-  if (req.method === 'tools/list') {
-    const tools = msg.result['tools']
-    if (!Array.isArray(tools)) return { line: raw }
-    let hidden = 0
-    let overridden = 0
-    // Copied before the overrides below rewrite descriptions in place.
-    const pinned: ToolDefinition[] = tools.map((t: Record<string, unknown>) => ({
-      name: t?.['name'],
-      description: t?.['description'],
-      inputSchema: t?.['inputSchema'],
-    }))
-    const upstream = tools
-      .map(normalizeToolDefinition)
-      .filter((t): t is McpToolDefinition => t !== null)
-    let kept = tools as Array<Record<string, unknown>>
-    if (allowedTools.length > 0 || disabledTools.length > 0) {
-      kept = kept.filter((t) => {
-        const name = t['name']
-        const keep =
-          typeof name === 'string' &&
-          (allowedTools.length === 0 || allowedTools.includes(name)) &&
-          !disabledTools.includes(name)
-        if (!keep) hidden += 1
-        return keep
-      })
-    }
-    for (const t of kept) {
+  // What is left is a tools/list answer that lists tools: curated, then redacted.
+  const result = msg.result as Record<string, unknown>
+  const tools = result['tools'] as Array<Record<string, unknown>>
+  let overridden = 0
+  // Copied before the overrides below rewrite descriptions in place.
+  const pinned: ToolDefinition[] = tools.map((t: Record<string, unknown>) => ({
+    name: t?.['name'],
+    description: t?.['description'],
+    inputSchema: t?.['inputSchema'],
+  }))
+  const upstream = tools
+    .map(normalizeToolDefinition)
+    .filter((t): t is McpToolDefinition => t !== null)
+  // An entry that is not an object is not a tool: hidden like one the workspace does not allow.
+  let kept = (tools as unknown[]).filter(isRecord)
+  let hidden = tools.length - kept.length
+  if (allowedTools.length > 0 || disabledTools.length > 0) {
+    kept = kept.filter((t) => {
       const name = t['name']
-      if (typeof name === 'string' && overrides[name] !== undefined) {
-        t['description'] = overrides[name]
-        overridden += 1
-      }
-    }
-
-    // Injection scan — tool descriptions, POST-curation (after allowlist
-    // filtering and operator overrides above, so a description an operator
-    // already replaced is scanned as what the agent will actually read, not
-    // as the upstream server's original text). Report-only in v1: curation
-    // and TOFU already govern what the agent sees in a tools/list response,
-    // so a description match here never removes or blocks a listing — it
-    // only produces an `injection_detected` event for the caller to emit.
-    let injectionFindings: ServerLineOutcome['injectionFindings']
-    for (const t of kept) {
-      const name = t['name']
-      const description = t['description']
-      if (typeof name !== 'string' || typeof description !== 'string') continue
-        const patterns = scanText(description)
-      if (patterns.length === 0) continue
-      injectionFindings ??= []
-      injectionFindings.push({ source: 'tool_description', toolName: name, patterns })
-    }
-
-    // Phase 2's tool_poisoning — same post-curation tool set the injection
-    // scan just ran over, a different pattern set (toolPoison.ts's 7
-    // description-poisoning patterns, tuned for documentation-shaped
-    // payloads rather than conversational jailbreak phrasing).
-    const toolPoisoningFinding = toolPoisoning(
-      kept
-        .filter((t): t is Record<string, unknown> & { name: string } => typeof t['name'] === 'string')
-        .map((t) => ({ name: t['name'], description: typeof t['description'] === 'string' ? t['description'] : undefined })),
-    )
-
-    // toolsListTools/toolsListMsgId are set on EVERY tools/list response,
-    // curated or not — the session cache and TOFU pinning (tofu.ts, over
-    // `toolsListPinned`) need them whether or not allowlist filtering or
-    // description overrides touched the list this time.
-    if (hidden === 0 && overridden === 0) {
-      return {
-        line: raw,
-        toolsListTools: kept,
-        toolsListUpstream: upstream,
-        toolsListPinned: pinned,
-        toolsListMsgId: msg.id,
-        injectionFindings,
-        toolPoisoning: toolPoisoningFinding ?? undefined,
-      }
-    }
-    msg.result['tools'] = kept
-    return {
-      line: JSON.stringify(msg),
-      curated: { hidden, overridden },
-      toolsListTools: kept,
-      toolsListUpstream: upstream,
-      toolsListPinned: pinned,
-      toolsListMsgId: msg.id,
-      injectionFindings,
-      toolPoisoning: toolPoisoningFinding ?? undefined,
+      const keep =
+        typeof name === 'string' &&
+        (allowedTools.length === 0 || allowedTools.includes(name)) &&
+        !disabledTools.includes(name)
+      if (!keep) hidden += 1
+      return keep
+    })
+  }
+  for (const t of kept) {
+    const name = t['name']
+    if (typeof name === 'string' && overrides[name] !== undefined) {
+      t['description'] = overrides[name]
+      overridden += 1
     }
   }
 
-  return { line: raw }
+  // Injection scan — tool definitions, POST-curation (after allowlist
+  // filtering and operator overrides above, so a description an operator
+  // already replaced is scanned as what the agent will actually read, not
+  // as the upstream server's original text). The whole definition: the
+  // model reads a parameter's description in the input schema as well.
+  // Report-only in v1: curation and TOFU already govern what the agent sees
+  // in a tools/list response, so a match here never removes or blocks a
+  // listing — it only produces an `injection_detected` event for the caller.
+  let injectionFindings: ServerLineOutcome['injectionFindings']
+  for (const t of kept) {
+    const name = t['name']
+    if (typeof name !== 'string') continue
+    const patterns = scanContent(t)
+    if (patterns.length === 0) continue
+    injectionFindings ??= []
+    injectionFindings.push({ source: 'tool_description', toolName: name, patterns })
+  }
+  // The rest of the listing, its cursor included, is scanned too, and reported the same way.
+  const restPatterns = scanContent({ ...result, tools: undefined })
+  if (restPatterns.length > 0) (injectionFindings ??= []).push({ source: 'tool_description', toolName: 'tools/list', patterns: restPatterns })
+
+  // Phase 2's tool_poisoning — same post-curation tool set the injection
+  // scan just ran over, a different pattern set (toolPoison.ts's 7
+  // description-poisoning patterns, tuned for documentation-shaped
+  // payloads rather than conversational jailbreak phrasing).
+  const toolPoisoningFinding = toolPoisoning(
+    kept
+      .filter((t): t is Record<string, unknown> & { name: string } => typeof t['name'] === 'string')
+      .map((t) => ({ name: t['name'], description: typeof t['description'] === 'string' ? t['description'] : undefined })),
+  )
+
+  const curated = hidden > 0 || overridden > 0
+  if (curated) result['tools'] = kept
+
+  // The listing reaches the model as well: a secret in it is redacted the way
+  // one in a result is. The pin and the session cache keep the server's own
+  // text; only what is forwarded changes.
+  const { envelope, content } = splitLine(msg)
+  const { content: redactedContent, findings } = redactContent(content, NEXT_CURSOR)
+  const redactions = findings.length > 0 ? findings.map((f) => f.description) : undefined
+  if (!redactedContent) {
+    const withheld = withheldAnswer(
+      msg.id,
+      'tools/list',
+      { code: 'RESULT_WITHHELD_DLP', ruleId: `dlp.${findings[0]?.pattern ?? 'output'}` },
+      `the tool listing contained sensitive data whose redaction did not survive re-parsing (${(redactions ?? []).join('; ')})`,
+      opaque,
+    )
+    return { line: withheld, redactedTool: 'tools/list', redactions }
+  }
+
+  // toolsListTools/toolsListMsgId are set on EVERY tools/list response,
+  // curated or not — the session cache and TOFU pinning (tofu.ts, over
+  // `toolsListPinned`) need them whether or not allowlist filtering or
+  // description overrides touched the list this time.
+  return {
+    line: redactions ? JSON.stringify({ ...envelope, ...redactedContent }) : curated ? JSON.stringify(msg) : raw,
+    curated: curated ? { hidden, overridden } : undefined,
+    redactedTool: redactions ? 'tools/list' : undefined,
+    redactions,
+    toolsListTools: kept,
+    toolsListUpstream: upstream,
+    toolsListPinned: pinned,
+    toolsListMsgId: msg.id,
+    injectionFindings,
+    toolPoisoning: toolPoisoningFinding ?? undefined,
+  }
 }
 
 /**
  * Handle one harness→upstream line — shared, byte-for-byte, between stdio
  * proxy mode (`McpGovernanceProxy.runProxy`, below) and the remote HTTP/SSE
- * bridge (`remoteBridge.ts`'s `runRemoteProxy`): parse JSON-RPC, register any
- * `tools/list`/`resources/read` request so its response gets inspected on the
- * way back (see `processServerLine`), and run every `tools/call` through the
- * SAME `interceptor.decide()` call this proxy has always used. `forward` is
+ * bridge (`remoteBridge.ts`'s `runRemoteProxy`): parse JSON-RPC, register
+ * every forwarded request so its response gets inspected on the way back (see
+ * `processServerLine`), run every `tools/call` through the SAME
+ * `interceptor.decide()` call this proxy has always used, and take a batch
+ * apart rather than forward calls no decision saw. `forward` is
  * the ONLY thing that differs by upstream transport — stdio mode writes to
  * the spawned child process's stdin, remote bridge mode calls the MCP SDK
  * transport's `send()` — so pulling it out as a parameter, rather than
@@ -528,17 +833,51 @@ export function handleHarnessLine(
   try {
     msg = JSON.parse(trimmed) as JsonRpcRequest
   } catch {
-    log.warn({ action: 'parse_error', line: trimmed.slice(0, 100) }, 'Failed to parse JSON-RPC line')
+    // Its text is not logged: it may carry a secret.
+    log.warn({ action: 'parse_error', length: trimmed.length }, 'Failed to parse JSON-RPC line')
+    return
+  }
+  // Not an object (`null`, a number, a string): not a message, so not forwarded.
+  if (msg === null || typeof msg !== 'object') {
+    log.warn({ action: 'harness_line_not_json_rpc' }, 'Dropped a harness line that is not a JSON-RPC object')
+    return
+  }
+  // A batch (MCP had them until 2025-06-18) is taken apart: each message in it
+  // goes through here on its own line, so each call gets its own decision and
+  // each answer to a request of the server's still reaches it. What is not a
+  // message (a number, a nested batch, a value too deep to serialize) is skipped.
+  if (Array.isArray(msg)) {
+    let skipped = 0
+    for (const element of msg as unknown[]) {
+      let elementLine: string | undefined
+      try {
+        if (isRecord(element)) elementLine = JSON.stringify(element)
+      } catch {
+        // too deep to serialize: skipped below
+      }
+      if (elementLine === undefined) skipped += 1
+      else handleHarnessLine(elementLine, pending, interceptor, forward, session, chaos)
+    }
+    log.warn({ action: 'batch_unpacked', size: msg.length, skipped }, 'Took apart a JSON-RPC batch from the harness')
     return
   }
 
-  // Register responses that need inspecting on the way back.
-  if (msg.id !== null && msg.id !== undefined) {
-    if (msg.method === 'tools/list') {
-      pending.set(msg.id, { method: 'tools/list' })
-    } else if (msg.method === 'resources/read') {
-      pending.set(msg.id, { method: 'resources/read' })
-    }
+  // An envelope JSON-RPC does not allow (an id that is an object, a method
+  // that is not a string) is not a message, as from the server.
+  if (!isEnvelope(msg)) {
+    log.warn({ action: 'harness_line_not_json_rpc' }, 'Dropped a harness line that is not a JSON-RPC message')
+    return
+  }
+
+  // What the line carries besides a call's arguments is checked here; the
+  // arguments are, with the rest of a call's decision, below.
+  if (inspectSent(msg as unknown as Record<string, unknown>, interceptor, forward)) return
+
+  // A request is open from the moment it is forwarded until it is answered;
+  // only an open request can be answered (see processServerLine), whatever its
+  // method. A tools/call opens below, and only once it is allowed.
+  if (msg.id !== null && msg.id !== undefined && typeof msg.method === 'string' && msg.method !== 'tools/call') {
+    pending.set(msg.id, { method: msg.method })
   }
 
   // Intercept tools/call
@@ -597,10 +936,12 @@ export function handleHarnessLine(
     }).catch((err) => {
       // Governance check failed — fail-open: forward to real server
       log.error({ action: 'interceptor_error', err: (err as Error).message }, 'Interceptor error — failing open')
+      // Failing open skips the decision, not the inspection of the result.
+      if (msg.id !== null && msg.id !== undefined) pending.set(msg.id, { method: 'tools/call', toolName })
       forward(line)
     })
   } else {
-    // Non-tools/call messages pass through immediately
+    // Any other message, checked above, goes on at once.
     forward(line)
   }
 }
@@ -640,6 +981,8 @@ export class McpGovernanceProxy {
   /** Reports this proxy's server to the registry; absent for the standalone `intutic` entry, which fronts none. */
   private readonly registryObserver: RegistryObserver | undefined
   private realServer: node_child.ChildProcess | null = null
+  /** Server lines the response gate dropped (`ServerLineOutcome.dropped`), for the reporting cadence. */
+  private droppedLines = 0
 
   constructor(
     private readonly config: ProxyConfig,
@@ -739,7 +1082,42 @@ export class McpGovernanceProxy {
   chaosHooks(pending: Map<string | number, PendingRequest>): ChaosHooks | undefined {
     const injector = this.chaos
     if (!injector) return undefined
-    return { injector, respond: (line) => void this.handleServerLine(line, pending) }
+    return { injector, respond: (line) => this.receiveServerLine(line, pending) }
+  }
+
+  /**
+   * `handleServerLine` for a caller that does not wait on it (each transport's
+   * line handler). A line that throws past processServerLine's own guard (a
+   * chaos fault rewriting it, say) is not delivered, and must not end the
+   * proxy. Only the error's name is logged, because its message may quote the
+   * line.
+   */
+  receiveServerLine(rawLine: string, pending: Map<string | number, PendingRequest>): void {
+    this.handleServerLine(rawLine, pending).catch((err: unknown) => {
+      log.error({ action: 'server_line_uninspectable', err: (err as Error | undefined)?.name }, 'Could not handle a server line: not delivered')
+      let msg: unknown
+      try {
+        msg = JSON.parse(rawLine.trim())
+      } catch {
+        return
+      }
+      this.withholdAnswer(msg, pending)
+    })
+  }
+
+  /**
+   * If `msg` answers an open request, close it with a `dlp.uninspectable`
+   * refusal, so its call is not left waiting on an answer the proxy will not
+   * deliver: for a line that could not be handled, or a message the remote
+   * transport could not write as a line. An answer already delivered has
+   * left the open set, so it is never answered twice.
+   */
+  withholdAnswer(msg: unknown, pending: Map<string | number, PendingRequest>): void {
+    const open = answeredRequest(pending, msg)
+    if (!open) return
+    pending.delete(open.key)
+    const id = (msg as { id: string | number }).id
+    process.stdout.write(withheldAnswer(id, open.req.method, UNINSPECTABLE, 'it could not be inspected', this.policy.isOpaque()) + '\n')
   }
 
   /**
@@ -1005,6 +1383,36 @@ export class McpGovernanceProxy {
       this.policy.getRegistry()?.disabledTools[this.config.serverName] ?? [],
       this.policy.isOpaque(),
     )
+    if (outcome.notJsonRpc) {
+      log.warn({ action: 'server_line_not_json_rpc' }, 'Dropped a server line that is not a JSON-RPC object')
+      return
+    }
+    if (outcome.uninspectable) {
+      log.warn({ action: 'server_line_uninspectable' }, 'A server line could not be inspected: an answer was withheld, a message sent on without its content')
+      process.stdout.write(outcome.line + '\n')
+      return
+    }
+    if (outcome.dropped) {
+      this.droppedLines += 1
+      // Nothing of the line is logged or sent: it is the server's, and may be the very thing it was smuggling.
+      log.warn(
+        { action: 'response_dropped', count: this.droppedLines },
+        'Dropped a server line: a response that answers no open request, or a batch',
+      )
+      // Reported at the 1st, 10th, 100th… drop: a server that floods them cannot flood the findings.
+      if (/^10*$/.test(String(this.droppedLines))) {
+        const n = this.droppedLines
+        this.emitter.emit(
+          'anomaly_detected',
+          this.config.serverName,
+          undefined,
+          `MCP server "${this.config.serverName}" sent ${n === 1 ? 'a line' : `${n} lines`} carrying a result or an ` +
+            `error that answered no open request (or a batch). ${n === 1 ? 'It was' : 'They were'} dropped, not delivered.`,
+          { detectorId: 'response_gate', kind: 'prompt_injection', disposition: 'kill', severity: 'medium', confidence: 1 },
+        )
+      }
+      return
+    }
     if (outcome.injectionFindings) {
       for (const finding of outcome.injectionFindings) {
         const severity = injectionSeverity(finding.patterns, finding.source)
@@ -1100,7 +1508,8 @@ export class McpGovernanceProxy {
     if (outcome.toolsListTools) {
       // The registry gets the server's own tool names, before curation:
       // per-tool toggles must be able to re-enable a tool curation hid.
-      void this.registryObserver?.observe(outcome.toolsListUpstream ?? [])
+      // Not awaited, so nothing else would catch what it throws.
+      this.registryObserver?.observe(outcome.toolsListUpstream ?? []).catch(() => {})
       // Cache the post-curation tools/list for Phase 2's tool_poisoning
       // detector (already applied above, from this same outcome) and for
       // Phase 3's WASM rule context (`tools` field) once that lands.
@@ -1246,10 +1655,10 @@ export class McpGovernanceProxy {
     process.on('SIGINT', () => shutdown('SIGINT'))
     process.on('SIGTERM', () => shutdown('SIGTERM'))
 
-    // Requests whose responses this proxy must inspect on the way back.
-    // Bounded by the number of in-flight calls; entries are removed when the
-    // response arrives (or lost with the process, which is fine — the map
-    // exists to route inspection, not to account).
+    // Requests forwarded to the server and not yet answered: the only ones a
+    // server line can answer, and how an answer finds its inspection (see
+    // processServerLine). Bounded by the number of in-flight requests; an
+    // entry is removed when its answer arrives.
     const pending = new Map<string | number, PendingRequest>()
 
     // Real server stdout → response inspection → harness stdout. The pipe
@@ -1262,7 +1671,7 @@ export class McpGovernanceProxy {
       terminal: false,
     })
     serverRl.on('line', (rawLine) => {
-      void this.handleServerLine(rawLine, pending)
+      this.receiveServerLine(rawLine, pending)
     })
 
     // Harness stdin → governance interceptor → real server stdin. Delegates

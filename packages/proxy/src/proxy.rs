@@ -3948,7 +3948,22 @@ async fn handle_proxy_call(
     let client_body = body_bytes.clone();
 
     let mut body_str = String::from_utf8_lossy(&body_bytes).into_owned();
-    let mut body_json: serde_json::Value = serde_json::from_str(&body_str).unwrap_or_default();
+    let mut body_json: serde_json::Value = match serde_json::from_str(&body_str) {
+        Ok(v) => v,
+        // Shaped like JSON but unreadable (nested past serde_json's limit, a
+        // `NaN`, a lone surrogate): read as no body, every check below would
+        // see nothing and the request would go upstream unchecked.
+        Err(e) if body_str.trim_start().starts_with(['{', '[']) => {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                "invalid_body",
+                &format!(
+                    "Request JSON does not parse ({e}); the proxy cannot read it, so it cannot check it"
+                ),
+            );
+        }
+        Err(_) => serde_json::Value::Null,
+    };
     let model = extract_model(&body_json);
 
     // Intercept `/intutic-predict` and `/intutic predict` slash commands pre-flight
@@ -5232,6 +5247,26 @@ async fn handle_proxy_call(
     );
 
     let request_tool_calls = crate::manifest::extract_request_tool_invocations(&body_json);
+    // A call whose string arguments nest past serde_json's limit names no
+    // path or command the detectors can read; refused like a body that deep.
+    if request_tool_calls
+        .iter()
+        .chain(&crate::manifest::extract_responses_outcome_items(
+            &body_json,
+        ))
+        .any(|c| {
+            c.source == crate::manifest::InvocationSource::Call
+                && c.input
+                    .as_str()
+                    .is_some_and(crate::manifest::nested_too_deep)
+        })
+    {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_body",
+            "A tool call's arguments nest deeper than 128 levels; the proxy cannot read them, so it cannot check them",
+        );
+    }
     // The extractor walks the request's full message history, and harnesses
     // resend that history every turn — so the raw extract is cumulative, and
     // appending it wholesale duplicated the entire history into the stored
@@ -8656,6 +8691,20 @@ async fn handle_proxy_call(
             // And the decide rules' tools: a block an `on: tool_call` rule
             // names is held, and asked about once the rules above allow it.
             let decide_tools = decide_rules_clone.tools();
+            // Whether a check that refuses is in force on this stream: what a
+            // `data:` line nested too deep to read is refused under.
+            let stream_enforces = response_gate_cfg.enabled
+                && (!denied_tools_clone.is_empty()
+                    || sso_group_gate_clone
+                        .as_ref()
+                        .is_some_and(|g| g.can_refuse())
+                    || hook_rule_set_clone.has_enforcing()
+                    || sql_guard_policies_clone
+                        .iter()
+                        .any(crate::plugins::sql_guard::SqlGuardPolicy::refuses)
+                    || !arg_gates_clone.is_empty()
+                    || (response_gate_cfg.fail_closed
+                        && decide_rules_clone.has_enforcing_tool_rules()));
             let mut sql_hold = (response_gate_cfg.enabled
                 && (!sql_guard_policies_clone.is_empty()
                     || !hook_rule_set_clone.is_empty()
@@ -8664,7 +8713,11 @@ async fn handle_proxy_call(
             .then(|| {
                 crate::plugins::sql_guard::StreamHold::new(sql_guard_policies_clone.clone())
                     .with_hook_rules(hook_rule_set_clone.clone())
-                    .with_decide_tools(decide_tools)
+                    .with_decide_tools(
+                        decide_tools,
+                        response_gate_cfg.fail_closed
+                            && decide_rules_clone.has_enforcing_tool_rules(),
+                    )
                     .with_arg_gates(arg_gates_clone.clone())
             });
             // `on: response` rules judge the text once the stream is complete,
@@ -8871,6 +8924,15 @@ async fn handle_proxy_call(
                             // See `plugins::response_gate`.
                             let name_denial = if replayed {
                                 None
+                            } else if stream_enforces
+                                && crate::plugins::response_gate::deep_data_line(&line)
+                            {
+                                // It may open a tool call no gate can read.
+                                Some(crate::plugins::response_gate::Denial {
+                                    reason:
+                                        crate::plugins::response_gate::DenialReason::Unparseable,
+                                    block_index: 0,
+                                })
                             } else {
                                 crate::plugins::response_gate::gate_stream_line(
                                     &response_gate_cfg,
@@ -10901,6 +10963,18 @@ async fn handle_proxy_call(
         done_received: None,
     });
 
+    // A call whose JSON-shaped arguments serde_json cannot read has no key
+    // the gates can judge. The gates judge the readable calls either way; this
+    // one is refused below under `fail_closed`, as an unparseable body is.
+    let unreadable_call = parsed_response.as_ref().is_some_and(|b| {
+        crate::routing::integrity::response_tool_calls(b)
+            .iter()
+            .any(|(_, _, raw)| {
+                raw.as_deref()
+                    .is_some_and(crate::manifest::unreadable_arguments)
+            })
+    });
+
     // ── Response-side tool gate ───────────────────────────────────────
     //
     // Enforced on the model's own output, not only on the next request's
@@ -10971,6 +11045,24 @@ async fn handle_proxy_call(
             &arg_gates,
         )
     });
+    // The unreadable call: each gate in force refuses it exactly as it refuses
+    // a body that does not parse (`None`), which is only under `fail_closed`.
+    let response_denial = match response_denial {
+        None if unreadable_call => {
+            use crate::plugins::response_gate as rg;
+            let cfg = &state.config.intutic_settings.response_gate;
+            match rg::gate_response(cfg, None, &wasm_ctx.denied_tools)
+                .or_else(|| rg::gate_response_sso_groups(cfg, None, sso_group_gate.as_ref()))
+                .or_else(|| rg::gate_response_sql(cfg, None, &sql_guard_policies).0)
+                .or_else(|| rg::gate_response_hook_rules(cfg, None, &hook_rule_set).0)
+                .or_else(|| rg::gate_response_args(cfg, None, &arg_gates))
+            {
+                Some(d) => Some(d),
+                None => rg::gate_response_decide(cfg, None, &decide_rules).await,
+            }
+        }
+        d => d,
+    };
     // Decide rules on the calls every gate above allowed (protection 1: a
     // deterministic refusal asks no engine anything).
     let response_denial = match response_denial {

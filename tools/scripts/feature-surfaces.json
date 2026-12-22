@@ -110,7 +110,7 @@
           "guide/graph-guardrails.md#stop-and-ask-me-first",
           { "ref": "reference/gate-sdk.md#holds", "badge": false }
         ],
-        "website": [{ "file": "index.html", "contains": "with the review-hold bypass on, the identical retry then passes" }],
+        "website": [{ "file": "saas/comparison-approval-cell.html", "contains": "with the review-hold bypass on, the identical retry then passes" }],
         "events": [],
         "enforcement": [
           "hook:HELD",
@@ -158,7 +158,7 @@
         "kitkat": ["intutic_mcp_budget_remaining"],
         "terraform": ["workspace_settings.mcpBudgets"],
         "docs": ["guide/mcp-governance.md#call-budgets"],
-        "website": [{ "file": "index.html", "contains": "Call budgets cap calls per hour or per day" }],
+        "website": [{ "file": "saas/faq-mcp-answer.html", "contains": "Call budgets cap calls per hour or per day" }],
         "events": ["mcp.budget.threshold", "mcp.budget.exceeded"],
         "enforcement": ["mcp:BUDGET_EXCEEDED", "mcp:BUDGET_UNAVAILABLE", { "file": "packages/mcp-proxy/src/budget.ts" }]
       }
@@ -177,7 +177,7 @@
         "kitkat": ["SERVER_HELD"],
         "terraform": ["workspace_settings.mcpHighRiskToolChange"],
         "docs": ["guide/mcp-governance.md#tool-change-risk"],
-        "website": [{ "file": "index.html", "contains": "rule-based risk score" }],
+        "website": [{ "file": "saas/faq-mcp-answer.html", "contains": "rule-based risk score" }],
         "events": ["mcp.server.tool_change_risk", { "ref": "siem:mcp_server_changes", "badge": false }],
         "enforcement": ["mcp:SERVER_HELD", "hook:SERVER_HELD", "gate:SERVER_HELD", { "file": "packages/shared-types/src/mcpToolRisk.ts" }]
       }
@@ -196,7 +196,7 @@
         "kitkat": ["sso_group.high_risk."],
         "terraform": { "none": "the policy is configured under sso-group-policy" },
         "docs": ["concepts/circuit-breaker.md#_3-sso-group-clearance"],
-        "website": [{ "file": "index.html", "contains": "SSO and SCIM groups decide who may run high-risk tools, in every gate" }],
+        "website": [{ "file": "saas/pricing-section.html", "contains": "SSO group policy for high-risk tools" }],
         "events": [{ "file": "packages/proxy/src/telemetry.rs", "contains": "\"sso_group\"" }],
         "enforcement": [
           "hook:SSO_GROUP",
@@ -224,7 +224,6 @@
         "terraform": { "none": "the identity provider owns group membership" },
         "docs": ["guide/scim.md#groups-clear-high-risk-tools"],
         "website": [
-          { "file": "index.html", "contains": "SSO and SCIM groups" },
           { "file": "saas/pricing-section.html", "contains": "SCIM provisioning, with cost per team" }
         ],
         "events": ["scim.user.changed", "scim.group.changed", "siem:scim_changes"],
@@ -299,7 +298,7 @@
         "kitkat": { "none": "alerts are for operators" },
         "terraform": ["intutic_notification_rule"],
         "docs": ["concepts/trace-integrity.md#alerts"],
-        "website": [{ "file": "index.html", "contains": "a gate that has stopped reporting for 48 hours, a failed trace integrity check" }],
+        "website": [{ "file": "saas/faq-records-answer.html", "contains": "a gate that has stopped reporting for 48 hours, a failed trace integrity check" }],
         "events": ["governance.gate.silent", "governance.gate.recovered", "governance.integrity.failed", "siem:governance_alerts"],
         "enforcement": []
       }
@@ -329,7 +328,7 @@
         "terraform": ["intutic_siem_destination"],
         "docs": ["guide/siem-export.md#choosing-sources"],
         "website": [
-          { "file": "index.html", "contains": "SIEM export streams traces, incidents, sign-ins, settings changes" },
+          { "file": "saas/faq-records-answer.html", "contains": "SIEM export streams traces, incidents, sign-ins, settings changes" },
           { "file": "saas/pricing-section.html", "contains": "<li><span>SIEM export</span></li>" }
         ],
         "events": [
@@ -376,7 +375,7 @@
           { "file": "packages/terraform-provider-intutic/internal/provider/siem_destination_resource.go", "contains": "secret_rotation_triggers" }
         ],
         "docs": ["guide/settings.md#verifying-webhook-signatures", { "ref": "guide/siem-export.md#verifying-webhook-signatures", "badge": false }],
-        "website": [{ "file": "index.html", "contains": "is signed with an HMAC-SHA256" }],
+        "website": [{ "file": "saas/faq-records-answer.html", "contains": "is signed with an HMAC-SHA256" }],
         "events": ["webhook.secret.rotated", "siem:secret_rotations"],
         "enforcement": []
       }
@@ -395,7 +394,7 @@
         "kitkat": { "none": "not agent-facing" },
         "terraform": { "none": "not configuration" },
         "docs": ["guide/audit-timeline.md#what-it-shows"],
-        "website": [{ "file": "index.html", "contains": "sign-ins" }],
+        "website": [{ "file": "saas/faq-records-answer.html", "contains": "sign-ins" }],
         "events": ["auth.login.failed", { "ref": "siem:login_events", "badge": false }],
         "enforcement": []
       }
@@ -432,7 +431,7 @@
           "guide/compliance-evidence.md#verifying-an-archive",
           "guide/framework-mapping.md#who-downloaded-what"
         ],
-        "website": [{ "file": "index.html", "contains": "MITRE ATLAS, with coverage reports as JSON, Markdown, CSV or PDF" }],
+        "website": [{ "file": "saas/faq-compliance-answer.html", "contains": "MITRE ATLAS, with coverage reports as JSON, Markdown, CSV or PDF" }],
         "events": ["evidence.exported", "siem:evidence_exports"],
         "enforcement": [
         ]
@@ -576,7 +575,7 @@
         "terraform": { "none": "reporting" },
         "docs": ["guide/budgets.md#cost-per-branch-and-commit"],
         "website": [
-          { "file": "index.html", "contains": "Cost by developer, team, branch and pull request" },
+          { "file": "saas/spending-card-text.html", "contains": "Cost by developer, team, branch and pull request" },
           { "file": "saas/pricing-section.html", "contains": "Cost per developer, branch and pull request" }
         ],
         "events": { "none": "read-only analytics" },
@@ -611,7 +610,7 @@
         "kitkat": { "none": "reporting" },
         "terraform": { "none": "the webhook secret is shown once and belongs in GitHub's settings, not in Terraform state" },
         "docs": ["guide/budgets.md#cost-per-pull-request"],
-        "website": [{ "file": "index.html", "contains": "intutic usage pull-requests" }],
+        "website": [{ "file": "saas/hero-finops-panel.html", "contains": "intutic usage pull-requests" }],
         "events": { "none": "read-only analytics" },
         "enforcement": []
       }
@@ -639,7 +638,7 @@
         "kitkat": ["Owner, Admin or Engineering Manager"],
         "terraform": { "none": "approver roles are fixed in code" },
         "docs": ["guide/decisions.md#role-requirements", "guide/decisions.md#slack-interactive-reviews"],
-        "website": [{ "file": "index.html", "contains": "an owner, admin or engineering manager approves in Slack or the CLI" }],
+        "website": [{ "file": "saas/comparison-approval-cell.html", "contains": "an owner, admin or engineering manager approves in Slack or the CLI" }],
         "events": ["decision.approved", "decision.rejected", "siem:decision_reviews"],
         "enforcement": []
       }
@@ -775,7 +774,7 @@
         "kitkat": { "none": "an operator report" },
         "terraform": { "none": "an observation, not configuration" },
         "docs": ["guide/ai-inventory.md#what-is-collected", "guide/ai-inventory.md#how-status-is-decided"],
-        "website": [{ "file": "index.html", "contains": "an AI inventory flags the harnesses and MCP servers" }],
+        "website": [{ "file": "saas/faq-records-answer.html", "contains": "an ungoverned AI tool found in a machine's inventory" }],
         "events": ["inventory.ungoverned.detected", { "ref": "siem:governance_alerts", "badge": false }],
         "enforcement": [
           { "file": "services/sync-daemon/src/inventory.ts" },
@@ -926,7 +925,7 @@
           "intutic_members"
         ],
         "docs": ["guide/terraform.md#install", "guide/terraform.md#limits", "reference/terraform/index.md"],
-        "website": [{ "file": "index.html", "contains": "as code with the Terraform provider" }],
+        "website": [{ "file": "saas/sop-card-text.html", "contains": "as code with the Terraform provider" }],
         "events": { "none": "changes made through the provider are recorded as the API changes they are" },
         "enforcement": { "none": "configuration management, not enforcement" }
       }
@@ -1141,7 +1140,7 @@
           { "ref": "guide/tier-matrix.md#what-a-control-plane-adds", "badge": false },
           { "ref": "compare/portkey.md#where-portkey-is-stronger", "badge": false }
         ],
-        "website": [{ "file": "index.html", "contains": "Spend budgets per workspace, API key and member" }],
+        "website": [{ "file": "saas/comparison-cost-cell.html", "contains": "Spend budgets per workspace, API key and member" }],
         "events": ["finops.budget.threshold", "finops.budget.exceeded", "siem:budget_alerts"],
         "enforcement": [
           "proxy:BUDGET_EXCEEDED",
@@ -1169,7 +1168,7 @@
         "kitkat": ["names the budget (the workspace's, your key's or yours)"],
         "terraform": ["intutic_member_budget"],
         "docs": ["guide/budgets.md#member-budgets"],
-        "website": [{ "file": "index.html", "contains": "Spend budgets per workspace, API key and member" }],
+        "website": [{ "file": "saas/comparison-cost-cell.html", "contains": "Spend budgets per workspace, API key and member" }],
         "events": ["finops.budget.threshold", "finops.budget.exceeded", "siem:budget_alerts"],
         "enforcement": [
           "proxy:BUDGET_EXCEEDED"
@@ -1258,7 +1257,7 @@
     {"id": "openapi-and-sdk-reference", "title": "OpenAPI 3.1 document with response schemas, and the generated SDK API reference", "surfaces": {"api": {"none": "a description of every route rather than a route; generated from the route source with the route catalog"}, "dashboard": {"none": "developer documentation"}, "cli": {"none": "developer documentation; the CLI's response types are pinned to the schemas"}, "gateSdk": [{"file": "apps/docs/reference/sdk/gate/index.md"}], "clawdeSdk": [{"file": "apps/docs/reference/sdk/clawde/index.md"}, {"file": "apps/docs/reference/sdk/python/intutic_clawde/index.md"}], "mcpTools": {"none": "developer documentation"}, "kitkat": {"none": "developer documentation"}, "terraform": {"none": "developer documentation; the provider's response structs are held to the schemas by a test"}, "docs": [{"ref": "reference/openapi.md", "badge": false}, {"file": "apps/docs/public/openapi.json", "contains": "x-intutic-response-schema"}], "website": {"none": "developer documentation lives on the docs site"}, "events": {"none": "documentation"}, "enforcement": [{"file": "tools/scripts/gen-sdk-reference.mjs"}, {"file": "packages/shared-types/src/responses/index.ts"}]}},
     {"id": "governance-fail-closed", "title": "Governance checks fail closed: the hook gate, the gate SDKs and the AgentCore interceptor refuse GOVERNANCE_UNAVAILABLE", "surfaces": {"api": [{"ref": "POST /api/v1/hook-gate", "badge": false}, {"ref": "POST /api/v1/integrations/agentcore/gateway-check", "badge": false}], "dashboard": {"none": "a refused call is shown as the decision it is"}, "cli": {"none": "the CLI does not call the hook gate"}, "gateSdk": ["GOVERNANCE_UNAVAILABLE", {"file": "packages/shared-types/fixtures/hook-gate-response-vectors.json", "contains": "governanceUnavailable"}], "clawdeSdk": ["GOVERNANCE_UNAVAILABLE"], "mcpTools": {"none": "the MCP proxy refuses with mcp:GOVERNANCE_UNAVAILABLE; no tool reports it"}, "kitkat": ["GOVERNANCE_UNAVAILABLE"], "terraform": {"none": "the fail mode is each client's setting (failClosed, INTUTIC_FAIL_OPEN), not workspace configuration"}, "docs": [{"ref": "reference/gate-sdk.md#fail-closed-defaults", "badge": false}], "website": [{"file": "index.html", "contains": "fails closed if the gate crashes"}], "events": {"none": "a refusal is recorded as its gate's decision"}, "enforcement": [{"file": "tools/agentcore-interceptor/src/handler.ts", "contains": "INTUTIC_FAIL_OPEN"}, "mcp:GOVERNANCE_UNAVAILABLE", "proxy:GOVERNANCE_UNAVAILABLE"]}},
     {"id": "judge-plan-gating", "title": "LLM judging runs only on plans that include it", "surfaces": {"api": [{"ref": "POST /api/v1/judge/chunk", "badge": false}, {"ref": "GET /api/v1/auth/key-context", "badge": false}], "dashboard": {"none": "the plan decides; nothing to set"}, "cli": {"none": "the plan decides; nothing to set"}, "gateSdk": {"none": "the gates make no judge calls"}, "clawdeSdk": {"none": "the proxy decides whether to judge; the SDK sends the request either way"}, "mcpTools": {"none": "the plan decides; nothing to call"}, "kitkat": {"none": "an unjudged response carries no note the agent must read"}, "terraform": {"none": "the plan decides; nothing to configure"}, "docs": [{"ref": "guide/trajectory-monitor.md#what-runs-on-which-plan", "badge": false}, {"ref": "guide/tier-matrix.md#what-a-paid-plan-adds-on-top-of-connected", "badge": false}], "website": {"none": "the pricing section lists plans, not the judge"}, "events": {"none": "a skipped judge call is not an event"}, "enforcement": [{"file": "packages/proxy/src/key_context.rs", "contains": "llm_judge_enabled"}]}},
-    {"id": "task-management", "title": "Task management reads Jira, Linear and PagerDuty; /intutic initialize lists open tickets", "surfaces": {"api": ["GET /api/v1/task-management/connections", {"ref": "POST /api/v1/task-management/connections", "auth": "OWNER/ADMIN"}, {"ref": "DELETE /api/v1/task-management/connections/:connectionId", "auth": "OWNER/ADMIN"}, {"ref": "POST /api/v1/task-management/connections/:connectionId/test", "auth": "OWNER/ADMIN"}], "dashboard": [], "cli": ["tasks list --json", "tasks add --provider --base-url --project-key --account-email --token --token-file", "tasks test", "tasks remove"], "gateSdk": {"none": "the gates decide tool calls; task context attaches to sessions"}, "clawdeSdk": [{"file": "packages/clawde-sdk/src/control-plane.ts", "contains": "public async createTaskConnection("}, {"file": "packages/clawde-sdk/src/control-plane.ts", "contains": "public async listTaskConnections("}, {"file": "packages/intutic-clawde/intutic_clawde/control_plane.py", "contains": "def create_task_connection("}, {"file": "packages/intutic-clawde/intutic_clawde/control_plane.py", "contains": "def list_task_connections("}], "mcpTools": {"none": "ticket context reaches the agent through /intutic initialize at the LLM proxy, not an MCP tool"}, "kitkat": {"none": "the agent reads tickets through /intutic initialize, which describes itself"}, "terraform": ["intutic_task_connection"], "docs": [{"ref": "guide/settings.md#integrations", "badge": false}], "website": [{"file": "index.html", "contains": "jira.svg"}], "events": {"none": "a connection change is recorded, not notified"}, "enforcement": [{"file": "packages/shared-types/src/taskManagement.ts", "contains": "'jira' | 'pagerduty' | 'linear'"}]}},
+    {"id": "task-management", "title": "Task management reads Jira, Linear and PagerDuty; /intutic initialize lists open tickets", "surfaces": {"api": ["GET /api/v1/task-management/connections", {"ref": "POST /api/v1/task-management/connections", "auth": "OWNER/ADMIN"}, {"ref": "DELETE /api/v1/task-management/connections/:connectionId", "auth": "OWNER/ADMIN"}, {"ref": "POST /api/v1/task-management/connections/:connectionId/test", "auth": "OWNER/ADMIN"}], "dashboard": [], "cli": ["tasks list --json", "tasks add --provider --base-url --project-key --account-email --token --token-file", "tasks test", "tasks remove"], "gateSdk": {"none": "the gates decide tool calls; task context attaches to sessions"}, "clawdeSdk": [{"file": "packages/clawde-sdk/src/control-plane.ts", "contains": "public async createTaskConnection("}, {"file": "packages/clawde-sdk/src/control-plane.ts", "contains": "public async listTaskConnections("}, {"file": "packages/intutic-clawde/intutic_clawde/control_plane.py", "contains": "def create_task_connection("}, {"file": "packages/intutic-clawde/intutic_clawde/control_plane.py", "contains": "def list_task_connections("}], "mcpTools": {"none": "ticket context reaches the agent through /intutic initialize at the LLM proxy, not an MCP tool"}, "kitkat": {"none": "the agent reads tickets through /intutic initialize, which describes itself"}, "terraform": ["intutic_task_connection"], "docs": [{"ref": "guide/settings.md#integrations", "badge": false}], "website": {"none": "a workspace integration the site does not describe; the privacy policy only names Jira and Linear as data a workspace can connect"}, "events": {"none": "a connection change is recorded, not notified"}, "enforcement": [{"file": "packages/shared-types/src/taskManagement.ts", "contains": "'jira' | 'pagerduty' | 'linear'"}]}},
     {"id": "managed-agents-confirmer", "title": "Anthropic Managed Agents: the session confirmer reads every confirmation before answering", "surfaces": {"api": [{"ref": "POST /api/v1/hook-gate", "badge": false}], "dashboard": {"none": "a library for the customer's webhook handler"}, "cli": {"none": "a library for the customer's webhook handler"}, "gateSdk": [{"file": "packages/gate-js/src/managedAgents.ts", "contains": "IntuticSessionConfirmer"}, {"file": "packages/intutic-clawde/intutic_clawde/gate/adapters/managed_agents.py", "contains": "IntuticSessionConfirmer"}], "clawdeSdk": {"none": "the confirmer ships with the gate SDKs"}, "mcpTools": {"none": "the session's MCP tools pause for the confirmer; no tool is added"}, "kitkat": {"none": "the managed session does not read the skill"}, "terraform": {"none": "not configuration"}, "docs": ["integrations/anthropic-managed-agents.md#_2-wire-the-confirmer"], "website": {"none": "an integration detail the docs carry"}, "events": {"none": "each confirmation is a hook-gate decision, recorded as one"}, "enforcement": {"none": "the hook gate decides; the confirmer relays its verdict"}}},
     {"id": "semantic-skill-analysis", "title": "Semantic skill analysis judges the whole file; a longer one is partially scanned", "surfaces": {"api": [{"ref": "POST /api/v1/workspaces/:workspaceId/skills/report", "badge": false}], "dashboard": [], "cli": [{"ref": "skill audit", "badge": false}], "gateSdk": {"none": "skill files are audited by the CLI and the sync daemon"}, "clawdeSdk": {"none": "skill files are audited by the CLI and the sync daemon"}, "mcpTools": {"none": "skill files are audited by the CLI and the sync daemon"}, "kitkat": {"none": "an audit of skills, not an agent action"}, "terraform": ["workspace_settings.semanticSkillAnalysisEnabled"], "docs": ["guide/skill-scanning.md#semantic-analysis-optional", {"file": "apps/docs/reference/workspace-settings.md", "contains": "`semanticSkillAnalysisEnabled`"}], "website": {"none": "the site does not describe skill audits"}, "events": ["skill.semantic.flagged"], "enforcement": []}},
     {"id": "notification-event-routing", "title": "Every notification event a rule can name is emitted, routed and offered", "surfaces": {"api": [{"ref": "POST /api/v1/notifications/rules", "auth": "OWNER/ADMIN", "badge": false}], "dashboard": [], "cli": [{"ref": "notifications create --event", "badge": false}], "gateSdk": {"none": "operator configuration"}, "clawdeSdk": {"none": "operator configuration"}, "mcpTools": {"none": "operator configuration"}, "kitkat": {"none": "operator configuration"}, "terraform": [{"ref": "intutic_notification_rule", "badge": false}], "docs": [{"ref": "guide/settings.md#rule-filters", "badge": false}], "website": {"none": "the site lists notification channels, not event types"}, "events": ["plan.rejected", "plan.closed", "identity.offboarding.completed", "sop.cascade.alert", "sop.cascade.invalidated", "finops.tokens.classified", "org.cells.deprovision_scheduled", "org.cells.deprovision_canceled", "org.cells.deprovisioned"], "enforcement": [{"file": "tools/scripts/check-feature-surfaces.js", "contains": "checkNotificationEvents"}]}},

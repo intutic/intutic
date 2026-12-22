@@ -224,9 +224,10 @@ export function scanToolInput(toolInput: unknown): DlpScanResult {
 }
 
 /**
- * Format DLP findings into a human-readable block reason.
+ * Format DLP findings into a human-readable block reason. `subject` names what
+ * was blocked: a tool call, or another message the agent sent (proxy.ts).
  */
-export function formatDlpBlockReason(findings: DlpFinding[]): string {
+export function formatDlpBlockReason(findings: DlpFinding[], subject = 'Tool call'): string {
   const list = findings.map((f) => `• ${f.description}`).join('\n')
-  return `Tool call blocked by Intutic DLP scanner. Sensitive data detected:\n${list}`
+  return `${subject} blocked by Intutic DLP scanner. Sensitive data detected:\n${list}`
 }

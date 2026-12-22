@@ -34,10 +34,10 @@ line-for-line mirror of `PolicyClient.matchRule` in
     when a later rule refuses it
   * `toolPattern` is tested against the tool name, `argPattern` against the
     serialised tool input
-  * the serialisation is the `JSON.stringify(tool_input ?? {})` shape both
-    mirrors match against — compact separators, insertion order, non-ASCII
-    left intact — or the consumers diverge on the exact input they disagree
-    about (see `serialise_tool_input`)
+  * the serialisation is the shape both mirrors match against — compact,
+    non-ASCII left intact, each number as JavaScript writes it — or the
+    consumers diverge on the exact input they disagree about (see
+    `serialise_tool_input`)
   * a rule whose regex does not compile is SKIPPED, not fatal
 
 That last one is what makes this safe to run against a control plane that
@@ -61,6 +61,7 @@ import urllib.request
 from dataclasses import dataclass
 
 from .opaque import is_opaque_mode
+from .scope_match import arg_fires, arg_texts, js_json
 
 FETCH_TIMEOUT = 3.0
 
@@ -82,11 +83,21 @@ class SopRule:
 
     def matches(self, tool_name: str, tool_input_json: str) -> bool:
         """Mirror of matchSopRule, including its silent-skip on bad regex."""
+        return self._fires(tool_name, tool_input_json, None)
+
+    def _fires(self, tool_name: str, tool_input_json: str, args) -> bool:
+        """matches, given the texts of tool_input_json (arg_texts) when they were read once for every rule of a
+        call, else None."""
         try:
             if not re.search(self.tool_pattern, tool_name):
                 return False
             if self.arg_pattern is not None:
-                return bool(re.search(self.arg_pattern, tool_input_json))
+                # As written and with the keys the pattern names in key
+                # position spelled as it spells them (a tool that reads keys
+                # whatever their case runs COMMAND as command), and also with
+                # its exclusions removed when the input names a member twice
+                # with different values.
+                return arg_fires(re.compile(self.arg_pattern), *(args or arg_texts(tool_input_json)))
             return True
         except re.error:
             # Malformed regex in rule — skip silently, exactly as the control
@@ -95,13 +106,14 @@ class SopRule:
 
 
 def serialise_tool_input(tool_input: dict | None) -> str:
-    """The `JSON.stringify(tool_input ?? {})` both TS mirrors match against.
-
-    Compact separators, insertion order preserved, non-ASCII left intact.
-    Python's defaults (spaces after separators) would let an argPattern that
-    spans a key/value boundary match on one enforcement path and not the other.
+    """The tool input as both TS mirrors match it (js_json): compact, non-ASCII
+    left intact, each number as JavaScript writes it, a NaN or infinite one
+    null. `JSON.stringify(tool_input ?? {})` differs only in writing
+    integer-like keys first and escaping a lone surrogate. Python's defaults
+    (spaces after separators) would let an argPattern that spans a key/value
+    boundary match on one enforcement path and not the other.
     """
-    return json.dumps(tool_input or {}, separators=(",", ":"), ensure_ascii=False)
+    return js_json(tool_input or {})
 
 
 def parse_rules(payload: object) -> list[SopRule]:
@@ -221,11 +233,12 @@ def first_match(rules: list[SopRule], tool_name: str,
     (block, then require_approval, then warn), the first of that severity in
     control-plane order. ``None`` when none matches."""
     payload = serialise_tool_input(tool_input)
+    args = arg_texts(payload)
     decided: SopRule | None = None
     for rule in rules:
         if decided is not None and _SEVERITY.get(rule.action, 0) <= _SEVERITY.get(decided.action, 0):
             continue
-        if not rule.matches(tool_name, payload):
+        if not rule._fires(tool_name, payload, args):
             continue
         decided = rule
         if rule.action == ACTION_BLOCK:

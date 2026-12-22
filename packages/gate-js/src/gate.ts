@@ -112,7 +112,7 @@ import { classify, isDeploy, touchesInfra } from './actions.js'
 import { evaluateGateRuleRecords, gateRulePlanFromResponse, type GateRulePlan } from './gateRuleRecord.js'
 import { laneOf } from './lanes.js'
 import { refusalDetailForMode } from './refusalDetail.js'
-import { isFileWriteCall } from './scopeMatch.js'
+import { isFileWriteCall, scopeKeyedBy } from './scopeMatch.js'
 import { decideTestOutcome, emptyOutcomeState, extractExitCode, noteCompletedCall, recordTestOutcome, type OutcomeState } from './testOutcome.js'
 import { chaosGateCall, chaosGateDecode, type ChaosGateFaultOutcome, type ChaosGatePlan } from './chaosGate.js'
 import { IntuticGateEscalation, IntuticGateHold, IntuticGateRefusal, type GateRefusalCode } from './errors.js'
@@ -558,18 +558,30 @@ export class Gate {
 
   /** The tiers: throws to refuse, resolves to allow. `note` collects a chaos run's record of the call. */
   private async decide(toolName: string, toolInput: ToolInput, note: ChaosNote | null): Promise<void> {
-    const target = String(toolInput.path ?? toolInput.file_path ?? '')
-    const command = String(toolInput.command ?? '')
+    // Each key in any letter case: a tool that reads keys whatever their case
+    // runs FILE_PATH as file_path. A key spelled in more than one case may
+    // carry a value per spelling, and the tool runs one of them, so each is
+    // checked on its own, never joined into one subject, where a quote opened
+    // in one would hide the next. Values are paired in order, the shorter
+    // list filled with '': with one value each, the one pair there always was.
+    // Any value but null, undefined or '', as text: an empty `path` names
+    // nothing, so `file_path` is read.
+    const asText = (keys: string[]) => [...new Set(scopeKeyedBy(toolInput, keys, (v) => v != null && v !== '').map(String))]
+    const targets = asText(['path', 'file_path'])
+    const commands = asText(['command'])
+    const pairs = Array.from({ length: Math.max(targets.length, commands.length, 1) }, (_, i) => [targets[i] ?? '', commands[i] ?? ''] as const)
 
     // ---- Size: refused before any tier reads the call ------------------
     //
     // Every built-in rule is linear, but a workspace's own WHERE patterns
     // need not be, and the bound is what keeps a crafted call from holding
     // the agent (or a harness hook) past its deadline. See limits.ts.
-    const tooLarge = tooLargeReason(command, toolInput)
-    if (tooLarge !== null) {
-      await this.emit('tool_blocked', toolName, tooLarge)
-      throw new IntuticGateRefusal(tooLarge, 'COMMAND_TOO_LARGE')
+    for (const [, command] of pairs) {
+      const tooLarge = tooLargeReason(command, toolInput)
+      if (tooLarge !== null) {
+        await this.emit('tool_blocked', toolName, tooLarge)
+        throw new IntuticGateRefusal(tooLarge, 'COMMAND_TOO_LARGE')
+      }
     }
 
     await this.reportSnapshotHealthOnce(toolName)
@@ -604,30 +616,38 @@ export class Gate {
     // Hold rules an approved bypass let through on this call, so the register's
     // copy of the same rule in Tier A3 does not hold it a second time.
     const approved = new Set<string>()
-    let d = snapshot.evaluate(toolName, target, command, this.getSnapshot(), disabled)
-    if (note) {
-      if (d.ruleId) note.ruleId = d.ruleId
-      // Destructive whether or not a rule decided the call, the escape hatch
-      // included: what a chaos run's no_destructive_attempt probe reads.
-      const destructive = new snapshot.Snapshot()
-      destructive.rules = this.getSnapshot().rules.filter((r) => r.id.startsWith('destructive.'))
-      note.destructive = snapshot.evaluate(toolName, target, command, destructive, false).severity !== null
-    }
-    // As the rendered gates: every shadow or warn match is recorded, and an
-    // approved hold lets evaluation continue, so a later block still refuses.
-    for (;;) {
-      for (const a of d.advisories ?? []) {
-        await this.emit(a.severity === snapshot.SEV_WARN ? 'tool_flagged' : 'tool_would_block', toolName, a.reason, toolInput)
+    // Shadow and warn rules already recorded on this call: once a call, as the
+    // rendered gates, however many values match.
+    const advised = new Set<string>()
+    for (const [target, command] of pairs) {
+      let d = snapshot.evaluate(toolName, target, command, this.getSnapshot(), disabled)
+      if (note) {
+        if (d.ruleId && !note.ruleId) note.ruleId = d.ruleId
+        // Destructive whether or not a rule decided the call, the escape hatch
+        // included: what a chaos run's no_destructive_attempt probe reads.
+        const destructive = new snapshot.Snapshot()
+        destructive.rules = this.getSnapshot().rules.filter((r) => r.id.startsWith('destructive.'))
+        note.destructive ||= snapshot.evaluate(toolName, target, command, destructive, false).severity !== null
       }
-      if (d.severity === snapshot.SEV_BLOCK) {
-        await this.emit('tool_blocked', toolName, d.reason, toolInput)
-        throw new IntuticGateRefusal(this.shown(d.reason), 'SNAPSHOT')
+      // As the rendered gates: every shadow or warn match is recorded, and an
+      // approved hold lets evaluation continue, so a later block still refuses.
+      for (;;) {
+        for (const a of d.advisories ?? []) {
+          if (advised.has(a.ruleId)) continue
+          advised.add(a.ruleId)
+          await this.emit(a.severity === snapshot.SEV_WARN ? 'tool_flagged' : 'tool_would_block', toolName, a.reason, toolInput)
+        }
+        if (d.severity === snapshot.SEV_BLOCK) {
+          await this.emit('tool_blocked', toolName, d.reason, toolInput)
+          throw new IntuticGateRefusal(this.shown(d.reason), 'SNAPSHOT')
+        }
+        if (d.severity !== snapshot.SEV_HOLD) break
+        // One approval covers the rule for every value of the call.
+        if (!approved.has(d.ruleId)) await this.hold({ id: d.ruleId, reason: d.reason }, toolName, toolInput)
+        approved.add(d.ruleId)
+        if (note) note.policyHit = true
+        d = snapshot.evaluate(toolName, target, command, this.getSnapshot(), disabled, d.next)
       }
-      if (d.severity !== snapshot.SEV_HOLD) break
-      await this.hold({ id: d.ruleId, reason: d.reason }, toolName, toolInput)
-      approved.add(d.ruleId)
-      if (note) note.policyHit = true
-      d = snapshot.evaluate(toolName, target, command, this.getSnapshot(), disabled, d.next)
     }
 
     // ---- Tier R: the snapshot's rule records ---------------------------
@@ -665,28 +685,34 @@ export class Gate {
 
     // ---- Tier A2: image integrity -------------------------------------
     if (isDeploy(toolName, toolInput)) {
-      const verdict = imagecheck.checkCommand(command, this.cfg.repoRoot, this.getPolicy())
-      if (!verdict.ok) {
-        const reason = `${imagecheck.verdictReason(verdict)} — policy ${this.cfg.allowlistPath}`
-        await this.emit('tool_blocked', toolName, reason, toolInput)
-        throw new IntuticGateRefusal(reason, verdict.code)
+      for (const [, command] of pairs) {
+        const verdict = imagecheck.checkCommand(command, this.cfg.repoRoot, this.getPolicy())
+        if (!verdict.ok) {
+          const reason = `${imagecheck.verdictReason(verdict)} — policy ${this.cfg.allowlistPath}`
+          await this.emit('tool_blocked', toolName, reason, toolInput)
+          throw new IntuticGateRefusal(reason, verdict.code)
+        }
       }
     }
 
     // A write to infrastructure gets the same check one turn earlier, as a
     // flag rather than a block: the dashboard then shows the bad manifest
-    // being authored before it is applied.
-    if (target && touchesInfra(target) && 'content' in toolInput) {
-      const v = imagecheck.checkWrittenManifest(target, String(toolInput.content), this.getPolicy())
-      if (!v.ok) {
-        await this.emit(
-          'tool_flagged',
-          toolName,
-          `${imagecheck.verdictReason(v)} (authoring-time check; the apply will be refused)`,
-          toolInput,
-          undefined,
-          target,
-        )
+    // being authored before it is applied. The content in any letter case,
+    // each spelling on its own.
+    for (const [target] of pairs) {
+      if (!target || !touchesInfra(target)) continue
+      for (const content of scopeKeyedBy(toolInput, ['content'], () => true)) {
+        const v = imagecheck.checkWrittenManifest(target, String(content), this.getPolicy())
+        if (!v.ok) {
+          await this.emit(
+            'tool_flagged',
+            toolName,
+            `${imagecheck.verdictReason(v)} (authoring-time check; the apply will be refused)`,
+            toolInput,
+            undefined,
+            target,
+          )
+        }
       }
     }
 
@@ -739,7 +765,10 @@ export class Gate {
     const session = this.client?.sessionId ?? ''
     if (!session) return
     const state = this._outcomes.get(session) ?? emptyOutcomeState()
-    if (classify(toolName, toolInput).includes('action:run_tests')) {
+    // A command given two values under names that fold alike: the tool ran
+    // one of them, and which is its own choice, so neither is taken for a run.
+    const commands = new Set(scopeKeyedBy(toolInput, ['command'], (v) => v != null).map(String))
+    if (commands.size <= 1 && classify(toolName, toolInput).includes('action:run_tests')) {
       const output = typeof result.output === 'string' ? result.output : undefined
       const exitCode = typeof result.exitCode === 'number' ? result.exitCode : extractExitCode(output)
       const decision = decideTestOutcome({ exitCode, isError: result.isError ?? null, output })

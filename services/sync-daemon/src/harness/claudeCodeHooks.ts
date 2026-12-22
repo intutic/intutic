@@ -498,6 +498,11 @@ process.stdin.on('end', async () => {
     const sessionId = ctx.session_id || ctx.sessionId || '';
     const toolInput = ctx.tool_input || ctx.toolInput || {};
     const toolInputStr = JSON.stringify(toolInput);
+    // Read once for the blacklist below, which a pattern found as written
+    // fires, and one found with the keys it names in key position ("command":)
+    // spelled as it spells them (scopeReadings): a tool that reads keys
+    // whatever their case runs COMMAND as command. A bare word is text.
+    const toolInputArgs = intuticRuleLib.argTexts(toolInputStr);
 
     // Protected paths and shell-bypass patterns, from the shared gate.
     //
@@ -506,9 +511,9 @@ process.stdin.on('end', async () => {
     // names. Any tool outside those lists walked past both. The shared gate keys
     // on the *arguments* instead, so a tool name nobody anticipated is no longer
     // a way through.
-    const targetPath = toolInput.path || toolInput.file_path || toolInput.filePath ||
-      toolInput.new_path || toolInput.target || toolInput.notebook_path || '';
-    const shellCmd = String(toolInput.command || toolInput.cmd || toolInput.script || '');
+    // Each key in any letter case, every spelling of it (intuticArg).
+    const targetPath = intuticArg(toolInput, ['path', 'file_path', 'filepath', 'new_path', 'target', 'notebook_path']);
+    const shellCmd = intuticArg(toolInput, ['command', 'cmd', 'script']);
     // 2. Review holds: handled inside the shared gate (gate body v8) — see
     //    the note above the stdin handler.
 
@@ -517,7 +522,8 @@ process.stdin.on('end', async () => {
     const patterns = ${JSON.stringify(constraints.patterns)};
     const patternBlacklist = () => {
       for (const pattern of patterns) {
-        if (toolInputStr.includes(pattern)) {
+        if (toolInputStr.includes(pattern) || intuticRuleLib.readings(intuticRuleLib.keySpellings(Array.from(pattern)),
+          toolInputArgs).some((t) => t.includes(pattern))) {
           const reason = \`Policy violation matching pattern: "\${pattern}"\`;
           console.error(\`[Intutic Guardrail] Blocked execution of tool "\${toolName}" due to \${reason}\`);
           logEvent('tool_blocked', toolName, reason, sessionId);

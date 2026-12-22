@@ -45,8 +45,8 @@ export const SCOPE_DELETE_TOOLS: readonly string[] = ['delete_file', 'deletefile
 export const SCOPE_MOVE_TOOLS: readonly string[] = ['move_file', 'movefile', 'rename_file', 'rename']
 /** `EDITOR_TOOLS`, actions.rs: the text editor, whose `command` decides whether it writes. */
 export const SCOPE_EDITOR_TOOLS: readonly string[] = ['str_replace_editor', 'text_editor', 'texteditor', 'str_replace_based_edit_tool']
-/** `PATH_KEYS`, manifest.rs. */
-export const SCOPE_PATH_KEYS: readonly string[] = ['file_path', 'filepath', 'path', 'filename', 'target_file', 'notebook_path']
+/** `PATH_KEYS`, manifest.rs. Folded names (see {@link scopeFoldKey}), so `filePath` is `filepath`. */
+export const SCOPE_PATH_KEYS: readonly string[] = ['file_path', 'filepath', 'path', 'filename', 'target_file', 'targetfile', 'notebook_path', 'notebookpath']
 /** `COMMAND_KEYS`, manifest.rs. */
 export const SCOPE_COMMAND_KEYS: readonly string[] = ['command', 'cmd', 'script']
 /** `SHELL_TOOLS`, actions.rs. */
@@ -54,8 +54,8 @@ export const SCOPE_SHELL_TOOLS: readonly string[] = ['bash', 'shell', 'run_comma
 /** `READ_TOOLS`, actions.rs. */
 export const SCOPE_READ_TOOLS: readonly string[] = ['read', 'readfile', 'view', 'cat', 'open_file']
 /** A move's source and destination keys, manifest.rs. */
-export const SCOPE_MOVE_FROM_KEYS: readonly string[] = ['source', 'source_path', 'from', 'old_path']
-export const SCOPE_MOVE_TO_KEYS: readonly string[] = ['destination', 'destination_path', 'to', 'new_path']
+export const SCOPE_MOVE_FROM_KEYS: readonly string[] = ['source', 'source_path', 'sourcepath', 'from', 'old_path', 'oldpath']
+export const SCOPE_MOVE_TO_KEYS: readonly string[] = ['destination', 'destination_path', 'destinationpath', 'to', 'new_path', 'newpath']
 /** A target is cut to this many bytes, and marked with `…` when it was (`TARGET_MAX`, manifest.rs). */
 export const SCOPE_TARGET_MAX_BYTES = 512
 
@@ -108,15 +108,407 @@ export function scopeToolIs(name: string, group: readonly string[]): boolean {
   return false
 }
 
-/** The first of `keys` whose value in `input` is a non-empty string. */
-export function scopeKeyed(input: unknown, keys: readonly string[]): string | null {
-  if (input === null || typeof input !== 'object' || Array.isArray(input)) return null
+/**
+ * An argument key as a reader that ignores case reads it (`fold_key`,
+ * manifest.rs): Go's encoding/json runs `{"Command": …}` as `command`, and
+ * folds the long s into `s` and the Kelvin sign into `k`. Lower case, upper
+ * case, lower case again folds every pair Go folds.
+ */
+export function scopeFoldKey(name: string): string {
+  return name.toLowerCase().toUpperCase().toLowerCase()
+}
+
+/**
+ * The values `keep` accepts of every one of `keys` (folded names) that
+ * `input` names in any letter case: in the order of `keys`, one per member
+ * whose name folds to the key, in order of member name, values alike as JSON
+ * text once. A tool may read any of them, so a gate checks every one, each on
+ * its own: no listed key hides another, whatever the letter case of either.
+ */
+export function scopeKeyedBy(input: unknown, keys: readonly string[], keep: (v: unknown) => boolean): unknown[] {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return []
   const o = input as Record<string, unknown>
+  const names = Object.keys(o).sort()
+  const folded = names.map(scopeFoldKey)
+  const out = new Map<unknown, unknown>()
   for (const k of keys) {
-    const v = o[k]
-    if (typeof v === 'string' && v !== '') return v
+    for (let i = 0; i < names.length; i++) {
+      const v = o[names[i]!]
+      if (folded[i] !== k || !keep(v)) continue
+      let text: unknown = v
+      try {
+        text = JSON.stringify(v)
+      } catch {
+        // A value JSON cannot write (only from a caller, never from a parsed call) is its own.
+      }
+      if (!out.has(text)) out.set(text, v)
+    }
   }
-  return null
+  return Array.from(out.values())
+}
+
+/** {@link scopeKeyedBy}, the non-empty strings. */
+export function scopeKeyed(input: unknown, keys: readonly string[]): string[] {
+  return scopeKeyedBy(input, keys, (v) => typeof v === 'string' && v !== '') as string[]
+}
+
+/**
+ * A call as an argument pattern reads it, read once per call: the JSON as
+ * written; whether an object in it names two members whose names fold alike
+ * ({@link scopeFoldKey}) with different values ({@link scopeValueText}), when the tool
+ * runs one of them and which one is not known here; and, for text that is one
+ * JSON value, its member names, which the other readings are built from
+ * ({@link scopeReadings}). Text that is not one JSON value has no other
+ * reading. A reading can only add a fire ({@link scopeArgFires}).
+ */
+export interface ScopeArgTexts {
+  json: string
+  twice: boolean
+  call?: ScopeCall
+}
+
+/** A JSON call's member names, and the readings built from them so far. */
+export interface ScopeCall {
+  /** Where each member name's quoted token starts in the text, in order. */
+  starts: number[]
+  /** Where each one ends: just past its closing quote. */
+  ends: number[]
+  /** Each member name, decoded. */
+  names: string[]
+  /** The indices of the names, by folded name. */
+  byFolded: Map<string, number[]>
+  /** Readings built so far, by the names they respell and how. */
+  built: Map<string, string>
+}
+
+/**
+ * A JSON value's text as JSON.stringify writes the value with each object's
+ * members sorted: two texts of one value read alike, a number as an IEEE
+ * double (`1` and `1.0`), a boolean never as a number, an object's members in
+ * any order.
+ */
+function scopeValueText(text: string): string {
+  return JSON.stringify(JSON.parse(text), (_k, v: unknown) =>
+    v !== null && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)))
+      : v,
+  )
+}
+
+/**
+ * One pass over JSON text: each member name, where it is, and whether an
+ * object in it names two members whose names fold alike with different
+ * values ({@link scopeValueText}; a value is cut out of the text only for such a pair, each
+ * first one written once, and none once a pair differs). Two values written
+ * alike are one value at any depth. A pair written otherwise whose values nest
+ * deeper than 100 levels (a scalar nests none, `[]` one) is two values, never
+ * compared: one limit on every surface, below every engine's stack; and so is
+ * a pair the comparison throws on. Values are otherwise left alone, and no
+ * depth of nesting stops it. Only for text that is one JSON value.
+ */
+function scopeScanNames(json: string): { call: ScopeCall; twice: boolean } {
+  const deepest = 100
+  // Each open object: its members' values (where each starts and ends, its
+  // text as scopeValueText writes it once needed, and the levels it nests) by
+  // folded name, the member being read, and where its value starts. An open
+  // array is null. And for each open object or array, the deepest level
+  // reached inside it, which it passes up when it closes, and inside its
+  // member's value since that began.
+  const open: Array<{ values: Map<string, [number, number, string | null, number]>; name: string | null; from: number } | null> = []
+  const peaks: Array<[number, number]> = []
+  const call: ScopeCall = { starts: [], ends: [], names: [], byFolded: new Map(), built: new Map() }
+  let twice = false
+  const close = (at: number): void => {
+    const o = open[open.length - 1]
+    if (o == null || o.name === null) return
+    let from = o.from
+    let to = at
+    while (from < to && ' \t\n\r'.indexOf(json.charAt(from)) !== -1) from++
+    while (to > from && ' \t\n\r'.indexOf(json.charAt(to - 1)) !== -1) to--
+    const levels = peaks[peaks.length - 1]![1] - open.length
+    const seen = o.values.get(o.name)
+    if (seen === undefined) o.values.set(o.name, [from, to, null, levels])
+    else if (!twice && json.slice(seen[0], seen[1]) !== json.slice(from, to)) {
+      if (seen[3] > deepest || levels > deepest) twice = true
+      else {
+        try {
+          if (seen[2] === null) seen[2] = scopeValueText(json.slice(seen[0], seen[1]))
+          twice = seen[2] !== scopeValueText(json.slice(from, to))
+        } catch {
+          twice = true // a comparison that throws (the stack) is two values: failing closed
+        }
+      }
+    }
+    o.name = null
+  }
+  let i = 0
+  while (i < json.length) {
+    const q = json.indexOf('"', i)
+    const end = q === -1 ? json.length : q
+    for (let g = i; g < end; g++) {
+      const c = json.charAt(g)
+      if (c === '{' || c === '[') {
+        open.push(c === '{' ? { values: new Map(), name: null, from: 0 } : null)
+        peaks.push([open.length, open.length])
+      } else if (c === ',') close(g)
+      else if (c === '}' || c === ']') {
+        close(g)
+        open.pop()
+        const [peak] = peaks.pop()!
+        const up = peaks[peaks.length - 1]
+        if (up !== undefined) {
+          up[0] = Math.max(up[0], peak)
+          up[1] = Math.max(up[1], peak)
+        }
+      }
+    }
+    if (q === -1) break
+    let j = q + 1
+    while (j < json.length && json.charAt(j) !== '"') j += json.charAt(j) === '\\' ? 2 : 1
+    let colon = j + 1
+    while (colon < json.length && ' \t\n\r'.indexOf(json.charAt(colon)) !== -1) colon++
+    const top = open[open.length - 1]
+    if (json.charAt(colon) === ':' && top != null) {
+      const name = JSON.parse(json.slice(q, j + 1)) as string
+      const folded = scopeFoldKey(name)
+      const at = call.byFolded.get(folded)
+      if (at === undefined) call.byFolded.set(folded, [call.names.length])
+      else at.push(call.names.length)
+      call.starts.push(q)
+      call.ends.push(j + 1)
+      call.names.push(name)
+      top.name = folded
+      top.from = colon + 1
+      peaks[peaks.length - 1]![1] = open.length
+      i = colon + 1
+    } else i = j + 1
+  }
+  return { call, twice }
+}
+
+/**
+ * {@link ScopeArgTexts} of JSON text (compact, as JSON.stringify writes it).
+ * Text that is not one JSON value (the QM security screen passes free text)
+ * is read as written only.
+ */
+export function scopeArgTexts(json: string): ScopeArgTexts {
+  try {
+    JSON.parse(json)
+  } catch {
+    return { json, twice: false }
+  }
+  const { call, twice } = scopeScanNames(json)
+  return { json, twice, call }
+}
+
+/**
+ * The characters of a regex source as JavaScript reads them: each literal
+ * character, and null for anything else, which ends a spelling (a class, a
+ * group's opening or closing, an alternation, a quantifier, an anchor, an
+ * escape such as `\s`). An escaped character that is not a letter or digit is
+ * itself (`\"`, `\:`).
+ */
+export function scopeRegexChars(src: string): Array<string | null> {
+  const out: Array<string | null> = []
+  const counted = /\{\d+(?:,\d*)?\}/y
+  let i = 0
+  while (i < src.length) {
+    const c = src.charAt(i)
+    counted.lastIndex = i
+    if (c === '\\') {
+      const e = src.charAt(i + 1)
+      out.push(e !== '' && !/[A-Za-z0-9]/.test(e) ? e : null)
+      i += 2
+    } else if (c === '[') {
+      out.push(null)
+      i = scopeClassEnd(src, i)
+    } else if (c === '(') {
+      out.push(null)
+      i++
+      // A group's opening, (?: (?= (?! (?<= (?<! (?<name>, ends at the first : = ! > or ).
+      if (src.charAt(i) === '?') {
+        while (i < src.length && ':=!>)'.indexOf(src.charAt(i)) === -1) i++
+        i++
+      }
+    } else if (c === '{' && counted.test(src)) {
+      out.push(null)
+      i = counted.lastIndex
+    } else {
+      out.push('^$.*+?)|'.indexOf(c) === -1 ? c : null)
+      i++
+    }
+  }
+  return out
+}
+
+/**
+ * The spellings a pattern gives each argument key it names in key position,
+ * by folded name ({@link scopeFoldKey}): for each literal `"` followed by a
+ * literal `:`, the whole runs of literal characters between it and the
+ * literal `"` before it (`"command":`, and each branch of
+ * `"(?:command|Command)":`). `chars` is the pattern's characters, null where
+ * one is not literal ({@link scopeRegexChars}). A bare word is text, never a
+ * key name, and a name split by a group or partly a class is no spelling of
+ * the whole name.
+ */
+export function scopeKeySpellings(chars: ReadonlyArray<string | null>): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  const add = (run: string): void => {
+    const f = scopeFoldKey(run)
+    const list = out.get(f)
+    if (list === undefined) out.set(f, [run])
+    else if (list.indexOf(run) === -1) list.push(run)
+  }
+  let quote = -1
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] !== '"') continue
+    if (chars[i + 1] === ':' && quote !== -1) {
+      let run = ''
+      for (let k = quote + 1; k < i; k++) {
+        const c = chars[k]
+        if (c != null) run += c
+        else if (run !== '') {
+          add(run)
+          run = ''
+        }
+      }
+      if (run !== '') add(run)
+    }
+    quote = i
+  }
+  return out
+}
+
+/**
+ * The readings of a call beside the one as written, for a pattern whose key
+ * spellings are `spellings` ({@link scopeKeySpellings}): the call with each
+ * member name the pattern spells, and the call does not spell as the pattern
+ * does, spelled as the pattern spells it; every other name and every value
+ * as written. A key with several spellings gives a reading for every choice
+ * of spellings while there are at most sixteen, else the first spelling of
+ * each, the second of each, and so on. Each reading is built once per call
+ * and kept on it, by the names it respells and how. Text that is not one JSON
+ * value has none.
+ */
+export function scopeReadings(spellings: ReadonlyMap<string, readonly string[]>, args: ScopeArgTexts): string[] {
+  const call = args.call
+  if (call === undefined) return []
+  // The keys to respell: each one's spellings and the names spelled otherwise.
+  const respell: Array<{ folded: string; spelt: readonly string[]; at: number[] }> = []
+  spellings.forEach((spelt, folded) => {
+    const at = (call.byFolded.get(folded) ?? []).filter((k) => spelt.indexOf(call.names[k]!) === -1)
+    if (at.length > 0) respell.push({ folded, spelt, at })
+  })
+  let product = 1
+  let widest = 0
+  for (const r of respell) {
+    product = Math.min(product * r.spelt.length, 17)
+    widest = Math.max(widest, r.spelt.length)
+  }
+  const zip = product > 16
+  const out: string[] = []
+  for (let n = 0; n < (respell.length === 0 ? 0 : zip ? widest : product); n++) {
+    let m = n
+    const chosen = respell.map((r) => {
+      const w = r.spelt[(zip ? n : m) % r.spelt.length]!
+      m = Math.floor(m / r.spelt.length)
+      return w
+    })
+    const at: Array<[number, string]> = []
+    respell.forEach((r, k) => {
+      for (const i of r.at) at.push([i, chosen[k]!])
+    })
+    at.sort((a, b) => a[0] - b[0])
+    // Keyed by each name respelled and its spelling: another pattern's
+    // reading with these spellings may respell other names.
+    const id = JSON.stringify(at)
+    let text = call.built.get(id)
+    if (text === undefined) {
+      text = ''
+      let from = 0
+      for (const [i, w] of at) {
+        text += args.json.slice(from, call.starts[i]) + JSON.stringify(w)
+        from = call.ends[i]!
+      }
+      text += args.json.slice(from)
+      call.built.set(id, text)
+    }
+    if (out.indexOf(text) === -1) out.push(text)
+  }
+  return out
+}
+
+/** The index just past the character class that opens at `i` (`[`), as JavaScript reads it. */
+function scopeClassEnd(src: string, i: number): number {
+  let j = i + 1
+  while (j < src.length && src.charAt(j) !== ']') j += src.charAt(j) === '\\' ? 2 : 1
+  return j + 1
+}
+
+/**
+ * A regex source with its negative lookarounds (`(?!…)`, `(?<!…)`) removed,
+ * each with whatever it holds: what is left matches more than the source,
+ * but not always all of it (`rm(?!x){2}` leaves `rm{2}`), so
+ * {@link scopeArgFires} tests both. Escapes and character classes are read as
+ * JavaScript reads them, so a paren in either is no group.
+ */
+export function scopeWithoutExclusions(src: string): string {
+  let out = ''
+  let i = 0
+  while (i < src.length) {
+    const c = src.charAt(i)
+    if (c === '\\') {
+      out += src.slice(i, i + 2)
+      i += 2
+    } else if (c === '[') {
+      const j = scopeClassEnd(src, i)
+      out += src.slice(i, j)
+      i = j
+    } else if (src.startsWith('(?!', i) || src.startsWith('(?<!', i)) {
+      let depth = 0
+      while (i < src.length) {
+        const d = src.charAt(i)
+        if (d === '\\') i += 2
+        else if (d === '[') i = scopeClassEnd(src, i)
+        else {
+          if (d === '(') depth++
+          else if (d === ')' && --depth === 0) {
+            i++
+            break
+          }
+          i++
+        }
+      }
+    } else {
+      out += c
+      i++
+    }
+  }
+  return out
+}
+
+/**
+ * Whether an argument pattern fires on a call: where it matches the call as
+ * written, or the call with the keys it names in key position spelled as it
+ * spells them ({@link scopeReadings}). When an object in the call names a
+ * member twice with different values, it also fires where it without its
+ * exclusions ({@link scopeWithoutExclusions}) matches the call or a reading,
+ * so no exclusion exempts the call; a pattern that then does not compile
+ * fires. Text that is not one JSON value is read as written only.
+ */
+export function scopeArgFires(re: RegExp, args: ScopeArgTexts): boolean {
+  if (args.call === undefined) return re.test(args.json)
+  let stripped: RegExp | null = re
+  const source = args.twice ? scopeWithoutExclusions(re.source) : re.source
+  if (source !== re.source) {
+    try {
+      stripped = new RegExp(source, re.flags)
+    } catch {
+      stripped = null
+    }
+  }
+  const fires = (t: string): boolean => re.test(t) || (stripped !== re && (stripped === null || stripped.test(t)))
+  return fires(args.json) || scopeReadings(scopeKeySpellings(scopeRegexChars(re.source)), args).some(fires)
 }
 
 /** `clip`, manifest.rs: the first {@link SCOPE_TARGET_MAX_BYTES} bytes, and `…` when cut. */
@@ -253,34 +645,32 @@ export function planOffSteps(sequence: readonly string[], planSteps: readonly st
 /**
  * The mutations one tool call makes, as the proxy's change manifest records
  * them: a move's source and destination; a text-editor call unless it is a
- * `view`; a write, edit or delete tool's path. Only path targets that are not
- * empty, each clipped as the manifest clips it. A shell command is never a
- * path, so a shell call has none.
+ * `view`; a write, edit or delete tool's path. Every listed key is read, in
+ * any letter case, and gives a target for each of its values
+ * ({@link scopeKeyed}). Only path targets that are not empty, each clipped as
+ * the manifest clips it. A shell command is never a path, so a shell call has
+ * none.
  */
 export function changeTargets(tool: string, input: unknown): ChangeTarget[] {
   if (scopeToolIs(tool, ['move_file', 'movefile', 'rename_file', 'rename'])) {
-    const from = scopeKeyed(input, ['source', 'source_path', 'from', 'old_path'])
-    const to = scopeKeyed(input, ['destination', 'destination_path', 'to', 'new_path'])
-    if (from !== null || to !== null) {
-      const out: ChangeTarget[] = []
-      if (from !== null) out.push({ op: 'move', target: scopeClip(from) })
-      if (to !== null) out.push({ op: 'move', target: scopeClip(to) })
-      return out
-    }
+    const ends = scopeKeyed(input, ['source', 'source_path', 'sourcepath', 'from', 'old_path', 'oldpath']).concat(
+      scopeKeyed(input, ['destination', 'destination_path', 'destinationpath', 'to', 'new_path', 'newpath']),
+    )
+    if (ends.length > 0) return ends.map((t): ChangeTarget => ({ op: 'move', target: scopeClip(t) }))
   }
-  const keys = ['file_path', 'filepath', 'path', 'filename', 'target_file', 'notebook_path']
+  const keys = ['file_path', 'filepath', 'path', 'filename', 'target_file', 'targetfile', 'notebook_path', 'notebookpath']
   let op: ChangeTarget['op'] | null = null
   if (scopeToolIs(tool, ['str_replace_editor', 'text_editor', 'texteditor', 'str_replace_based_edit_tool'])) {
-    const o = input !== null && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : {}
-    const command = typeof o.command === 'string' ? scopeAsciiLower(o.command) : ''
-    op = command === 'view' ? null : command === 'create' ? 'write' : 'edit'
+    // A view only if every spelling of `command` says view: the tool may read any of them.
+    const commands = scopeKeyed(input, ['command']).map(scopeAsciiLower)
+    op = commands.length > 0 && commands.every((c) => c === 'view') ? null : commands.indexOf('create') !== -1 ? 'write' : 'edit'
     if (op === null) return []
   } else if (scopeToolIs(tool, ['write', 'write_file', 'writefile', 'create_file', 'createfile'])) op = 'write'
   else if (scopeToolIs(tool, ['edit', 'edit_file', 'editfile', 'multiedit', 'apply_patch', 'str_replace', 'notebookedit'])) op = 'edit'
   else if (scopeToolIs(tool, ['delete_file', 'deletefile', 'remove_file', 'rm_file'])) op = 'delete'
   if (op === null) return []
-  const target = scopeKeyed(input, keys)
-  return target === null ? [] : [{ op, target: scopeClip(target) }]
+  const kind = op
+  return scopeKeyed(input, keys).map((t): ChangeTarget => ({ op: kind, target: scopeClip(t) }))
 }
 
 /** One path from a diff header, or null: quotes dropped, a `a/` or `b/` prefix dropped, `/dev/null` and empty refused, anything after a tab cut. */
@@ -378,11 +768,11 @@ export function isPlanExemptTool(tool: string): boolean {
 export function isFileWriteCall(tool: string, input: unknown): boolean {
   if (changeTargets(tool, input).length > 0) return true
   if (!scopeToolIs(tool, ['bash', 'shell', 'run_command', 'runcommand', 'execute_command', 'run_shell_command', 'terminal', 'execute', 'exec'])) return false
-  const command = scopeKeyed(input, ['command', 'cmd', 'script'])
-  if (command === null) return false
-  const words = phraseText(command)
-  for (const p of ['sed -i', 'perl -i', 'perl -pi', 'git apply', 'git am', 'git checkout', 'git switch', 'git restore', 'git reset', 'git merge', 'git pull', 'git rebase', 'git cherry-pick', 'git revert', 'git stash pop', 'git stash apply', 'patch -p']) {
-    if (hasPhrase(words, p)) return true
+  for (const command of scopeKeyed(input, ['command', 'cmd', 'script'])) {
+    const words = phraseText(command)
+    for (const p of ['sed -i', 'perl -i', 'perl -pi', 'git apply', 'git am', 'git checkout', 'git switch', 'git restore', 'git reset', 'git merge', 'git pull', 'git rebase', 'git cherry-pick', 'git revert', 'git stash pop', 'git stash apply', 'patch -p']) {
+      if (hasPhrase(words, p)) return true
+    }
   }
   return false
 }
@@ -397,7 +787,18 @@ export function isFileWriteCall(tool: string, input: unknown): boolean {
 export const SCOPE_MATCH_JS_SOURCE = [
   scopeAsciiLower,
   scopeToolIs,
+  scopeFoldKey,
+  scopeKeyedBy,
   scopeKeyed,
+  scopeValueText,
+  scopeScanNames,
+  scopeArgTexts,
+  scopeRegexChars,
+  scopeKeySpellings,
+  scopeReadings,
+  scopeClassEnd,
+  scopeWithoutExclusions,
+  scopeArgFires,
   scopeClip,
   isWithinScope,
   sopAppliesToRole,

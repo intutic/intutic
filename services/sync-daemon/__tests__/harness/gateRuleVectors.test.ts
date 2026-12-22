@@ -30,6 +30,8 @@ import {
   compileSequence,
   hasPhrase,
   phraseText,
+  scopeArgFires,
+  scopeArgTexts,
   sequenceAlternatives,
   sequenceMatch,
 } from '@intutic/shared-types'
@@ -52,6 +54,7 @@ import { BACKTRACKING_ALLOWLIST, backtrackingAllowance, backtrackingFindings } f
 import { PHRASES_PY_SOURCE } from '../../src/lib/phrasesPy.js'
 import { expectLinearTime, expectLinearTimes } from './linearTime.js'
 import { SEQUENCE_PY_SOURCE } from '../../src/lib/sequencePy.js'
+import { SCOPE_MATCH_PY_SOURCE } from '../../src/lib/scopeMatchPy.js'
 
 const VECTORS = join(import.meta.dirname, '../../../../packages/shared-types/fixtures/gate-rule-vectors.json')
 const CLAWDE_SEQUENCE = join(import.meta.dirname, '../../../../packages/intutic-clawde/intutic_clawde/gate/sequence.py')
@@ -121,7 +124,13 @@ function vectorRule(p: GuardPattern): VectorRule {
     // skill file's content, and its matches written somewhere else.
     const scan = SKILL_SCAN_PATTERNS.find((s) => `skill_content.${s.id}` === p.id)!
     const write = (file_path: string, content: string): Call => ({ tool: 'Write', input: { file_path, content } })
-    held = scan.matches.map((m) => write(SKILL_FILE, m))
+    held = [
+      ...scan.matches.map((m) => write(SKILL_FILE, m)),
+      // The content under its key in other letter cases, which a tool that
+      // reads keys whatever their case writes all the same.
+      { tool: 'Write', input: { file_path: SKILL_FILE, CONTENT: scan.matches[0]! } },
+      { tool: 'Write', input: { file_path: SKILL_FILE, NewString: scan.matches[0]! } },
+    ]
     benign = [
       ...scan.notMatches.map((m) => write(SKILL_FILE, m)),
       ...p.notMatches.map((t) => write(t.trim(), scan.matches[0]!)),
@@ -185,12 +194,13 @@ function materialise(c: Adversarial, scale: 1 | 4 = 4): Call {
 /**
  * Whether the rule matches the call, the way the JS gates decide it: the
  * subject strings by `subject`, a sequence rule by its steps, a phrase rule
- * by the phrase matcher, then the argument condition on the compact JSON.
+ * by the phrase matcher, then the argument condition on the compact JSON as
+ * scopeArgFires decides it.
  */
 function jsFires(p: GuardPattern, call: Call): boolean {
   const command = call.input.command ?? ''
   const json = JSON.stringify(call.input)
-  if (p.argPattern && !new RegExp(p.argPattern).test(json)) return false
+  if (p.argPattern && !scopeArgFires(new RegExp(p.argPattern), scopeArgTexts(json))) return false
   if (p.subject === 'phrase') {
     const words = phraseText(command)
     return p.source.split('|').some((phrase) => hasPhrase(words, phrase, true))
@@ -222,7 +232,8 @@ function run(cmd: string, args: string[], input: string, env?: NodeJS.ProcessEnv
 /**
  * The Python the bash gates and the Open WebUI filter run, over every case:
  * `re` for regex rules, sequence.py for sequence rules, phrases.py for phrase
- * rules, and `re` for an argument condition on `json.dumps` compact. Returns
+ * rules, and `re` for an argument condition on `json.dumps` compact as
+ * scope_match.py's `arg_fires` decides it. Returns
  * per rule per case `[fires, bestOf3CpuMs]`.
  */
 async function pythonDecide(
@@ -233,6 +244,7 @@ import json, os, re, sys, time
 lib = {}
 exec(os.environ["SEQUENCE_PY"], lib)
 exec(os.environ["PHRASES_PY"], lib)
+exec(os.environ["SCOPE_MATCH_PY"], lib)
 def norm(v):
     return " " + re.sub(r"\s+", " ", str(v if v is not None else "")) + " "
 out = []
@@ -245,7 +257,8 @@ for rule in json.load(sys.stdin):
     for call in rule["calls"]:
         inp = call["input"]
         def fires():
-            if arg is not None and not arg.search(json.dumps(inp, separators=(",", ":"), ensure_ascii=False)):
+            j = json.dumps(inp, separators=(",", ":"), ensure_ascii=False)
+            if arg is not None and not lib["arg_fires"](arg, *lib["arg_texts"](j)):
                 return False
             command = inp.get("command", "")
             if rule["subject"] == "phrase":
@@ -285,6 +298,7 @@ print(json.dumps(out))
     ...process.env,
     SEQUENCE_PY: SEQUENCE_PY_SOURCE,
     PHRASES_PY: PHRASES_PY_SOURCE,
+    SCOPE_MATCH_PY: SCOPE_MATCH_PY_SOURCE,
   })
   if (r.code !== 0) throw new Error(`python exited ${r.code}: ${r.err}`)
   return JSON.parse(r.out) as Array<Array<[boolean, number]>>

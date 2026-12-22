@@ -240,16 +240,21 @@ process.stdin.on('end', async () => {
     const tool = rawToolName.toLowerCase();
 
     // The CLI's file and shell tools take lists (read_files {files}, run_commands
-    // {commands}); the extension's take single values. Both are read.
-    const firstFile = Array.isArray(input.files) && input.files.length > 0
-      ? (typeof input.files[0] === 'string' ? input.files[0] : (input.files[0] && input.files[0].path) || '')
-      : '';
-    const commands = Array.isArray(input.commands)
-      ? input.commands.map((c) => (typeof c === 'string' ? c : (c && c.command) || '')).join('\\n')
-      : '';
-    const targetPath = input.path || input.file_path || input.filePath ||
-      input.target || input.source || input.notebook_path || firstFile || '';
-    const command = input.command || input.cmd || input.script || commands || '';
+    // {commands}); the extension's take single values. The tool may act on any
+    // of them, so every entry of every list and every direct value is checked
+    // on its own, each key in any letter case, every spelling of it, an
+    // entry's own path or command too.
+    const each = (direct, lists, key) => {
+      const pick = (e) => (typeof e === 'string' ? [e] : intuticRuleLib.keyedBy(e, [key], Boolean));
+      const values = (direct instanceof IntuticSeveral ? direct.values : [direct])
+        .concat(...lists.map((l) => l.flatMap(pick))).filter(Boolean);
+      const unique = [...new Set(values)];
+      return unique.length === 0 ? '' : unique.length === 1 ? unique[0] : new IntuticSeveral(unique);
+    };
+    const targetPath = each(intuticArg(input, ['path', 'file_path', 'filepath', 'target', 'source', 'notebook_path']),
+      intuticRuleLib.keyedBy(input, ['files'], Array.isArray), 'path');
+    const command = each(intuticArg(input, ['command', 'cmd', 'script']),
+      intuticRuleLib.keyedBy(input, ['commands'], Array.isArray), 'command');
     // Cline's session is its task (taskId), which requires_before [ok] and
     // plan_approval key their state on (gate body v23).
     await intuticGateWithDecide(rawToolName, targetPath, command, logEvent, _intuticWsId, input, String(ctx.taskId || ''));

@@ -368,6 +368,66 @@ arguments; it may contain colons:
 BLOCK:^run_command$ WHERE rm -rf /[\s"]:Recursive delete at filesystem root is prohibited
 ```
 
+The argument pattern is tested on the arguments as written and on one more reading of
+them, and the rule fires if it matches either, because a tool that reads keys whatever
+their case runs `COMMAND` as `command`. That
+reading respells only the keys the pattern names in key position: a key name in double
+quotes followed by a colon, `"command":`, as the pattern spells it. Each run of literal
+characters between such a quote and the quote before it is a spelling of a key, the
+branches of an alternation included, so `"(?:command|Command)":` spells `command` two
+ways. A key in the call whose name folds to one of them, as Go's `encoding/json`
+matches keys (so the long s, U+017F, is an `s` and the Kelvin sign, U+212A, a `k`), and
+which the pattern does not already spell that way, is spelled as the pattern spells it;
+every other key and every value stays as written. With several spellings of a key the
+pattern is tried on each choice of spellings, up to sixteen choices, and past that on
+the first spelling of every key, then the second, and so on; no number of spellings
+refuses a call. Text that is not one JSON value, such as the free text the QM security
+screen matches, is read as written only. Every gate serialises the arguments as
+`JSON.stringify` does in two respects, the Python gates included: compact, and each
+number as JavaScript writes it (`0.0` as `0`, `1e-07` as `1e-7`, `NaN` as `null`), so
+`"replicas":0[,}]` matches `{"replicas":0.0}` on every gate. Two differences remain.
+`JSON.stringify` writes a key that looks like an integer (`"1"`) before the others,
+where the Python gates keep the call's order, so `^\{"command":"shutdown` matches
+`{"command":"shutdown now","1":"x"}` in the bash hook gates and the Python SDK gate and
+not in the JavaScript gates. And it escapes a lone surrogate (`\ud800`), which the
+Python SDK gate writes as it is; a bash hook gate refuses such a call.
+
+A word that is not in key position is text, never a key name: `isBackground`,
+`\bPRIVATE\b` or `Password` in a pattern matches a key only as the call writes it,
+exactly as before, and matches no key spelled another way. To name a key in any letter
+case, write it in quotes followed by a colon: `"isBackground":true`. A key split by a
+group (`"File(Path)":`) or spelled partly by a class (`"[a-z]*Background":`) is not
+respelled.
+
+An exclusion (a negative lookaround) is tested on the same texts as the rest of the
+pattern, and the rule fires if the whole pattern matches any of them, so an exclusion
+exempts a call only if it holds wherever the rest of the pattern matches. One that names
+a key in key position reads the key as the reading spells it:
+`"command":"deploy(?!.*"dryRun":true)` exempts `{"COMMAND":"deploy","DRYRUN":true}`,
+whose reading spells both keys as the pattern does, and refuses
+`{"command":"deploy","DRYRUN":true}`, which the pattern matches as written, where no
+key is spelled `dryRun`. One that names a key any other way reads it as written, so
+`"timeout"` in an exclusion does not exempt `{"command":"x","TIMEOUT":5}`:
+`^(?!.*"dryRun").*"command":"deploy` exempts `{"command":"deploy","dryRun":true}` and
+`{"COMMAND":"deploy","dryRun":true}`, and refuses `{"COMMAND":"deploy","DRYRUN":true}`.
+When one object in a call names a member
+twice in spellings that fold alike with different values, as
+`{"dry_run":true,"DRY_RUN":false}` does, the rule also fires where the pattern matches
+with its exclusions removed, on the arguments as written or the other reading, so no
+exclusion exempts the call: the tool reads one of the two values, and the exclusion may
+have read the other. A call with such a pair anywhere in it loses its exclusions, which
+refuses more than it needs to rather than less. The same value under both spellings
+reads alike either way and changes nothing. Two values written alike are one value at any
+depth; others that nest deeper than 100 levels (a scalar nests none, `[]` one) are never
+compared: such a pair counts as two values.
+
+The fold reads more than Go does. Lowering and raising whole names, it also matches
+names Go keeps apart, such as the dotless i (U+0131) in `fıle_path` and the ligature
+in `ﬁle_path`, which it reads as `file_path`, and `ß`, which it reads as `ss`: a gate
+may check a member the tool ignores, and refuse a call that names both. It does not
+cover the case-insensitive matching of Go's `encoding/json/v2` (`nocase`), which also
+ignores `_` and `-`, so `file-path` is not read as `file_path`.
+
 For anything a pair of patterns cannot express, write a [WASM rule](/guide/wasm-rules), which
 runs in the proxy with an explicit host-import allowlist.
 

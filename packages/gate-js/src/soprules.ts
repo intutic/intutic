@@ -27,7 +27,13 @@
  *     control plane's catch-all reminder) must not let the call through
  *     with a flag when a later rule refuses it
  *   * `toolPattern` is tested against the tool name, `argPattern` against the
- *     serialised tool input
+ *     serialised tool input as written and, unless it matches so, against
+ *     that text with each key it names in key position (`"command":`) spelled
+ *     as it spells it, firing on either: a tool that reads keys whatever their
+ *     case runs `COMMAND` as `command`. A bare word is text, never a key
+ *     name. When the input names a member twice in spellings that fold alike,
+ *     with different values, `argPattern` also fires with its exclusions
+ *     removed (`scopeArgFires`): the tool reads one of the two
  *   * the serialisation is the `JSON.stringify(tool_input ?? {})` shape every
  *     mirror matches against — compact separators, insertion order, non-ASCII
  *     left intact
@@ -40,6 +46,7 @@
  */
 
 import { isOpaqueInterventionMode } from './opaqueRefusal.js'
+import { scopeArgFires, scopeArgTexts, type ScopeArgTexts } from './scopeMatch.js'
 
 export const FETCH_TIMEOUT_MS = 3_000
 
@@ -60,16 +67,31 @@ export interface SopRule {
 
 /** Mirror of `matchSopRule`, including its silent-skip on bad regex. */
 export function ruleMatches(rule: SopRule, toolName: string, toolInputJson: string): boolean {
+  return ruleFires(rule, toolName, toolInputJson)
+}
+
+/**
+ * {@link ruleMatches} on the serialised input, or on its texts
+ * ({@link scopeArgTexts}) read once for every rule of a call.
+ */
+function ruleFires(rule: SopRule, toolName: string, toolInput: string | ScopeArgTexts): boolean {
+  let toolRegex: RegExp
+  let argRegex: RegExp | null
   try {
-    if (!new RegExp(rule.toolPattern).test(toolName)) return false
-    if (rule.argPattern !== null) {
-      return new RegExp(rule.argPattern).test(toolInputJson)
-    }
-    return true
+    toolRegex = new RegExp(rule.toolPattern)
+    argRegex = rule.argPattern !== null ? new RegExp(rule.argPattern) : null
   } catch {
     // Malformed regex in rule — skip silently, exactly as the control plane
     // and mcp-proxy mirrors do.
     return false
+  }
+  try {
+    if (!toolRegex.test(toolName)) return false
+    return argRegex === null || scopeArgFires(argRegex, typeof toolInput === 'string' ? scopeArgTexts(toolInput) : toolInput)
+  } catch {
+    // A match that throws (backtracking past the stack) is a match, as the
+    // control plane and mcp-proxy mirrors count it: failing closed.
+    return true
   }
 }
 
@@ -226,11 +248,11 @@ export function firstMatch(
   toolName: string,
   toolInput: Record<string, unknown> | null | undefined,
 ): SopRule | null {
-  const payload = serialiseToolInput(toolInput)
+  const args = scopeArgTexts(serialiseToolInput(toolInput))
   let decided: SopRule | null = null
   for (const rule of rules) {
     if (decided !== null && (SEVERITY[rule.action] ?? 0) <= (SEVERITY[decided.action] ?? 0)) continue
-    if (!ruleMatches(rule, toolName, payload)) continue
+    if (!ruleFires(rule, toolName, args)) continue
     decided = rule
     if (rule.action === ACTION_BLOCK) break
   }

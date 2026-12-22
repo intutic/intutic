@@ -41,13 +41,11 @@ const WORKSPACE_ID = 'ws_test'
 /** The local `review_before: action:deploy` token, as the snapshot names it. */
 const SOP_RULE_ID = 'sop.local.review_before.action:deploy'
 const COMMAND = 'kubectl apply -f x.yaml'
-const TARGET = ''
-/** The gate's own key material, mirrored: normalised tool name, and
- *  sha256(normalised command, NUL, normalised target). */
+/** The gate's own key material, mirrored: normalised tool name, and sha256
+ *  of the whole call as the gate serializes it (JSON.stringify). */
 const TOOL_NAME_NORMALIZED = NORMALISE_CONTRACT.js('Bash')
-const TARGET_HASH = createHash('sha256')
-  .update(NORMALISE_CONTRACT.js(COMMAND) + '\u0000' + NORMALISE_CONTRACT.js(TARGET))
-  .digest('hex')
+const keyOf = (toolInput: unknown): string => createHash('sha256').update(JSON.stringify(toolInput)).digest('hex')
+const TARGET_HASH = keyOf({ command: COMMAND })
 
 interface RunResult { status: number; stdout: string; stderr: string }
 
@@ -281,6 +279,30 @@ for (const g of DRIVABLE) {
       const r = await runGate(g, { tool_name: 'Bash', tool_input: { command: 'kubectl apply -f other.yaml' }, session_id: 'sess_test' })
       expect(refused(g, r), 'a different command must get its own hash and be held').toBe(true)
     })
+
+    it('holds a call that differs from the approved one in any argument: the key covers the whole call', async () => {
+      const approved = { command: COMMAND, path: 'pkgA', content: 'A' }
+      await writeApprovedBypasses([bypassEntry({ targetHash: keyOf(approved) })], WORKSPACE_ID, bypassDir())
+      const same = await runGate(g, { tool_name: 'Bash', tool_input: approved, session_id: 'sess_test' })
+      expect(refused(g, same), `${g.name} held the approved call. stderr: ${same.stderr.slice(0, 300)}`).toBe(false)
+      for (const other of [
+        { command: COMMAND, path: 'pkgA', content: 'B' },
+        { command: COMMAND, PATH: 'pkgA', path: 'pkgB', content: 'A' },
+      ]) {
+        const r = await runGate(g, { tool_name: 'Bash', tool_input: other, session_id: 'sess_test' })
+        expect(refused(g, r), `${g.name} let ${JSON.stringify(other)} through on another call's approval. stderr: ${r.stderr.slice(0, 300)}`).toBe(true)
+      }
+    })
+
+    it('keys a held call with more than one value as every gate does: sha256 of the call as written', async () => {
+      clearBypass()
+      const call = { command: COMMAND, PATH: 'pkgA', path: 'pkgB' }
+      const before = holdLog(g)
+      const r = await runGate(g, { tool_name: 'Bash', tool_input: call, session_id: 'sess_test' })
+      expect(refused(g, r)).toBe(true)
+      const added = holdLog(g).slice(before.length).trim().split('\n').filter(Boolean)
+      expect(JSON.parse(added[0]!).targetHash, `${g.name} keyed the hold otherwise than the other gates`).toBe(keyOf(call))
+    })
   })
 }
 
@@ -289,7 +311,7 @@ function bypassFor(ruleId: string, tool: string, command: string, overrides: Par
   return bypassEntry({
     sopRuleId: ruleId,
     toolNameNormalized: NORMALISE_CONTRACT.js(tool),
-    targetHash: createHash('sha256').update(NORMALISE_CONTRACT.js(command) + '\u0000' + NORMALISE_CONTRACT.js('')).digest('hex'),
+    targetHash: keyOf({ command }),
     ...overrides,
   })
 }
@@ -459,7 +481,10 @@ describe('force push: one hold id across gate generations', () => {
     expect(held.status, held.stderr).toBe(2)
     expect(held.stderr).toMatch(/HELD/)
     expect(held.stderr).toContain(FP_ID)
-    await writeApprovedBypasses([bypassFor(FP_ID, 'Bash', FP_COMMAND)], WORKSPACE_ID, join(root, '.intutic', 'hooks'))
+    // The approval carries the key the gate that held the call wrote: a gate
+    // this old keys a hold on its command and target, not the whole call.
+    const record = JSON.parse(readFileSync(join(root, REVIEW_REQUESTS_LOG), 'utf8').trim().split('\n').pop()!)
+    await writeApprovedBypasses([bypassFor(FP_ID, 'Bash', FP_COMMAND, { targetHash: record.targetHash })], WORKSPACE_ID, join(root, '.intutic', 'hooks'))
     const approved = await run(FP_COMMAND)
     expect(approved.status, `the 2.9.0 gate refused the approved retry: ${approved.stderr.slice(0, 300)}`).toBe(0)
     expect(approved.stderr).toMatch(/BYPASSED/)

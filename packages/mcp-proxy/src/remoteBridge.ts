@@ -39,7 +39,7 @@ import { McpGovernanceProxy, handleHarnessLine, type PendingRequest } from './pr
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
-import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js'
+import { isInitializedNotification, type JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js'
 import type { ChaosInjector } from './chaos.js'
 
 const log = createLogger('mcp-remote-bridge')
@@ -56,15 +56,26 @@ const log = createLogger('mcp-remote-bridge')
  * reading the installed SDK's `_commonHeaders`/`_startOrAuth` — not merely
  * assumed from the public types).
  */
-function buildRemoteTransport(config: ProxyConfig): Transport {
+function buildRemoteTransport(config: ProxyConfig, onStreamAnswered: () => void): Transport {
   const url = new URL(config.remoteUrl!)
   const hasHeaders = Object.keys(config.remoteHeaders).length > 0
   const opts = hasHeaders ? { requestInit: { headers: config.remoteHeaders } } : undefined
 
-  return config.remoteTransport === 'sse'
-    ? new SSEClientTransport(url, opts)
-    : new StreamableHTTPClientTransport(url, opts)
+  if (config.remoteTransport === 'sse') return new SSEClientTransport(url, opts)
+  // The Streamable HTTP transport asks for its server-to-client stream with a
+  // GET. Its fetch is wrapped only to see when the server has answered that.
+  return new StreamableHTTPClientTransport(url, {
+    ...opts,
+    fetch: (input, init) => {
+      const response = fetch(input, init)
+      if (init?.method === 'GET') void response.then(onStreamAnswered, onStreamAnswered)
+      return response
+    },
+  })
 }
+
+/** How long a request waits for the server to answer the stream request before it is sent anyway. */
+const STREAM_ANSWER_WAIT_MS = 2_000
 
 /**
  * Run the proxy in remote bridge mode: connect to `config.remoteUrl` over
@@ -101,12 +112,14 @@ export async function runRemoteProxy(config: ProxyConfig, chaos: ChaosInjector |
   const interceptor = proxy.getInterceptor()
   const session = proxy.getSessionState()
 
-  // Requests whose responses this proxy must inspect on the way back — same
-  // role, same shape, as `runProxy`'s own `pending` map.
+  // Requests forwarded to the server and not yet answered — same role, same
+  // shape, as `runProxy`'s own `pending` map.
   const pending = new Map<string | number, PendingRequest>()
   const chaosHooks = proxy.chaosHooks(pending)
 
-  const transport = buildRemoteTransport(config)
+  let streamAnswered: () => void = () => {}
+  const streamAnswer = new Promise<void>((resolve) => { streamAnswered = resolve })
+  const transport = buildRemoteTransport(config, () => streamAnswered())
 
   let shuttingDown = false
 
@@ -116,7 +129,16 @@ export async function runRemoteProxy(config: ProxyConfig, chaos: ChaosInjector |
   // is wired up below, once `shutdown` exists — the SDK only ever fires
   // `onclose` asynchronously, well after this synchronous setup completes.
   transport.onmessage = (message: JSONRPCMessage) => {
-    void proxy.handleServerLine(JSON.stringify(message), pending)
+    let line: string
+    try {
+      line = JSON.stringify(message)
+    } catch {
+      // Too deep to serialize is too deep to inspect: not delivered, and an answer is withheld, as in stdio mode.
+      log.warn({ action: 'server_line_uninspectable' }, 'Dropped a server line that could not be inspected')
+      proxy.withholdAnswer(message, pending)
+      return
+    }
+    proxy.receiveServerLine(line, pending)
   }
   transport.onerror = (err: Error) => {
     log.error({ action: 'remote_transport_error', err: err.message }, 'Remote MCP transport error')
@@ -148,6 +170,20 @@ export async function runRemoteProxy(config: ProxyConfig, chaos: ChaosInjector |
   // Created before `shutdown`/`onclose`/signal handlers below are wired up so
   // none of them can ever reference `rl` before it exists.
   const rl = node_readline.createInterface({ input: process.stdin, terminal: false })
+
+  // Over Streamable HTTP, a request or notification after
+  // `notifications/initialized` waits until the server has accepted it and
+  // then answered the transport's request for its server-to-client stream,
+  // which the transport makes only on that acceptance and does not wait for.
+  // A request sent sooner can reach the server before the stream is open, and
+  // a request the server sends while handling it without naming the request
+  // it belongs to (a sampling or elicitation request, say) goes to no stream
+  // and is lost. A server that never answers the stream request (a proxy that
+  // holds an event stream's headers, say) costs one wait of
+  // STREAM_ANSWER_WAIT_MS. A refused `initialized` releases the hold at once.
+  // Answers to the server are never held: a server may wait for one before it
+  // accepts `initialized`.
+  let initialized: Promise<unknown> = Promise.resolve()
 
   const shutdown = (reason: string, exitCode = 0): void => {
     if (shuttingDown) return
@@ -190,7 +226,15 @@ export async function runRemoteProxy(config: ProxyConfig, chaos: ChaosInjector |
         )
         return
       }
-      transport.send(message).catch((err: unknown) => {
+      const held = config.remoteTransport !== 'sse' && 'method' in message
+      const sent = held ? initialized.then(() => transport.send(message)) : transport.send(message)
+      if (isInitializedNotification(message)) {
+        initialized = sent.then(
+          () => Promise.race([streamAnswer, new Promise((resolve) => setTimeout(resolve, STREAM_ANSWER_WAIT_MS))]),
+          () => {},
+        )
+      }
+      sent.catch((err: unknown) => {
         log.error(
           { action: 'remote_send_error', err: (err as Error).message },
           'Failed to send message to remote MCP server',

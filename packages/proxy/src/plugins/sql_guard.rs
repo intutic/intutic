@@ -1303,6 +1303,9 @@ pub struct StreamHold {
     policies: Vec<SqlGuardPolicy>,
     hook_rules: crate::plugins::hook_rules::HookRuleSet,
     decide_tools: std::collections::BTreeSet<String>,
+    /// Refuse a decide-held call whose JSON-shaped arguments cannot be read,
+    /// rather than ask about its raw text: `fail_closed` with an enforcing rule.
+    decide_fail_closed: bool,
     /// 3.0's argument checks — qualified prerequisites, the enforced
     /// path scope and node-kind tool limits — whose blocks are held whole
     /// like the SQL guard's.
@@ -1391,6 +1394,7 @@ impl StreamHold {
             policies,
             hook_rules: crate::plugins::hook_rules::HookRuleSet::default(),
             decide_tools: std::collections::BTreeSet::new(),
+            decide_fail_closed: false,
             arg_gates: crate::plugins::response_gate::ArgGates::default(),
             held: None,
             decided: None,
@@ -1398,9 +1402,16 @@ impl StreamHold {
     }
 
     /// Also hold the blocks of `tools`, which decide rules name, for the
-    /// caller to decide once the rules above allow them.
-    pub fn with_decide_tools(mut self, tools: std::collections::BTreeSet<String>) -> Self {
+    /// caller to decide once the rules above allow them. With `fail_closed`,
+    /// such a block whose arguments cannot be read is refused instead, as the
+    /// non-streaming gate refuses it.
+    pub fn with_decide_tools(
+        mut self,
+        tools: std::collections::BTreeSet<String>,
+        fail_closed: bool,
+    ) -> Self {
         self.decide_tools = tools;
+        self.decide_fail_closed = fail_closed;
         self
     }
 
@@ -1634,6 +1645,13 @@ impl StreamHold {
         } else {
             serde_json::from_str(&held.args).ok()
         };
+        // Shaped like JSON but unreadable: no key a check reads can be read,
+        // so each enforcing check that held the block refuses it below.
+        let unreadable = parsed.is_none() && crate::manifest::unreadable_arguments(&held.args);
+        let unparseable = Some((
+            crate::plugins::response_gate::DenialReason::Unparseable,
+            held.block_index,
+        ));
         let args: Value = parsed
             .clone()
             .unwrap_or_else(|| Value::String(held.args.clone()));
@@ -1647,6 +1665,13 @@ impl StreamHold {
             }
         }
         if step.refuse.is_some() {
+            return step;
+        }
+        if unreadable
+            && tool_is(&held.tool, SHELL_TOOLS)
+            && self.policies.iter().any(SqlGuardPolicy::refuses)
+        {
+            step.refuse_gate = unparseable;
             return step;
         }
         if !self.hook_rules.is_empty() {
@@ -1663,11 +1688,19 @@ impl StreamHold {
                 return step;
             }
         }
+        if unreadable && self.arg_gates.holds(&held.tool) {
+            step.refuse_gate = unparseable;
+            return step;
+        }
         if let Some(reason) = self.arg_gates.check(&held.tool, &args) {
             step.refuse_gate = Some((reason, held.block_index));
             return step;
         }
         if self.decide_tools.contains(&held.tool) {
+            if unreadable && self.decide_fail_closed {
+                step.refuse_gate = unparseable;
+                return step;
+            }
             step.decide = Some(DecideCall {
                 tool: held.tool,
                 args,
@@ -2126,7 +2159,7 @@ mod tests {
     #[test]
     fn the_hold_hands_decide_blocks_to_the_caller() {
         let tools = std::collections::BTreeSet::from(["Bash".to_string()]);
-        let mut hold = StreamHold::new(Vec::new()).with_decide_tools(tools);
+        let mut hold = StreamHold::new(Vec::new()).with_decide_tools(tools, false);
         let block = anthropic_block("Bash", &["{\"command\": \"ls", " -la\"}"]);
         let mut call = None;
         for l in block.clone() {
@@ -2199,6 +2232,47 @@ mod tests {
         }
         assert_eq!(shadow.len(), 1);
         assert_eq!(released, 3);
+    }
+
+    /// JSON-shaped arguments serde_json cannot read are refused by a `refuse`
+    /// guard that held the block, and released by a `warn` one.
+    #[test]
+    fn unreadable_streamed_arguments_follow_the_sql_guard_severity() {
+        let args = r#"{"command": "ls", "pad": NaN}"#;
+        for (sev, refused) in [
+            (SqlGuardSeverity::Refuse, true),
+            (SqlGuardSeverity::Warn, false),
+        ] {
+            let mut hold = StreamHold::new(vec![policy(sev, &[])]);
+            let mut gate = None;
+            let mut emitted = 0;
+            for l in anthropic_block("Bash", &[args]) {
+                let step = hold.push(l);
+                gate = gate.or(step.refuse_gate);
+                emitted += step.emit.len();
+            }
+            assert_eq!(gate.is_some(), refused, "{sev:?}");
+            assert_eq!(emitted > 0, !refused, "{sev:?}");
+        }
+    }
+
+    /// A decide-held block whose arguments cannot be read is refused under
+    /// `fail_closed`, and handed to the decide rules as raw text otherwise.
+    #[test]
+    fn unreadable_decide_held_arguments_follow_fail_closed() {
+        let tools: std::collections::BTreeSet<String> = ["Bash".to_string()].into();
+        for fail_closed in [true, false] {
+            let mut hold =
+                StreamHold::new(Vec::new()).with_decide_tools(tools.clone(), fail_closed);
+            let (mut gate, mut decide) = (None, None);
+            for l in anthropic_block("Bash", &[r#"{"command": "ls", "pad": NaN}"#]) {
+                let step = hold.push(l);
+                gate = gate.or(step.refuse_gate);
+                decide = decide.or(step.decide);
+            }
+            assert_eq!(gate.is_some(), fail_closed);
+            assert_eq!(decide.is_some(), !fail_closed);
+        }
     }
 
     fn run(hold: &mut StreamHold, lines: &[String]) -> (Vec<String>, Option<(SqlViolation, u64)>) {

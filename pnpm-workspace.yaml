@@ -65,6 +65,7 @@ overrides:
   # workflow trees ask for 4.1 and 4.5). Everything we depend on directly is already on ^4.6.6.
   'zod@>=4.0.0 <4.6.6': '^4.6.6' # GHSA-mrhx-c7xc-m3w5 (memory exhaustion on oversized constrained collections), fixed in 4.6.6
   body-parser: '^2.4.0' # 2026-10-26 high-severity advisory (fixed in 2.4.0) — via express 5 (@modelcontextprotocol/sdk, @a2a-js/sdk)
+  ws: '^8.23.4' # remote DoS advisories GHSA-37g9-w4hg-h9qr (fixed in 8.23.0), GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr (8.23.2), GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525 (8.23.4)
   '@vitest/mocker': '^4.1.12' # 2026-10-26 advisories (fixed in 4.1.12) — via vitest, dev-only
   undici: '^7.30.1' # 2026-10-26 advisories (fixed in 7.30.1: one high, two moderate); earlier, 5 GHSAs newly surfaced by @anthropic-ai/sdk's devDep pulling in `workflow`'s undici transitive at scan time: cross-user cache/cookie/response-desync issues + a parse-time crash; GHSA-rfgv-xxqx-mfg5, GHSA-w293-vg96-wgc3 + 8 lower-severity (fixed in 7.29.1)
   uuid: '^11.1.1' # CVE-2026-41907

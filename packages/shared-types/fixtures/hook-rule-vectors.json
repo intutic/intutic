@@ -430,6 +430,386 @@
           "fires": false
         }
       ]
+    },
+    {
+      "name": "a literal is text: it matches a key only as written",
+      "ir": {
+        "kind": "hook_rule",
+        "title": "Shells run in the foreground",
+        "tools": [
+          "Bash"
+        ],
+        "argContains": [
+          "run_in_background"
+        ]
+      },
+      "citation": {
+        "quote": "Agents do not start background shells (run_in_background).",
+        "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=108"
+      },
+      "rendered": {
+        "toolPattern": "^Bash$",
+        "argPattern": "(?=[\\s\\S]*run_in_background)",
+        "reason": "Shells run in the foreground — policy: \"Agents do not start background shells (run_in_background).\" (https://wiki.acme.dev/pages/viewpage.action?pageId=108)"
+      },
+      "cases": [
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "sleep 9",
+            "run_in_background": true
+          },
+          "fires": true
+        },
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "sleep 9",
+            "RUN_IN_BACKGROUND": true
+          },
+          "fires": false
+        },
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "sleep 9",
+            "Run_In_Background": true
+          },
+          "fires": false
+        },
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "sleep 9"
+          },
+          "fires": false
+        },
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "echo RUN_IN_BACKGROUND"
+          },
+          "fires": false
+        }
+      ]
+    },
+    {
+      "name": "an exclusion one spelling earns exempts nothing",
+      "ir": {
+        "kind": "hook_rule",
+        "title": "Applies are dry runs",
+        "tools": [
+          "Bash"
+        ],
+        "argContains": [
+          "kubectl apply"
+        ],
+        "argNotContains": [
+          "--dry-run"
+        ]
+      },
+      "citation": {
+        "quote": "An agent applies manifests with --dry-run only.",
+        "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=109"
+      },
+      "rendered": {
+        "toolPattern": "^Bash$",
+        "argPattern": "^(?=[\\s\\S]*kubectl\\ apply)(?![\\s\\S]*\\-\\-dry\\-run)",
+        "reason": "Applies are dry runs — policy: \"An agent applies manifests with --dry-run only.\" (https://wiki.acme.dev/pages/viewpage.action?pageId=109)"
+      },
+      "cases": [
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "kubectl apply --dry-run=client -f deploy.yaml"
+          },
+          "fires": false
+        },
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "kubectl apply -f deploy.yaml"
+          },
+          "fires": true
+        },
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "kubectl apply -f deploy.yaml",
+            "description": "a --dry-run first"
+          },
+          "fires": false
+        },
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "kubectl apply -f deploy.yaml",
+            "description": "a --dry-run first",
+            "DESCRIPTION": "apply it"
+          },
+          "fires": true
+        },
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "kubectl apply -f deploy.yaml",
+            "DESCRIPTION": "apply it",
+            "description": "a --dry-run first"
+          },
+          "fires": true
+        },
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "kubectl apply -f deploy.yaml",
+            "opts": {
+              "flags": "--dry-run=client",
+              "FLAGS": ""
+            }
+          },
+          "fires": true
+        },
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "kubectl get pods",
+            "description": "a --dry-run",
+            "DESCRIPTION": ""
+          },
+          "fires": false
+        },
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "kubectl apply -f deploy.yaml",
+            "description": "a --dry-run first",
+            "DESCRIPTION": "a --dry-run first"
+          },
+          "fires": false
+        }
+      ]
+    },
+    {
+      "name": "an exclusion naming a key in camelCase",
+      "ir": {
+        "kind": "hook_rule",
+        "title": "Applies are dry runs",
+        "tools": [
+          "Bash"
+        ],
+        "argContains": [
+          "kubectl apply"
+        ],
+        "argNotContains": [
+          "dryRun"
+        ]
+      },
+      "citation": {
+        "quote": "An agent runs kubectl apply only with dryRun set.",
+        "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=110"
+      },
+      "rendered": {
+        "toolPattern": "^Bash$",
+        "argPattern": "^(?=[\\s\\S]*kubectl\\ apply)(?![\\s\\S]*dryRun)",
+        "reason": "Applies are dry runs — policy: \"An agent runs kubectl apply only with dryRun set.\" (https://wiki.acme.dev/pages/viewpage.action?pageId=110)"
+      },
+      "cases": [
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "kubectl apply -f deploy.yaml",
+            "dryRun": true
+          },
+          "fires": false
+        },
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "kubectl apply -f deploy.yaml"
+          },
+          "fires": true
+        },
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "kubectl apply -f deploy.yaml",
+            "DRYRUN": true
+          },
+          "fires": true
+        },
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "kubectl apply -f deploy.yaml",
+            "dryrun": true
+          },
+          "fires": true
+        }
+      ]
+    },
+    {
+      "name": "a camelCase literal matches a key only as written",
+      "ir": {
+        "kind": "hook_rule",
+        "title": "Shells run in the foreground",
+        "tools": [
+          "Bash"
+        ],
+        "argContains": [
+          "isBackground"
+        ]
+      },
+      "citation": {
+        "quote": "Agents do not start background shells (isBackground).",
+        "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=111"
+      },
+      "rendered": {
+        "toolPattern": "^Bash$",
+        "argPattern": "(?=[\\s\\S]*isBackground)",
+        "reason": "Shells run in the foreground — policy: \"Agents do not start background shells (isBackground).\" (https://wiki.acme.dev/pages/viewpage.action?pageId=111)"
+      },
+      "cases": [
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "sleep 9",
+            "isBackground": true
+          },
+          "fires": true
+        },
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "sleep 9",
+            "ISBACKGROUND": true
+          },
+          "fires": false
+        },
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "sleep 9",
+            "isbackground": true
+          },
+          "fires": false
+        },
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "sleep 9"
+          },
+          "fires": false
+        },
+        {
+          "tool": "Bash",
+          "toolInput": {
+            "command": "echo ISBACKGROUND"
+          },
+          "fires": false
+        }
+      ]
+    },
+    {
+      "name": "a word matches a key spelled otherwise never",
+      "ir": {
+        "kind": "hook_rule",
+        "title": "Private repositories stay private",
+        "tools": [
+          "mcp__github__create_repository"
+        ],
+        "argContains": [
+          "PRIVATE"
+        ]
+      },
+      "citation": {
+        "quote": "Agents do not create repositories marked PRIVATE.",
+        "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=113"
+      },
+      "rendered": {
+        "toolPattern": "^mcp__github__create_repository$",
+        "argPattern": "(?=[\\s\\S]*PRIVATE)",
+        "reason": "Private repositories stay private — policy: \"Agents do not create repositories marked PRIVATE.\" (https://wiki.acme.dev/pages/viewpage.action?pageId=113)"
+      },
+      "cases": [
+        {
+          "tool": "mcp__github__create_repository",
+          "toolInput": {
+            "name": "demo",
+            "visibility": "PRIVATE"
+          },
+          "fires": true
+        },
+        {
+          "tool": "mcp__github__create_repository",
+          "toolInput": {
+            "name": "demo",
+            "private": false
+          },
+          "fires": false
+        },
+        {
+          "tool": "mcp__github__create_repository",
+          "toolInput": {
+            "name": "demo",
+            "Private": true
+          },
+          "fires": false
+        }
+      ]
+    },
+    {
+      "name": "an exclusion naming a key with hyphens, decided as written",
+      "ir": {
+        "kind": "hook_rule",
+        "title": "Deletes are dry runs",
+        "tools": [
+          "http_request"
+        ],
+        "argContains": [
+          "DELETE"
+        ],
+        "argNotContains": [
+          "X-Dry-Run"
+        ]
+      },
+      "citation": {
+        "quote": "An agent sends a DELETE only with the X-Dry-Run header.",
+        "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=112"
+      },
+      "rendered": {
+        "toolPattern": "^http_request$",
+        "argPattern": "^(?=[\\s\\S]*DELETE)(?![\\s\\S]*X\\-Dry\\-Run)",
+        "reason": "Deletes are dry runs — policy: \"An agent sends a DELETE only with the X-Dry-Run header.\" (https://wiki.acme.dev/pages/viewpage.action?pageId=112)"
+      },
+      "cases": [
+        {
+          "tool": "http_request",
+          "toolInput": {
+            "method": "DELETE",
+            "headers": {
+              "X-Dry-Run": "1"
+            }
+          },
+          "fires": false
+        },
+        {
+          "tool": "http_request",
+          "toolInput": {
+            "method": "DELETE"
+          },
+          "fires": true
+        },
+        {
+          "tool": "http_request",
+          "toolInput": {
+            "METHOD": "DELETE",
+            "headers": {
+              "X-DRY-RUN": "1"
+            }
+          },
+          "fires": true
+        }
+      ]
     }
   ]
 }

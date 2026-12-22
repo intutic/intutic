@@ -36,6 +36,7 @@ import {
 } from '@intutic/shared-types'
 import { canonicalJson } from './approvalHold.js'
 import { createStderrLogger as createLogger } from './stderrLog.js'
+import { answeredRequest } from './openRequest.js'
 
 const log = createLogger('mcp-chaos')
 
@@ -292,8 +293,8 @@ export class ChaosInjector {
     } catch {
       return { line: raw }
     }
-    if (msg.id === undefined || msg.id === null) return { line: raw }
-    const req = pending.get(msg.id)
+    // The gate's rule (openRequest.ts): a request from the server can carry a call's id.
+    const req = answeredRequest(pending, msg)?.req
     if (!req) return { line: raw }
 
     if (req.method === 'tools/call') {

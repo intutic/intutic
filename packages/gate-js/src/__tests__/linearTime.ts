@@ -12,18 +12,22 @@ import { expect } from 'vitest'
  *
  * CPU time, not wall time: on a saturated runner a run longer than a
  * scheduler slice is descheduled and a shorter one is not, which inflated the
- * ratio of a linear matcher to 9 under load.
+ * ratio of a linear matcher to 9 under load. And this thread's, not the
+ * process's: V8's garbage-collection threads work more on the 4n input, which
+ * put a linear matcher over the limit in 4 of 12 runs. Node before 22.19 has
+ * only the process's.
  *
  * `run(scale)` runs the input built at `scale` times the base size (1 or 4).
  */
 export function expectLinearTime(label: string, run: (scale: 1 | 4) => void): void {
+  const cpuUsage = process.threadCpuUsage ?? process.cpuUsage
   const best = (scale: 1 | 4): number => {
     run(scale) // warm up the JIT
     let ms = Infinity
     for (let k = 0; k < 3; k++) {
-      const t0 = process.cpuUsage()
+      const t0 = cpuUsage()
       run(scale)
-      const used = process.cpuUsage(t0)
+      const used = cpuUsage(t0)
       ms = Math.min(ms, (used.user + used.system) / 1000)
     }
     return ms

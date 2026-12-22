@@ -82,6 +82,45 @@ describe('matching', () => {
     }
   })
 
+  it('two patterns on one read answer as each does alone', () => {
+    // The first respells one name, the second two: a reading kept for the
+    // first must not stand for the second's.
+    const a = { ...DIGEST_RULE, id: 'sp_a', argPattern: '"(?:command|COMMAND)":"git push"' }
+    const b = { ...DIGEST_RULE, id: 'sp_b', argPattern: '"command":"shutdown' }
+    const call = { COMMAND: 'shutdown now', opts: { cOmmand: 'ls' } }
+    expect(firstMatch(rules(b), 'shell', call)?.id).toBe('sp_b')
+    expect(firstMatch(rules(a, b), 'shell', call)?.id).toBe('sp_b')
+  })
+
+  it('matches a call naming two values too deep to compare', () => {
+    // Past the 100 levels any surface compares: they count as two values,
+    // failing closed, and the rule still decides the call.
+    const deep = (n: number): unknown => JSON.parse('['.repeat(3000) + n + ']'.repeat(3000))
+    const b = { ...DIGEST_RULE, id: 'sp_b', argPattern: '"command":"shutdown' }
+    expect(firstMatch(rules(b), 'shell', { command: 'shutdown now', a: deep(1), A: deep(2) })?.id).toBe('sp_b')
+    // An object nests as deep as its deepest member, a shallow one after it included.
+    expect(firstMatch(rules(b), 'shell', { command: 'shutdown now', a: { d: deep(1), z: 1 }, A: { d: deep(2), z: 1 } })?.id).toBe('sp_b')
+  })
+
+  it('compares the values of a name given twice down to 100 levels, and counts deeper ones as two', () => {
+    // One limit on every surface, below every engine's stack: a pair nested
+    // deeper than 100 levels is two values, never compared, so no exclusion
+    // exempts the call.
+    const nest = (depth: number, o: unknown): unknown => Array.from({ length: depth - 1 }).reduce<unknown>((v) => [v], o)
+    const dry = { ...DIGEST_RULE, id: 'sp_dry', argPattern: '^(?=[\\s\\S]*kubectl apply)(?![\\s\\S]*--dry-run)' }
+    const call = (depth: number) => ({ command: 'kubectl apply -f x --dry-run', a: nest(depth, { x: 1, y: 2 }), A: nest(depth, { y: 2, x: 1 }) })
+    expect(firstMatch(rules(dry), 'shell', call(100))).toBeNull()
+    expect(firstMatch(rules(dry), 'shell', call(101))?.id).toBe('sp_dry')
+    // The deep member before a shallow one: an object nests as deep as its deepest member.
+    const under = (depth: number) => ({
+      command: 'kubectl apply -f x --dry-run',
+      a: { d: nest(depth - 1, { x: 1, y: 2 }), z: 1 },
+      A: { d: nest(depth - 1, { y: 2, x: 1 }), z: 1 },
+    })
+    expect(firstMatch(rules(dry), 'shell', under(100))).toBeNull()
+    expect(firstMatch(rules(dry), 'shell', under(101))?.id).toBe('sp_dry')
+  })
+
   it('the tool pattern still gates the match', () => {
     expect(firstMatch(rules(DIGEST_RULE), 'read_file', APPLY)).toBeNull()
   })
@@ -111,6 +150,15 @@ describe('matching', () => {
   it('an uncompilable rule is skipped, not thrown', () => {
     const broken = { ...DIGEST_RULE, id: 'sp_old', toolPattern: '^shell$ WHERE kubectl\\s+apply(?!.*@sha256', argPattern: null }
     expect(firstMatch(rules(broken), 'shell', APPLY)).toBeNull()
+  })
+
+  it('a rule whose match throws decides the call, as a match would', () => {
+    // A backtracking match deeper than V8's stack throws RangeError; skipped
+    // as a malformed rule is, it let the call run.
+    const deep = { ...DIGEST_RULE, id: 'sp_deep', toolPattern: '^Bash$', argPattern: '"command":"shutdown (a|b)*"' }
+    const call = { command: 'shutdown ' + 'ab'.repeat(3_000_000) }
+    expect(() => new RegExp(deep.argPattern).test(serialiseToolInput(call))).toThrow(RangeError)
+    expect(firstMatch(rules(deep), 'Bash', call)?.id).toBe('sp_deep')
   })
 
   it('a broken rule does not mask a later good one', () => {

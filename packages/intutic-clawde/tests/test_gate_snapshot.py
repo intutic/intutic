@@ -367,6 +367,28 @@ class TestArgPattern:
         js = json.dumps(call, separators=(",", ":"), ensure_ascii=False)
         assert snap.evaluate("shell", "", call["command"], s, tool_input_json=js).severity is None
 
+    def test_a_clause_naming_a_key_matches_it_in_any_letter_case(self, tmp_path):
+        # A tool that reads keys whatever their case runs RUN_IN_BACKGROUND as run_in_background.
+        s = self._rule(tmp_path, pattern='"run_in_background":true')
+        for key in ("run_in_background", "RUN_IN_BACKGROUND", "Run_In_Background"):
+            js = json.dumps({"command": "sleep 9", key: True}, separators=(",", ":"))
+            assert snap.evaluate("shell", "", "sleep 9", s, tool_input_json=js).severity == snap.SEV_BLOCK, key
+        assert snap.evaluate("shell", "", "sleep 9", s, tool_input_json=self._json("sleep 9")).severity is None
+
+    def test_two_clauses_on_one_read_answer_as_each_does_alone(self, tmp_path):
+        # The first respells one name, the second two: a reading kept for the
+        # first must not stand for the second's.
+        import base64
+
+        def col(p):
+            return "\t" + base64.b64encode(p.encode()).decode()
+
+        s = snap.load_snapshot(WS, _rules_file(tmp_path, [
+            line("sop.a", "block", "-", "tool", "a", " (shell) ") + col('"(?:command|COMMAND)":"git push"'),
+            line("sop.b", "block", "-", "tool", "b", " (shell) ") + col('"command":"shutdown')]))
+        js = json.dumps({"COMMAND": "shutdown now", "opts": {"cOmmand": "ls"}}, separators=(",", ":"))
+        assert snap.evaluate("shell", "", "shutdown now", s, tool_input_json=js).rule_id == "sop.b"
+
     def test_a_clause_that_does_not_compile_downgrades_the_rule_to_name_only(self, tmp_path):
         # Dropping a block rule over a broken narrowing clause would fail open.
         s = self._rule(tmp_path, pattern="(")

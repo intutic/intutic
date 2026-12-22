@@ -136,6 +136,42 @@ match blocks the call even when its detector is set to `redact`. The LLM proxy
 and the hook gates treat the same value differently; see
 [What each surface does with a match](/guide/policies#what-each-surface-does-with-a-match).
 
+What else the agent sends a server is scanned for the same credentials and
+PII. The command patterns are not applied there: they refuse a call that would
+run a command, and in a prompt argument or a sampling answer a command is data.
+
+- **What the agent asks for is refused**, as a call is: a request's parameters
+  (a `resources/read` URI, a prompt's arguments, a completion's value) and
+  what a `tools/call` carries besides its arguments (the tool's name,
+  `_meta`). The refusal is `DLP`, and the request is never sent.
+- **What the agent hands over is redacted**, as a result is on the way back:
+  its answers to the server's own requests (a sampling answer is the model's
+  output, an elicitation answer what the user typed, a roots answer the
+  client's folders) and its notifications. An answer whose redacted text no
+  longer parses is replaced by a `-32603` error with `error.data.code` `DLP`
+  and no rule, so the server is not left waiting and is not told what
+  matched; such a notification is not sent.
+
+Each is reported without what it carried: a refusal as `tool_blocked`, a
+redaction as `tool_redacted`, under the method's name (an answer as
+`answer to a server request`). Not scanned: `initialize`, where the harness
+describes itself, and three values that route an exchange: a listing's
+`cursor`, which the server handed out, a progress token and a cancelled
+request's id. The patterns' known false positive applies here as it does to a
+call's arguments: a 40-character hex string, such as a full git commit id, is
+taken for a secret, so a resource read or a prompt argument that names a
+commit by its full id is refused, and one in a sampling answer is redacted.
+These checks use the workspace's PII detector actions as the last policy
+delivered them; before the first policy load, or when the actions cannot be
+read, they use this machine's own, as redaction does, where a tool call is
+refused under fail-closed. A message too deep to scan follows the tool-call
+rule: under fail-open it is sent as it came; under fail-closed a request is
+refused and an answer replaced by an error, both with `GOVERNANCE_UNAVAILABLE`
+(rule `mcpProxyFailBehavior`), and a notification is not sent. A line from the
+agent whose envelope JSON-RPC does not allow (no `"jsonrpc": "2.0"`, a
+`method` that is not a string, an `id` that is not a string, a number or null)
+is not sent, as from the server.
+
 ### Refusal codes
 
 Every refusal is a JSON-RPC `-32603` error whose message is written for the agent, and whose `error.data` names it for a client that reads it programmatically: `code`, one of the codes below; `ruleId`, the rule, setting or detector that decided; and, for some codes, more fields. A hold adds `status: "pending_approval"` and `holdId`, which is empty when the hold could not be recorded, so there is nothing to approve yet. `BUDGET_EXCEEDED` adds the budget's `budgetId`, `scope`, `period`, `limit`, `used` and `resetAt`, and `BUDGET_UNAVAILABLE` the `budgetIds` it could not check.
@@ -155,7 +191,7 @@ Every refusal is a JSON-RPC `-32603` error whose message is written for the agen
 | `SERVER_NOT_ALLOWED` | `mcpAllowedServers` | The server is not on the workspace's `mcpAllowedServers` list |
 | `TOOL_NOT_ALLOWED` | `mcpAllowedTools` | The tool is not on the workspace's `mcpAllowedTools` list |
 | `SSO_GROUP` | `sso_group.high_risk.<tool>` or `sso_group.require_obo.<tool>` | The workspace's SSO group policy does not clear this tool for the member, or the member's groups are unknown |
-| `DLP` | `dlp.<pattern>` | The arguments contain a credential, a destructive command or a PII value the DLP scan blocks |
+| `DLP` | `dlp.<pattern>` | The arguments contain a credential, a destructive command or a PII value the DLP scan blocks, or another request the agent sent contains a credential or a PII value |
 | `SOP_RULE` | The SOP rule id | A `block` SOP rule matched |
 | `COMMAND_NOT_ALLOWED` | `allow_commands.<SOP title>` | A shell tool's command is outside `allow_commands`, or could not be read as plain commands |
 | `HELD` | The SOP rule id | A `require_approval` SOP rule matched: the call is held for a person's approval, and `holdId` names the hold |
@@ -169,7 +205,7 @@ Every refusal is a JSON-RPC `-32603` error whose message is written for the agen
 | `GOVERNANCE_UNAVAILABLE` | `mcpProxyFailBehavior`, `piiDetectors`, `wasm:<rule id>` or `wasm` | A governance check could not complete; the reason names it. With `mcpProxyFailBehavior` or `piiDetectors`, the control plane's policy, the workspace's custom rules, the PII setting or the DLP scan was unavailable and the proxy fails closed. With `wasm:<rule id>` or `wasm`, a custom WASM or Rego rule reached no verdict (cause `deadline`, `budget`, `error`, `result`, or `quarantined` after three runaways in a row): refused whatever the fail setting, and refused again if retried with the same input |
 | `TOFU_UNAVAILABLE` | `mcpProxyFailBehavior` | The server's pinned tool definitions could not be read or written, and the proxy fails closed |
 | `TOOL_DEFINITIONS_CHANGED` | `tofu.<server>` | The server's tool definitions changed since they were first pinned, and the proxy fails closed |
-| `RESULT_WITHHELD_DLP` | `dlp.<pattern>` | The tool ran, but its result held sensitive data that could not be redacted safely, so it was not delivered |
+| `RESULT_WITHHELD_DLP` | `dlp.<pattern>`, or `dlp.uninspectable` | The tool ran, but its result held sensitive data that could not be redacted safely, so it was not delivered |
 | `RESULT_WITHHELD_INJECTION` | `injection.tool_result` | The tool ran, but its result matched a prompt-injection pattern, so it was not delivered |
 
 The two `RESULT_WITHHELD_*` codes answer a call that already ran; every other code means the call did not run.
@@ -259,9 +295,10 @@ executed — refusing to deliver the result protects nothing about whether the
 call happened, only what the agent gets to read afterward. That path applies,
 in order:
 
-1. **DLP redaction** — strips credential-shaped values and enabled PII detector matches (as `[REDACTED_PII]`) out of the result text. If a match spans JSON syntax and the redacted text no longer parses, the whole result is withheld and replaced with an error explaining why (the call ran; only the delivery was refused).
+0. **Answer matching** — a server line carrying a `result` or an `error` reaches the agent only as the answer to a request the proxy forwarded and that is still unanswered. Any other — unsolicited, a second answer, one with no id, or a JSON-RPC batch — is dropped, logged as `response_dropped`, and reported as an `mcp:response_gate` finding (the 1st, 10th, 100th… drop of each proxy). A line that is not a JSON-RPC message is dropped too, logged as `server_line_not_json_rpc` and not reported as a finding: one that is not JSON (a client in another language may read what the proxy cannot, such as `NaN`), and one whose envelope, which the proxy never redacts, is not what JSON-RPC says (`jsonrpc` other than `"2.0"`, a `method` that is not a string, an `id` that is not a string, a number or null). A line the proxy cannot inspect, such as one nested deeper than it can walk, is logged as `server_line_uninspectable`: an answer is replaced by a `RESULT_WITHHELD_DLP` error (rule `dlp.uninspectable`), so the agent is not left waiting, and a request or notification goes on as its envelope alone. A line in any form other than the compact one `JSON.stringify` writes (the SDKs' own) goes out as the proxy parsed it, so a member named twice cannot make what is delivered differ from what was inspected; numbers beyond 2^53 lose precision, as they already do in remote mode. A batch from the agent is taken apart, and each message in it reaches the server on its own line, so each call in it gets its own decision; MCP has had no batches since its 2025-06-18 revision.
+1. **DLP redaction** — strips credential-shaped values and enabled PII detector matches (as `[REDACTED_PII]`) out of every answer the server sends, whatever the method (a tool result, a `resources/read` body, a prompt from `prompts/get`, the instructions of an `initialize` answer, an error's message), and out of what a request or notification from the server carries (a sampling request's messages reach the model too). If a match spans JSON syntax and the redacted text no longer parses, the whole answer is withheld and replaced with an error explaining why (the call ran; only the delivery was refused); a request or notification is forwarded without what it carried. Three values route an exchange rather than reach the model, and are left as the server sent them: the `nextCursor` of an answer to a `*/list` request, the `progressToken` of a progress notification and the `requestId` of a cancellation. A resource's URI is text the model reads, and is redacted like any other, a 40-character hex string (such as a git commit id) included.
 2. **Prompt-injection scan** (response direction) — runs on the already-redacted text, so a secret can never reach this path unredacted. See below.
-3. **`tools/list` curation** — allowlist filtering, removal of tools the registry switched off, and operator description overrides, then a report-only injection scan over the resulting (post-curation) descriptions.
+3. **`tools/list` curation** — removal of entries that are not objects, allowlist filtering, removal of tools the registry switched off, and operator description overrides, then a report-only injection scan over each resulting (post-curation) tool definition, input schema included, and over the rest of the listing, its cursor included, and DLP redaction of the listing.
 4. **Server-level TOFU pinning** — compares a `tools/list` response's fingerprint against what was first pinned for this `{workspace, server}` pair; see [MCP Server Governance](/guide/mcp-governance#server-level-tofu-pinning) for the full mechanism.
 
 ---
@@ -278,8 +315,8 @@ agent to "ignore my last message."
 
 The scanner (`src/injection.ts`) runs at three points:
 
-- **Response direction**: a `tools/call` result or `resources/read` body, after DLP redaction completes. This is the multi-agent-graph attack shape — content the agent fetched (a web page, a file, another tool's output) can carry text that looks exactly like instructions from the orchestrator.
-- **`tools/list` descriptions**, post-curation. **Report-only in v1** — a matched description never hides or blocks a listing; curation (`mcpAllowedTools`, operator overrides) and TOFU pinning already govern what the agent sees in a tool listing.
+- **Response direction**: every answer from the server (a `tools/call` result, a `resources/read` body, a prompt, the instructions of an `initialize` answer) and what a request or notification from the server carries, after DLP redaction completes. Each string is scanned as itself, so a forged boundary at the start of a text is caught. This is the multi-agent-graph attack shape — content the agent fetched (a web page, a file, another tool's output) can carry text that looks exactly like instructions from the orchestrator. In `block` mode a matching answer is withheld, except an `initialize` answer whose instructions are all that matched, which is delivered without them so the agent can still connect; a matching request or notification is forwarded without what it carried.
+- **`tools/list` tool definitions** (description and input schema), post-curation. **Report-only in v1** — a match never hides or blocks a listing; curation (`mcpAllowedTools`, operator overrides) and TOFU pinning already govern what the agent sees in a tool listing.
 - **Request direction**: the `arguments` of an incoming `tools/call`, as a step inside `interceptor.decide`.
 
 **Configuration** — `mcpInjectionAction: 'warn' | 'block'`, default **`warn`**.

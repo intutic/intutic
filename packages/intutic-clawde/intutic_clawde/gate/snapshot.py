@@ -49,6 +49,7 @@ from . import actions
 from . import mcp_registry
 from . import decide_record
 from . import rule_record
+from .scope_match import arg_fires, arg_texts
 from . import opaque as opaque_mode
 from .phrases import has_phrase, phrase_text
 from .sequence import compile_sequence, sequence_match
@@ -334,8 +335,8 @@ def evaluate(tool_name: str, target: str, command: str, snap: Snapshot,
     none, the first advisory match is returned. `start` resumes after an
     approved hold.
 
-    `tool_input_json`: the call's input as `json.dumps(tool_input,
-    separators=(",", ":"), ensure_ascii=False)`, the shape every gate matches a
+    `tool_input_json`: the call's input as `js_json(tool_input)` (scope_match:
+    compact, each number as JavaScript writes it, a NaN or infinite one null), the shape every gate matches a
     rule's WHERE clause against. A rule with such a clause fires only when it
     matches. A caller that passes None (older callers) gets the clause ignored, so the
     rule applies by name alone, which is the behaviour before the column was read.
@@ -353,6 +354,8 @@ def evaluate(tool_name: str, target: str, command: str, snap: Snapshot,
     # so a review_before hold on action:deploy matches whole tokens. Classified
     # with the same needles and phrase matcher as the hook gates and actions.rs.
     action_tokens = None
+    # The texts a WHERE clause is tested on, read once for every rule (arg_texts).
+    args = None
     advisories: list[Decision] = []
 
     for i in range(start, len(rules)):
@@ -384,9 +387,11 @@ def evaluate(tool_name: str, target: str, command: str, snap: Snapshot,
                 sequence_match(rule.steps, subject) if rule.steps is not None else rule.pattern.search(subject)
             ):
                 continue
-            if (rule.arg_pattern is not None and tool_input_json is not None
-                    and not rule.arg_pattern.search(tool_input_json)):
-                continue
+            if rule.arg_pattern is not None and tool_input_json is not None:
+                if args is None:
+                    args = arg_texts(tool_input_json)
+                if not arg_fires(rule.arg_pattern, *args):
+                    continue
             if rule.severity == SEV_SHADOW:
                 advisories.append(Decision(SEV_SHADOW, f"{rule.reason} [{rule.id}]", rule.id))
                 break

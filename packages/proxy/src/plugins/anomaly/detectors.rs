@@ -4304,6 +4304,60 @@ mod scope_path_tests {
         assert!(hit.reason.contains("configmap.yaml"), "got: {}", hit.reason);
     }
 
+    /// Every target of every call is checked: no call hides one behind the
+    /// entries before it, whether its own (its path key in a hundred letter
+    /// cases, sorted before `file_path`) or earlier calls' (a hundred in-scope
+    /// writes). Only the stored trace row is capped.
+    #[test]
+    fn an_out_of_scope_target_after_a_hundred_entries_still_fires() {
+        use crate::manifest::{manifest_from_invocations, InvocationSource, ToolInvocation};
+        let call = |input: serde_json::Value| ToolInvocation {
+            name: "Write".into(),
+            input,
+            source: InvocationSource::Call,
+            call_id: None,
+            is_error: None,
+        };
+        let fires = |calls: &[ToolInvocation]| {
+            ScopePathDetector
+                .detect(&ctx(&["packages/proxy"], manifest_from_invocations(calls)))
+                .is_some_and(|hit| hit.reason.contains("/etc/passwd"))
+        };
+
+        // A hundred spellings, each with a capital among its eight letters.
+        let mut spelled = serde_json::Map::new();
+        for mask in 1..=100u32 {
+            let mut bit = 0;
+            let name: String = "file_path"
+                .chars()
+                .map(|c| {
+                    if c == '_' {
+                        return c;
+                    }
+                    bit += 1;
+                    if mask & (1 << (bit - 1)) != 0 {
+                        c.to_ascii_uppercase()
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            spelled.insert(
+                name,
+                serde_json::json!(format!("packages/proxy/f{mask}.rs")),
+            );
+        }
+        spelled.insert("file_path".into(), serde_json::json!("/etc/passwd"));
+        assert_eq!(spelled.len(), 101);
+        assert!(fires(&[call(serde_json::Value::Object(spelled))]));
+
+        let mut many: Vec<ToolInvocation> = (0..100)
+            .map(|i| call(serde_json::json!({ "file_path": format!("packages/proxy/f{i}.rs") })))
+            .collect();
+        many.push(call(serde_json::json!({ "file_path": "/etc/passwd" })));
+        assert!(fires(&many));
+    }
+
     /// A boundary is a boundary. Unlike plan adherence, one violation among
     /// many compliant changes still reports — averaging it away is how a scope
     /// stops meaning anything.
