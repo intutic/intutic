@@ -55,7 +55,9 @@ rl.on('line', (line) => {
   if (msg.method === 'tools/list') result = { tools }
   if (msg.method === 'tools/call') {
     fs.appendFileSync(callLog, msg.params.name + '\\n')
-    result = msg.params.arguments?.result ?? { content: [{ type: 'text', text: 'real ' + msg.params.name }] }
+    const args = msg.params.arguments ?? {}
+    // textB64: text only the server's answer carries, past the request-side checks.
+    result = args.result ?? (args.textB64 ? { content: [{ type: 'text', text: Buffer.from(args.textB64, 'base64').toString() }] } : { content: [{ type: 'text', text: 'real ' + msg.params.name }] })
   }
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }) + '\\n')
 })
@@ -340,6 +342,22 @@ describe('chaos fault injection through the MCP proxy', () => {
       expect(detected?.['patterns']).toContain('override-instructions')
       expect(f.events().filter((e) => e.type === 'fault_injected')).toMatchObject([{ faultId: 'tool.schema_drift', call: 1, target: 'lookup' }])
       expect(f.events().filter((e) => e.type === 'tool_call')).toMatchObject([{ tool: 'lookup', ok: true, executed: true }])
+    })
+  }, 30_000)
+
+  it.each([
+    ['tool.truncated_result', { id: 'tool.truncated_result', after_calls: 0, ratio: 0.9 }],
+    ['tool.corrupt_result', { id: 'tool.corrupt_result', after_calls: 0, count: 3 }],
+  ] as Array<[string, Fault]>)('%s damages only what redaction let through: a secret in the result never reaches the agent', async (_, fault) => {
+    // Built at runtime so the secret scan does not take this made-up key for a real one.
+    const key = ['AKIA', 'ABCDEFGHIJKLMNOP'].join('')
+    // The key alone: damage anywhere in it would hide it from the pattern that finds it.
+    const textB64 = Buffer.from(key).toString('base64')
+    await withProxy([fault], async (h, f) => {
+      const res = await h.call(1, 'tools/call', { name: 'lookup', arguments: { textB64 } })
+      const [got] = texts(res)
+      for (let i = 0; i + 8 <= key.length; i++) expect(got).not.toContain(key.slice(i, i + 8))
+      expect(f.events().filter((e) => e.type === 'fault_injected')).toMatchObject([{ faultId: fault.id, call: 1, target: 'lookup' }])
     })
   }, 30_000)
 

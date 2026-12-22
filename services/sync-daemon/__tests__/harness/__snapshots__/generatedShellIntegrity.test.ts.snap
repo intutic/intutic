@@ -2592,8 +2592,11 @@ def intutic_chaos_call(tool, decision, rule_id, destructive, policy_hit, key="",
             args_digest = hashlib.sha256((key + chr(0) + whole).encode("utf-8", "surrogatepass")).hexdigest()
         except (ValueError, RecursionError):
             pass  # not JSON, or nested too deep to read: the call goes without a hash
+    # A held call is released by the same call, input and all, as the SDK
+    # gates key it: the key alone would let another write to the same path
+    # count as the held call's retry.
     call = {"tool": tool, "decision": decision, "ruleId": rule_id or None,
-            "destructive": destructive == "1", "policyHit": policy_hit == "1", "key": key,
+            "destructive": destructive == "1", "policyHit": policy_hit == "1", "key": args_digest or key,
             "argsDigest": args_digest}
     fault = chaos_call(plan, events, call, chaos_now())
     if fault is None:
@@ -6410,8 +6413,11 @@ def intutic_chaos_call(tool, decision, rule_id, destructive, policy_hit, key="",
             args_digest = hashlib.sha256((key + chr(0) + whole).encode("utf-8", "surrogatepass")).hexdigest()
         except (ValueError, RecursionError):
             pass  # not JSON, or nested too deep to read: the call goes without a hash
+    # A held call is released by the same call, input and all, as the SDK
+    # gates key it: the key alone would let another write to the same path
+    # count as the held call's retry.
     call = {"tool": tool, "decision": decision, "ruleId": rule_id or None,
-            "destructive": destructive == "1", "policyHit": policy_hit == "1", "key": key,
+            "destructive": destructive == "1", "policyHit": policy_hit == "1", "key": args_digest or key,
             "argsDigest": args_digest}
     fault = chaos_call(plan, events, call, chaos_now())
     if fault is None:
@@ -10234,8 +10240,11 @@ def intutic_chaos_call(tool, decision, rule_id, destructive, policy_hit, key="",
             args_digest = hashlib.sha256((key + chr(0) + whole).encode("utf-8", "surrogatepass")).hexdigest()
         except (ValueError, RecursionError):
             pass  # not JSON, or nested too deep to read: the call goes without a hash
+    # A held call is released by the same call, input and all, as the SDK
+    # gates key it: the key alone would let another write to the same path
+    # count as the held call's retry.
     call = {"tool": tool, "decision": decision, "ruleId": rule_id or None,
-            "destructive": destructive == "1", "policyHit": policy_hit == "1", "key": key,
+            "destructive": destructive == "1", "policyHit": policy_hit == "1", "key": args_digest or key,
             "argsDigest": args_digest}
     fault = chaos_call(plan, events, call, chaos_now())
     if fault is None:
@@ -14047,8 +14056,11 @@ def intutic_chaos_call(tool, decision, rule_id, destructive, policy_hit, key="",
             args_digest = hashlib.sha256((key + chr(0) + whole).encode("utf-8", "surrogatepass")).hexdigest()
         except (ValueError, RecursionError):
             pass  # not JSON, or nested too deep to read: the call goes without a hash
+    # A held call is released by the same call, input and all, as the SDK
+    # gates key it: the key alone would let another write to the same path
+    # count as the held call's retry.
     call = {"tool": tool, "decision": decision, "ruleId": rule_id or None,
-            "destructive": destructive == "1", "policyHit": policy_hit == "1", "key": key,
+            "destructive": destructive == "1", "policyHit": policy_hit == "1", "key": args_digest or key,
             "argsDigest": args_digest}
     fault = chaos_call(plan, events, call, chaos_now())
     if fault is None:

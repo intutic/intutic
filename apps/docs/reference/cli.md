@@ -4750,8 +4750,8 @@ intutic chaos run <file> [--sandbox-image <image>] [--out <report.json>] [--keep
 
 | Option | Description |
 |--------|-------------|
-| `--sandbox-image <image>` | Sandbox image; must contain the agent. Overrides the experiment's `sandbox_image`. Default: the [`intutic exec --sandbox`](#intutic-exec) image. For a Node agent, extend `intutic/sandbox:<CLI version>-node` ([Bring your agent](/guide/chaos-engineering#bring-your-agent)). |
-| `--out <report.json>` | Where to write the JSON report. Default: `intutic-chaos/report-<name>-<timestamp>.json` under the OS temp directory. The path is printed. |
+| `--sandbox-image <image>` | Sandbox image; must contain the agent. Overrides the experiment's `sandbox_image`, and an experiment's `sandbox_image` other than the CLI's own images is used only when this flag names it too. Default: the [`intutic exec --sandbox`](#intutic-exec) image. For a Node agent, extend `intutic/sandbox:<CLI version>-node` ([Bring your agent](/guide/chaos-engineering#bring-your-agent)). |
+| `--out <report.json>` | Where to write the JSON report. Default: `intutic-chaos/report-<name>-<timestamp>.json` under the OS temp directory, in a folder only you can read; the run refuses one owned by another user. The path is printed. |
 | `--keep` | Keep each repetition's git worktree instead of removing it. |
 | `--junit <file>` | Also write the result as JUnit XML: one test case per probe, failed when the probe did not pass every faulted repetition, skipped when it was not evaluated. An invalid or aborted run adds an erroring `verdict` case. An uploaded run adds a `gate` case with the workspace's check; a failed check fails it only under `--check`. |
 | `--markdown <file>` | Also write a Markdown summary (verdict, score, probes, warnings), for a pull request or a CI job summary. |
@@ -4845,7 +4845,7 @@ intutic chaos trial <run> <suggestion> [experiment] [--sandbox-image <image>] [-
 
 | Option | Description |
 |--------|-------------|
-| `--sandbox-image <image>` | Sandbox image; overrides the experiment's `sandbox_image`. |
+| `--sandbox-image <image>` | Sandbox image; overrides the experiment's `sandbox_image`, which is used only when it is one of the CLI's own images or this flag names it too. |
 | `--yes` | Do not ask before running. Nothing is asked without a terminal. |
 | `--workspace-policy` | Enforce the workspace's served rule files in every repetition, as `chaos run --workspace-policy` does. |
 

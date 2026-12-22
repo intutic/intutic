@@ -1062,6 +1062,15 @@ pub(crate) async fn handle(call: Call<'_>) -> Response {
         cost,
     );
     write_log(&record);
+    // A chaos run's cost ceiling counts every call the proxy forwards.
+    if let Some(chaos) = crate::chaos::active() {
+        chaos.record_usage(
+            &request.model,
+            parsed.input_tokens,
+            parsed.output_tokens,
+            cost,
+        );
+    }
     // Recorded here, so not a second time if this future is dropped on the
     // way out; answered once the spend is accrued.
     *unrecorded = None;

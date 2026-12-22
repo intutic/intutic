@@ -157,14 +157,10 @@ fn use_upstream(upstream: &str) {
     std::env::remove_var("CONTROL_PLANE_URL");
 }
 
+/// The agent's own provider key: a chaos run's proxy serves a caller on the
+/// key it brought, never on the operator's.
 fn vk() -> String {
-    // Runtime-assembled: no contiguous credential-shaped literal in source.
-    [
-        "Bearer vk_",
-        "0123456789abcdef0123456789abcdef",
-        "_ws_chaos_test",
-    ]
-    .concat()
+    ["Bearer ", "test", "-agent-", "key"].concat()
 }
 
 async fn post(
@@ -314,6 +310,43 @@ async fn upstream_5xx_fails_the_call_without_forwarding() {
     let hits = injected("claude-chaos-5xx");
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0]["faultId"], "llm.upstream_5xx");
+    upstream.verify().await;
+}
+
+/// A chaos run's proxy is reachable from every container on the machine, so
+/// a virtual key no control plane vouched for is not served on the operator's
+/// keys: nothing goes upstream, and the call is refused.
+#[tokio::test]
+async fn a_virtual_key_gets_no_operator_key_under_a_plan() {
+    let _serial = serial();
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(anthropic_ok("claude-chaos-own-key"))
+        .expect(0)
+        .mount(&upstream)
+        .await;
+    use_upstream(&upstream.uri());
+    let addr = build_app().await;
+
+    // Runtime-assembled: no contiguous credential-shaped literal in source.
+    let virtual_key = [
+        "Bearer vk_",
+        "0123456789abcdef0123456789abcdef",
+        "_ws_chaos_test",
+    ]
+    .concat();
+    // The proxy under test listens on loopback; plain HTTP is the point.
+    let res = reqwest::Client::new()
+        .post(format!("http://{addr}/v1/messages")) // codeql[rust/non-https-url]
+        .header("Authorization", virtual_key)
+        .header("x-workspace-id", "ws_chaos_test")
+        .json(&messages("claude-chaos-own-key"))
+        .send()
+        .await
+        .expect("proxy reachable");
+    let status = res.status();
+    let body = res.text().await.expect("body reads");
+    assert!(status.is_client_error(), "{status}: {body}");
     upstream.verify().await;
 }
 

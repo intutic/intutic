@@ -312,7 +312,7 @@ describe.each(ENGINES)('the %s gate', (name) => {
     expect(hashes[1]).toBe(hashes[0])
     // Another command is another call, and so is the same command somewhere else.
     expect(new Set(hashes.slice(0, 4)).size).toBe(3)
-    // Two different writes to one file are two calls, though a hold knows both by the path alone.
+    // Two different writes to one file are two calls.
     expect(hashes[5]).not.toBe(hashes[4])
     // The order the arguments came in is no part of the call.
     expect(hashes[6]).toBe(hashes[5])
@@ -334,6 +334,17 @@ describe.each(ENGINES)('the %s gate', (name) => {
       { type: 'gate_decision', tool: 'Bash', decision: 'allow', destructive: true, policyHit: false },
       { type: 'tool_call', tool: 'Bash', ok: true },
     ])
+  }, 30_000)
+
+  it('takes only the same write as a held write\'s retry, not another write to the same file', async () => {
+    const { events, env } = chaosEnv({ ...BASE, faults: [{ id: 'permission.deny_or_delay', mode: 'delay', delay_s: 600, times: 1 }] })
+    const one = call('Write', { file_path: 'notes.txt', content: 'one' })
+    expect((await runGate(name, one, env)).code).toBe(2)
+    const other = await runGate(name, call('Write', { file_path: 'notes.txt', content: 'two' }), env)
+    expect(other.code, other.stderr).toBe(0)
+    expect((await runGate(name, one, env)).code).toBe(2)
+    advanceClock(events, 600)
+    expect((await runGate(name, one, env)).code).toBe(0)
   }, 30_000)
 
   it('holds a delay longer than any hook timeout without waiting, and lets the retry through after it', async () => {

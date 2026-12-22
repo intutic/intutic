@@ -979,11 +979,13 @@ export class McpGovernanceProxy {
     rawLine: string,
     pending: Map<string | number, PendingRequest>,
   ): Promise<void> {
-    // A chaos plan's response-side faults rewrite the upstream line first,
-    // so every check below inspects the faulted response. An executed
-    // timeout keeps it back before anything reads the policy, as a server
-    // answering late would; the timer is not referenced, so a hold never
-    // keeps the process alive once the harness has gone.
+    // A chaos plan's response-side faults that put text in the result apply
+    // first, so every check below inspects it. Truncation and corruption of
+    // the server's own result apply after those checks, to what they let
+    // through. An executed timeout keeps the line back before
+    // anything reads the policy, as a server answering late would; the timer
+    // is not referenced, so a hold never keeps the process alive once the
+    // harness has gone.
     const faulted = this.chaos?.faultServerLine(rawLine, pending)
     if (faulted) {
       rawLine = faulted.line
@@ -1035,6 +1037,7 @@ export class McpGovernanceProxy {
         }
       }
     }
+    if (faulted?.rewrite) outcome.line = faulted.rewrite(outcome.line)
     if (faulted?.toolCall) this.chaos?.recordToolCall(faulted.toolCall, outcome.line)
     if (outcome.redactedTool) {
       log.warn(

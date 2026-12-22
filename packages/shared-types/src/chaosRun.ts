@@ -85,8 +85,18 @@ const SuggestionId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/, 'a s
 const RecordId = z.string().min(1).max(64)
 const ExperimentHash = z.string().regex(/^[0-9a-f]{64}$/, 'experimentHash is 64 lower-case hex characters')
 const Commit = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, 'commit is a whole commit hash in lower-case hex')
-/** An ISO 8601 time with an offset. Bounded, because a fraction of a second may have any number of digits. */
-const Time = IsoTimestamp.max(40)
+/**
+ * An ISO 8601 time with an offset. Bounded, because a fraction of a second may
+ * have any number of digits, and to the times a run could have had: a year
+ * past 9999 parses here but is no time a database stores.
+ */
+const Time = IsoTimestamp.max(40).refine(
+  (t) => {
+    const ms = Date.parse(t)
+    return ms >= Date.UTC(2000, 0, 1) && ms <= Date.now() + 86_400_000
+  },
+  { message: 'a time between the year 2000 and a day from now' },
+)
 const text = (max: number) => z.string().min(1).max(max)
 
 const experiment = ExperimentSchema.shape
@@ -195,6 +205,7 @@ export const ChaosRunCreateSchema = z
   })
   .strict()
   .refine((run) => (run.verdict === 'invalid') === (run.score === undefined), { message: 'a run carries a score unless it was invalid', path: ['score'] })
+  .refine((run) => Date.parse(run.startedAt) <= Date.parse(run.finishedAt), { message: 'a run starts before it finishes', path: ['finishedAt'] })
 export type ChaosRunCreate = z.infer<typeof ChaosRunCreateSchema>
 
 /**
