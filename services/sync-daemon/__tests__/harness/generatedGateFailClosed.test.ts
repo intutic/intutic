@@ -44,7 +44,7 @@ import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { GATES, type GateEntry } from './gateRegistry.js'
-import { toRulesLine } from '../../src/harness/gateBody.js'
+import { emitShellFailClosed, toRulesLine } from '../../src/harness/gateBody.js'
 import type { GuardPattern } from '../../src/harness/protectedPaths.js'
 
 const home = mkdtempSync(join(tmpdir(), 'intutic-failclosed-'))
@@ -408,6 +408,23 @@ for (const g of jsCancelGates) {
 }
 
 // ─── every JS gate: the prelude is genuinely first ────────────────────────────
+
+describe('bash deadline refusal', () => {
+  it('exits 2 when the watchdog signals again while it refuses', async () => {
+    // The gate also calls intutic_deadline itself, when python3 gave no answer
+    // past the deadline: the watchdog's own USR1 can then land mid-refusal,
+    // and with USR1 back at its default it killed the gate, which reads as an allow.
+    const script = [
+      emitShellFailClosed('goose'),
+      'log_event() { kill -USR1 $$; sleep 0.2; }',
+      'intutic_deadline',
+    ].join('\n')
+    const r = await runProcess('bash', ['-c', script])
+    expect(r.signal ?? null, r.stderr).toBeNull()
+    expect(r.status, r.stderr).toBe(2)
+    expect(r.stderr).toMatch(/BLOCKED: GATE_DEADLINE/)
+  })
+})
 
 describe('fail-closed prelude placement', () => {
   for (const g of [...jsExit2Gates, ...jsCancelGates]) {

@@ -141,13 +141,10 @@ describe('processServerLine', () => {
     ])
   })
 
-  it('passes notifications and unknown ids through untouched', () => {
+  // A response to an id the proxy never forwarded: responseGate.test.ts.
+  it('passes notifications through untouched', () => {
     const notification = JSON.stringify({ jsonrpc: '2.0', method: 'notifications/progress' })
     expect(processServerLine(notification, new Map(), [], {}).line).toBe(notification)
-    const unknown = JSON.stringify({ jsonrpc: '2.0', id: 99, result: { x: fangedKey() } })
-    // No pending entry: this response answers a request the proxy never saw
-    // (pre-start traffic); forwarding beats guessing at its method.
-    expect(processServerLine(unknown, new Map(), [], {}).line).toBe(unknown)
   })
 
   // ── Phase 1: prompt-injection scanning, response direction ──────────────

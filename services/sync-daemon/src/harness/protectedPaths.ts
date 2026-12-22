@@ -64,6 +64,9 @@
 import {
   COMMAND_SIZE_LIMIT,
   SECRET_VALUE_PATTERNS,
+  assertPortableEre,
+  GrepReadsOtherwise,
+  greedyQuantifiers,
   SKILL_CONTENT_BLOCK_PATTERN_IDS,
   SKILL_SCAN_PATTERNS,
   compileSequence,
@@ -73,6 +76,9 @@ import {
   sequenceMatch,
 } from '@intutic/shared-types'
 import { backtrackingAllowance, backtrackingFindings } from '../lib/regexLinearity.js'
+
+// The control plane refuses at authoring what this refuses here: one implementation.
+export { assertPortableEre, GrepReadsOtherwise, greedyQuantifiers }
 
 /** Governance config that must hold still, for every harness. */
 export const UNIVERSAL_PROTECTED_PATHS: readonly string[] = [
@@ -369,6 +375,13 @@ export interface GuardPattern {
    * its snapshot reader.
    */
   argPattern?: string
+  /**
+   * A SOP rule whose pattern passes the probes of {@link assertPortableEre}
+   * but not its token scan ({@link GrepReadsOtherwise}): the JavaScript and
+   * Python gates enforce it, as they did before the scan, and the bash gates,
+   * which run grep, skip it (flag `j`).
+   */
+  grepSkips?: boolean
 }
 
 /**
@@ -440,49 +453,6 @@ export const NORMALISE_CONTRACT = {
     '    return " " + re.sub(r"\\s+", " ", str(text if text is not None else "")) + " "',
   ].join('\n'),
 } as const
-
-/**
- * Rejects any pattern that would not mean the same thing to `grep -E` and to
- * JavaScript.
- *
- * Runs at module load rather than from a test, so a non-portable pattern breaks
- * the import — every writer, every test, immediately — instead of breaking one
- * test that someone might skip. The failure this prevents is not hypothetical:
- * `cursorHooks` and `windsurfHooks` shipped `\s+` for a year.
- *
- * `\s`, `\d`, `\w` and `\b` are forbidden **even though GNU grep accepts them**,
- * because GNU grep is not the only grep — busybox and BSD do not, and a customer
- * running us in an Alpine image would get a gate that silently matches nothing.
- */
-export function assertPortableEre(source: string, id: string): void {
-  const forbidden: ReadonlyArray<readonly [RegExp, string]> = [
-    [/\\[sSdDwWbB]/, 'GNU-only escape class (\\s, \\d, \\w, \\b) — normalisation means you can use a literal space'],
-    [
-      /\\[tnrvfxu0]/,
-      'escape sequence (\\t, \\n, \\x41, …) — POSIX ERE does not define these, so ' +
-        'each grep decides for itself whether \\t means a tab or the letter t. ' +
-        'BSD grep happens to agree with JavaScript, which is exactly why this is ' +
-        'checked rather than trusted. Normalisation removes every reason to need one.',
-    ],
-    [/\[\[:/, 'POSIX character class [[:alpha:]] — not implemented by JavaScript'],
-    [/\(\?/, 'lookaround or non-capturing group — not in POSIX ERE'],
-    [/\\[1-9]/, 'backreference — not in POSIX ERE'],
-    [/(^|[^\\])\{/, 'unescaped { — interval syntax differs; escape it as \\{ for a literal brace'],
-    // `[^` opens a negated bracket expression, which ERE and JavaScript read alike.
-    [/(^|[^\\[])[$^]/, 'anchor — patterns match a space-padded string, so use a literal space'],
-    [/\t/, 'tab — the .rules snapshot projection is tab-separated'],
-    [/'/, "single quote — patterns are emitted into single-quoted shell literals"],
-  ]
-  for (const [probe, why] of forbidden) {
-    if (probe.test(source)) throw new Error(`GuardPattern ${id}: ${why} (in ${JSON.stringify(source)})`)
-  }
-  // Must compile as a JS RegExp at all.
-  try {
-    new RegExp(source)
-  } catch (err) {
-    throw new Error(`GuardPattern ${id}: not a valid RegExp — ${String(err)}`, { cause: err })
-  }
-}
 
 /** Validates the whole table at load: portable, uniquely identified, and
  *  carrying a real false-positive contract. */
@@ -558,12 +528,13 @@ export function assertLinearRule(p: GuardPattern): void {
 
 /**
  * A rule's flags column in a `.rules` line and the gates' tables: `i` for
- * case-insensitive, `s` for a sequence rule, `-` for neither. A gate older
- * than gate body v13 compares the column with `i`, so it runs a sequence rule
- * as the plain regex it also is.
+ * case-insensitive, `s` for a sequence rule, `j` for one the bash gates skip
+ * ({@link GuardPattern.grepSkips}), `-` for none. A gate older than gate body
+ * v13 compares the column with `i`, so it runs a sequence rule as the plain
+ * regex it also is; the other gates ignore a letter they do not read.
  */
-export function ruleFlags(p: Pick<GuardPattern, 'ignoreCase' | 'sequence'>): string {
-  return (p.ignoreCase ? 'i' : '') + (p.sequence ? 's' : '') || '-'
+export function ruleFlags(p: Pick<GuardPattern, 'ignoreCase' | 'sequence' | 'grepSkips'>): string {
+  return (p.ignoreCase ? 'i' : '') + (p.sequence ? 's' : '') + (p.grepSkips ? 'j' : '') || '-'
 }
 
 /**

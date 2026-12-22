@@ -270,9 +270,10 @@ process.stdin.on('end', async () => {
     const toolInfo = ctx.tool_info || {};
     const input = ctx.input || ctx.tool_input || ctx.toolInput || toolInfo || ctx;
 
-    const targetPath = toolInfo.file_path || input.path || input.file_path || input.filePath || input.file ||
-      input.target || input.notebook_path || '';
-    const command = toolInfo.command_line || input.command || input.cmd || input.script || '';
+    // Each key in any letter case, every spelling of it (intuticArg).
+    const targetPath = intuticArg(toolInfo, ['file_path']) ||
+      intuticArg(input, ['path', 'file_path', 'filepath', 'file', 'target', 'notebook_path']);
+    const command = intuticArg(toolInfo, ['command_line']) || intuticArg(input, ['command', 'cmd', 'script']);
     let toolName = ctx.tool_name || ctx.toolName || event || 'tool';
 
     // M3: compose \`mcp__<server>__<tool>\` for an MCP tool call. Cascade's

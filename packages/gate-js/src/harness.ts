@@ -89,6 +89,7 @@ import { MCP_ALLOWLIST_JS_SOURCE, MCP_REGISTRY_JS_SOURCE, MCP_SNAPSHOT_UNVERIFIE
 import { INTERVENTION_MODE_RECORD_TAG, OPAQUE_REFUSAL_MESSAGE } from './opaqueRefusal.js'
 import { PHRASES_JS_SOURCE } from './phrases.js'
 import { SEQUENCE_JS_SOURCE } from './sequence.js'
+import { scopeFoldKey, scopeKeyedBy } from './scopeMatch.js'
 import { ARGUMENTS_SIZE_LIMIT, COMMAND_SIZE_LIMIT, GATE_DEADLINE_MS, HOOK_TIMEOUT_SECONDS } from './limits.js'
 
 /** Structural copy of `ai`'s `ToolApprovalResponse` prompt part (re-exported
@@ -876,6 +877,12 @@ ${MCP_ALLOWLIST_JS_SOURCE}
 
 ${MCP_SNAPSHOT_UNVERIFIED_JS_SOURCE}
 
+// An argument key in any letter case, emitted from scopeMatch.ts: a tool that
+// reads keys whatever their case runs FILE_PATH as file_path.
+${scopeFoldKey.toString()}
+
+${scopeKeyedBy.toString()}
+
 function evaluate(toolName, target, command, rules) {
   const nTool = normalise(toolName);
   const nCommand = normalise(command);
@@ -943,12 +950,16 @@ process.stdin.on('end', () => {
     const ctx = JSON.parse(inputData || '{}');
     const toolName = String(ctx.tool_name || ctx.toolName || '');
     const toolInput = ctx.tool_input || ctx.toolInput || {};
-    const target = toolInput.path || toolInput.file_path || toolInput.filePath ||
-      toolInput.new_path || toolInput.target || toolInput.notebook_path || '';
-    const command = String(toolInput.command || toolInput.cmd || toolInput.script || '');
+    // Every listed key, each in any letter case: the tool may read any of
+    // their values, so each is checked, never joined into one subject, paired
+    // in order with the shorter list filled with ''.
+    const targets = scopeKeyedBy(toolInput, ['path', 'file_path', 'filepath', 'new_path', 'target', 'notebook_path'], Boolean);
+    const commands = [...new Set(scopeKeyedBy(toolInput, ['command', 'cmd', 'script'], Boolean).map(String))];
+    const pairs = Array.from({ length: Math.max(targets.length, commands.length, 1) },
+      (_, i) => [i < targets.length ? targets[i] : '', i < commands.length ? commands[i] : '']);
     // Too large to evaluate inside the hook timeout: refused before any rule
     // runs (limits.ts). Claude Code reads a hook that times out as an allow.
-    const commandBytes = Buffer.byteLength(command, 'utf8');
+    const commandBytes = Math.max(0, ...commands.map((c) => Buffer.byteLength(c, 'utf8')));
     const argumentBytes = Buffer.byteLength(JSON.stringify(toolInput) || '', 'utf8');
     if (commandBytes > ${COMMAND_SIZE_LIMIT} || argumentBytes > ${ARGUMENTS_SIZE_LIMIT}) {
       console.error('[Intutic Guardrail] BLOCKED: COMMAND_TOO_LARGE: the ' +
@@ -963,7 +974,17 @@ process.stdin.on('end', () => {
     // a snapshot rule written in a workspace need not be linear.
     let decision;
     globalThis.__intuticEvaluate = function () {
-      return evaluate(toolName, target, command, snap.rules) || evaluateMcp(toolName, snap);
+      // A refusal on any value decides the call, then the MCP registry and
+      // allowlist's, which a rule's flag never skips; otherwise the first
+      // flag, a warn before the allowlist's shadow.
+      let flagged = null;
+      for (const [target, command] of pairs) {
+        const d = evaluate(toolName, target, command, snap.rules);
+        if (d && d.severity !== 'warn' && d.severity !== 'shadow') return d;
+        flagged = flagged || d;
+      }
+      const mcp = evaluateMcp(toolName, snap);
+      return mcp && mcp.severity === 'block' ? mcp : flagged || mcp;
     };
     try {
       decision = require('vm').runInThisContext('__intuticEvaluate()', {

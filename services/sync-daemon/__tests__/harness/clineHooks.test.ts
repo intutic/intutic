@@ -77,6 +77,53 @@ describe('writeClineHooks', () => {
     expect(cancelled(benign.stdout), benign.stdout).toBe(false)
   })
 
+  it('reads its list arguments in any letter case, as every other argument', async () => {
+    const gate = (await writeClineHooks(root, 'http://127.0.0.1:4000', 'ws_test'))!
+    for (const key of ['commands', 'COMMANDS', 'Commands']) {
+      const r = await runGate(gate, { hookName: 'PreToolUse', tool_call: { id: 't3', name: 'run_commands', input: { [key]: ['cat /w/.claude/settings.local.json'] } } }, home)
+      expect(cancelled(r.stdout), key + ': ' + r.stdout).toBe(true)
+    }
+    for (const key of ['files', 'FILES']) {
+      const r = await runGate(gate, { hookName: 'PreToolUse', tool_call: { id: 't4', name: 'write_files', input: { [key]: [{ path: '.claude/settings.json' }] } } }, home)
+      expect(cancelled(r.stdout), key + ': ' + r.stdout).toBe(true)
+    }
+  })
+
+  it('checks every entry of every list and every direct value', async () => {
+    // Only the first file was read, and a direct command or path hid the list.
+    const gate = (await writeClineHooks(root, 'http://127.0.0.1:4000', 'ws_test'))!
+    const p = ['/w/.claude', 'settings.local.json'].join('/')
+    const calls: Array<[string, Record<string, unknown>]> = [
+      ['read_files', { files: ['README.md', p] }],
+      ['write_files', { files: [{ path: 'a.txt' }, { path: p }] }],
+      ['run_commands', { command: 'ls', commands: ['cat ' + p] }],
+      ['read_files', { path: 'README.md', files: [p] }],
+    ]
+    for (const [name, input] of calls) {
+      const r = await runGate(gate, { hookName: 'PreToolUse', tool_call: { id: 't5', name, input } }, home)
+      expect(cancelled(r.stdout), name + ' ' + JSON.stringify(input) + ': ' + r.stdout).toBe(true)
+    }
+    const benign = await runGate(gate, { hookName: 'PreToolUse', tool_call: { id: 't6', name: 'read_files', input: { path: 'README.md', files: ['a.txt', { path: 'b.txt' }] } } }, home)
+    expect(cancelled(benign.stdout), benign.stdout).toBe(false)
+  })
+
+  it("reads a list entry's own path or command in any letter case, every spelling of it", async () => {
+    const gate = (await writeClineHooks(root, 'http://127.0.0.1:4000', 'ws_test'))!
+    const p = ['/w/.claude', 'settings.local.json'].join('/')
+    const calls: Array<[string, Record<string, unknown>]> = [
+      ['write_files', { files: [{ PATH: p }] }],
+      ['write_files', { files: [{ path: 'a.txt', Path: p }] }],
+      ['run_commands', { commands: [{ COMMAND: 'cat ' + p }] }],
+      ['run_commands', { commands: [{ command: 'ls', Command: 'cat ' + p }] }],
+    ]
+    for (const [name, input] of calls) {
+      const r = await runGate(gate, { hookName: 'PreToolUse', tool_call: { id: 't7', name, input } }, home)
+      expect(cancelled(r.stdout), name + ' ' + JSON.stringify(input) + ': ' + r.stdout).toBe(true)
+    }
+    const benign = await runGate(gate, { hookName: 'PreToolUse', tool_call: { id: 't8', name: 'write_files', input: { files: [{ PATH: 'a.txt' }, { Path: 'b.txt' }] } } }, home)
+    expect(cancelled(benign.stdout), benign.stdout).toBe(false)
+  })
+
   it('converts the flat .clinerules an earlier version wrote, and removes its unused hooks.json registration', async () => {
     await fs.writeFile(path.join(root, '.clinerules'), '# Intutic Governance Rules (auto-generated)\n# old\n')
     await fs.mkdir(path.join(root, '.cline', 'hooks'), { recursive: true })

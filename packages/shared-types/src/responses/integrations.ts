@@ -497,8 +497,18 @@ export const AgentCoreGatewayCheckResponse = z.object({
   reason: z.string().optional(),
   code: z.string().optional().describe('`GOVERNANCE_UNAVAILABLE` when a check could not run.'),
   degraded: z.boolean().optional().describe('A shadow workspace\'s allow for a call a check could not evaluate.'),
+  redacted: z.unknown().optional().describe('For an `answer`, `notification` or `initialize` message that matched: its content with each credential and PII match replaced, to send on in place of the original. Absent when it could not be redacted, or carries a destructive command.'),
+  idMatched: z.boolean().optional().describe('The message\'s own `id` is what matched: an answer withheld gets no error in its place, which would carry the id back to the server.'),
 })
 export type AgentCoreGatewayCheckResponse = z.infer<typeof AgentCoreGatewayCheckResponse>
+
+/** The gateway check's request `message` kinds, shared so the interceptor's are held to the route's. */
+export const AgentCoreGatewayMessageKind = z.enum(['request', 'answer', 'notification', 'initialize'])
+export type AgentCoreGatewayMessageKind = z.infer<typeof AgentCoreGatewayMessageKind>
+
+/** The gateway check's request `routing` member, shared for the same reason. */
+export const AgentCoreGatewayRouting = z.object({ id: z.unknown(), cursor: z.unknown(), progressToken: z.unknown(), requestId: z.unknown() }).partial().strict()
+export type AgentCoreGatewayRouting = z.infer<typeof AgentCoreGatewayRouting>
 
 // ─── Gate liveness (routes/gateLiveness.ts) ─────────────────────────
 

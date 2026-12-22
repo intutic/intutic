@@ -14,7 +14,13 @@
 //! the pattern means: each required literal is a substring of the serialised
 //! input, no excluded literal is. Linear in the input, with no regex engine in
 //! the way, and pinned to the same decisions as every other layer by
-//! `packages/shared-types/fixtures/guardrail-layer-vectors.json`.
+//! `packages/shared-types/fixtures/guardrail-layer-vectors.json`. A literal
+//! is text: it cannot name a key in key position (the IR forbids `"` in one),
+//! so it matches a key only as the call writes it, as on every other layer.
+//! Like every other layer, no excluded literal exempts a call in which an
+//! object names two members whose names fold alike with different values: a
+//! tool that reads keys whatever their case reads one of the two, and which
+//! one is not known here.
 //!
 //! # Where it comes from
 //!
@@ -108,14 +114,18 @@ impl HookRule {
         self.tools.iter().any(|t| t == tool)
     }
 
-    fn arguments_fire(&self, haystack: &str) -> bool {
+    /// Whether the literals fire on a call's serialised arguments. When an
+    /// object in them names a member twice ([`crate::manifest::names_twice`]),
+    /// no excluded literal exempts the call.
+    fn arguments_fire(&self, haystack: &str, twice: bool) -> bool {
         self.arg_contains
             .iter()
             .all(|l| haystack.contains(l.as_str()))
-            && !self
-                .arg_not_contains
-                .iter()
-                .any(|l| haystack.contains(l.as_str()))
+            && (twice
+                || !self
+                    .arg_not_contains
+                    .iter()
+                    .any(|l| haystack.contains(l.as_str())))
     }
 }
 
@@ -334,7 +344,9 @@ impl Armed {
                     return Some(false);
                 }
                 match input {
-                    CallInput::Parsed(v) => r.arguments_fire(&haystack(v)).then_some(false),
+                    CallInput::Parsed(v) => r
+                        .arguments_fire(&haystack(v), crate::manifest::names_twice(v))
+                        .then_some(false),
                     CallInput::Unreadable => Some(true),
                 }
             }
@@ -501,6 +513,89 @@ mod tests {
         assert_eq!(r.arg_contains, vec!["terraform apply"]);
         assert!(r.arg_not_contains.is_empty());
         assert_eq!(r.reason, "Reviewed plan first");
+    }
+
+    const DRY_RUN: &str = r#"{"id":"guardrail.pgr_dry","tools":["Bash"],"argContains":["kubectl apply"],"argNotContains":["--dry-run"],"reason":"Applies are dry runs"}"#;
+
+    #[test]
+    fn no_exclusion_exempts_a_call_that_names_a_member_twice() {
+        let set = HookRuleSet::from_sops(&[sop("s", SopMode::Enforce, &[DRY_RUN])], "");
+        let refused = |input: Value| {
+            set.decide("Bash", CallInput::Parsed(&input))
+                .refuse
+                .is_some()
+        };
+        let (apply, dry) = (
+            "kubectl apply -f k8s/",
+            "kubectl apply -f k8s/ --dry-run=client",
+        );
+        assert!(!refused(json!({ "command": dry })));
+        assert!(refused(json!({ "command": apply })));
+        // The tool reads one of the two, and which one is not known here.
+        assert!(refused(json!({ "command": apply, "COMMAND": dry })));
+        assert!(refused(json!({ "COMMAND": apply, "command": dry })));
+        assert!(refused(
+            json!({ "command": apply, "description": "a --dry-run first", "DESCRIPTION": "apply it" })
+        ));
+        assert!(refused(
+            json!({ "command": apply, "opts": { "flags": "--dry-run", "FLAGS": "" } })
+        ));
+        assert!(!refused(
+            json!({ "command": "kubectl get pods", "COMMAND": "kubectl get pods --dry-run" })
+        ));
+        // A member named twice with the same value is read alike either way.
+        assert!(!refused(json!({ "command": dry, "COMMAND": dry })));
+    }
+
+    /// A rule of `arg_contains` and `arg_not_contains` literals on `Bash`.
+    fn literals(contains: &[&str], not_contains: &[&str]) -> HookRuleSet {
+        let line = json!({
+            "id": "guardrail.pgr_lit", "tools": ["Bash"], "argContains": contains,
+            "argNotContains": not_contains, "reason": "r",
+        })
+        .to_string();
+        HookRuleSet::from_sops(&[sop("s", SopMode::Enforce, &[&line])], "")
+    }
+
+    #[test]
+    fn a_literal_is_text_and_matches_a_key_only_as_written() {
+        let refused = |set: &HookRuleSet, input: Value| {
+            set.decide("Bash", CallInput::Parsed(&input))
+                .refuse
+                .is_some()
+        };
+        let bg = literals(&["isBackground"], &[]);
+        assert!(refused(
+            &bg,
+            json!({ "command": "sleep 9", "isBackground": true })
+        ));
+        assert!(!refused(
+            &bg,
+            json!({ "command": "sleep 9", "ISBACKGROUND": true })
+        ));
+        assert!(!refused(
+            &literals(&["PRIVATE"], &[]),
+            json!({ "name": "demo", "private": false })
+        ));
+        assert!(!refused(
+            &literals(&["Password"], &[]),
+            json!({ "password": "x" })
+        ));
+        // An exclusion is text too: it exempts the call that writes it.
+        let dry = literals(&["kubectl apply"], &["dryRun"]);
+        assert!(!refused(
+            &dry,
+            json!({ "command": "kubectl apply", "dryRun": true })
+        ));
+        assert!(refused(
+            &dry,
+            json!({ "command": "kubectl apply", "DRYRUN": true })
+        ));
+        let header = literals(&["DELETE"], &["X-Dry-Run"]);
+        assert!(!refused(
+            &header,
+            json!({ "method": "DELETE", "headers": { "X-Dry-Run": "1" } })
+        ));
     }
 
     const PRODDB_DEV: &str = r#"{"id":"guardrail.pgr_db","tools":["Bash"],"argContains":["prod-db"],"argNotContains":[],"reason":"No prod-db sessions","roles":["developer","em"]}"#;

@@ -2,9 +2,10 @@
 //!
 //! The definition — ids, regexes, validator names, default actions, the card
 //! IIN table and the IBAN length table — is `pii_detectors.json`, shared
-//! byte for byte with the MCP proxy (`packages/mcp-proxy/src/dlpPii.ts` reads
-//! the copy in `@intutic/shared-types`). This file holds what JSON cannot: the
-//! validators and the boundary rule. `dlpPii.ts` implements both identically,
+//! byte for byte with the TypeScript detectors the MCP proxy and the control
+//! plane run (`packages/shared-types/src/piiDetect.ts`, which reads the copy in
+//! `@intutic/shared-types`). This file holds what JSON cannot: the validators
+//! and the boundary rule. `piiDetect.ts` implements both identically,
 //! and `packages/shared-types/fixtures/pii-detector-vectors.json` runs the same
 //! cases through each.
 //!
@@ -27,8 +28,10 @@
 //! - Both scanners read JSON as sent, where a newline is the two characters
 //!   `\n`. A match right after `\n`, `\r` or `\t` counts as bounded, otherwise
 //!   every SSN at the start of a prompt line would be missed. A match starting
-//!   right after a backslash starts inside an escape and is rejected; the
-//!   search moves on one character, which finds `john@…` in `\njohn@…`.
+//!   right after an odd run of backslashes starts inside an escape and is
+//!   rejected; the search moves on one character, which finds `john@…` in
+//!   `\njohn@…`. After an even run it follows literal backslashes (`\\`), and
+//!   is bounded.
 //! - `numeric` detectors also reject a match glued to more digits by `.` or
 //!   `-`: `0.4111…` is a decimal fraction, and a fifth group after a
 //!   card-shaped `NNNN-NNNN-NNNN-NNNN` says it is a key or serial, not a card.
@@ -186,12 +189,19 @@ fn is_word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
+/// Whether an odd run of backslashes ends at `i` (exclusive): the next byte is escaped.
+fn escapes(b: &[u8], i: usize) -> bool {
+    b[..i].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 1
+}
+
 fn bounded(b: &[u8], start: usize, end: usize, numeric: bool) -> bool {
     if start > 0 {
         let p = b[start - 1];
-        if p == b'\\' {
+        if escapes(b, start) {
             return false;
         }
+        // Any backslash before the letter, an escaped one included: in JSON text sent as a
+        // string, `\\n` is its newline. Erring toward a match is the safe side.
         let escaped = matches!(p, b'n' | b'r' | b't') && start >= 2 && b[start - 2] == b'\\';
         if is_word(p) && !escaped {
             return false;

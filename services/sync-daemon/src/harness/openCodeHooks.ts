@@ -267,8 +267,9 @@ function intuticEvaluate(toolName, args, sessionID, awaited) {
     try { logEvent('tool_blocked', tool, reason); } catch (e) {}
     throw new Error(reason);
   }
-  const targetPath = args.filePath || args.path || args.file_path || args.file || args.target || args.notebook_path || '';
-  const command = args.command || args.cmd || args.script || '';
+  // Each key in any letter case, every spelling of it (intuticArg).
+  const targetPath = intuticArg(args, ['filepath', 'path', 'file_path', 'file', 'target', 'notebook_path']);
+  const command = intuticArg(args, ['command', 'cmd', 'script']);
   if (awaited) {
     return intuticGateWithDecide(tool, targetPath, command, logEvent, _intuticWsId, args, _intuticSessionId).then(function () {
       logEvent('tool_allowed', tool, '');

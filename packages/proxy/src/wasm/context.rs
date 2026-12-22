@@ -475,6 +475,11 @@ impl RequestContext {
     pub fn stored_snapshot(&self, store_arguments: bool) -> Option<serde_json::Value> {
         let mut v = serde_json::to_value(self).ok()?;
         let obj = v.as_object_mut()?;
+        // A rule read every target; the trace keeps the first ones, as the
+        // change manifest it stores beside this does (`redacted_for_storage`).
+        if let Some(changes) = obj.get_mut("changes").and_then(|c| c.as_array_mut()) {
+            changes.truncate(crate::manifest::MAX_ENTRIES);
+        }
         if let Some(calls) = obj.get_mut("tool_calls").and_then(|c| c.as_array_mut()) {
             for call in calls.iter_mut().filter_map(|c| c.as_object_mut()) {
                 let args = call.remove("arguments").unwrap_or(serde_json::Value::Null);
@@ -607,6 +612,28 @@ mod tests {
         assert_eq!(call["argument_bytes"], full.len());
         assert_eq!(v["tool_arguments"], SNAPSHOT_ARGUMENTS_KEYS_ONLY);
         assert!(!v.to_string().contains("example.com"), "{v}");
+    }
+
+    /// A rule reads every target of a turn; the trace keeps the first hundred,
+    /// as the change manifest stored beside it does.
+    #[test]
+    fn stored_snapshot_keeps_at_most_a_hundred_changes() {
+        let mut c = ctx();
+        c.changes = (0..150)
+            .map(|i| crate::manifest::ChangeEntry {
+                tool: "Write".into(),
+                op: crate::manifest::ChangeOp::Write,
+                target: format!("src/f{i}.ts"),
+                target_kind: crate::manifest::TargetKind::Path,
+                risk: Vec::new(),
+                bytes: None,
+            })
+            .collect();
+        let v = c.stored_snapshot(false).unwrap();
+        let stored = v["changes"].as_array().unwrap();
+        assert_eq!(stored.len(), 100);
+        assert_eq!(stored[99]["target"], "src/f99.ts");
+        assert_eq!(c.changes.len(), 150);
     }
 
     /// Opted in, the arguments are kept with storage DLP applied to them.

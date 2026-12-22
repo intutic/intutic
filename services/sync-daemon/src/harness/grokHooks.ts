@@ -210,9 +210,8 @@ process.stdin.on('end', async () => {
     const input = ctx.tool_input || ctx.toolInput || {};
     const toolName = ctx.tool_name || ctx.toolName || 'tool';
 
-    const targetPath = input.path || input.file_path || input.filePath || input.file ||
-      input.target || input.notebook_path || '';
-    const command = input.command || input.cmd || input.script || '';
+    const targetPath = intuticArg(input, ['path', 'file_path', 'filepath', 'file', 'target', 'notebook_path']);
+    const command = intuticArg(input, ['command', 'cmd', 'script']);
 
     await intuticGateWithDecide(toolName, targetPath, command, logEvent, _intuticWsId, input);
 

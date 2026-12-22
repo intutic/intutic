@@ -16,7 +16,7 @@
 import * as node_crypto from 'node:crypto'
 import { createStderrLogger as createLogger } from './stderrLog.js'
 import { evaluateMcpRegistry, evaluateSsoGroupClearance, holdApprovalHint } from '@intutic/shared-types'
-import { scanToolInput, formatDlpBlockReason, setWorkspacePii } from './dlp.js'
+import { scanToolInput, formatDlpBlockReason, redactText, setWorkspacePii } from './dlp.js'
 import type { DlpFinding } from './dlp.js'
 import { scanText, injectionSeverity, setDynamicInjectionPatterns } from './injection.js'
 import { evaluateSequenceDetectors, resolveEffectiveDisposition, REASK_MAX_ATTEMPTS } from './anomaly/index.js'
@@ -333,6 +333,48 @@ export class ToolCallInterceptor {
     log.warn({ action: 'sso_group_block', toolName, memberId: principal?.memberId ?? null, ruleId: decision.ruleId }, reason)
     this.emitter.emit('tool_blocked', toolName, toolInput, reason)
     return block('SSO_GROUP', decision.ruleId ?? 'sso_group', reason)
+  }
+
+  /**
+   * DLP over a request the agent sends a server besides a call's arguments
+   * (proxy.ts's `inspectSent`): the value patterns, secrets and PII. The
+   * command patterns refuse a call that would run one; in a prompt argument a
+   * command is data. A match refuses the request, as it refuses a call.
+   *
+   * @param label - What the event and log name: the method
+   * @param subject - What the reason says was blocked
+   */
+  checkSent(label: string, subject: string, value: unknown): Block | undefined {
+    let findings: DlpFinding[]
+    try {
+      findings = this.redactSent(JSON.stringify(value)).findings
+    } catch (err) {
+      // Too deep to write out is too deep to scan: the tool-call rule applies.
+      log.error({ action: 'dlp_error', toolName: label, err: (err as Error).message }, 'DLP scan error')
+      return this.failOpen ? undefined : block('GOVERNANCE_UNAVAILABLE', 'mcpProxyFailBehavior', FAIL_CLOSED_REASON)
+    }
+    if (findings.length === 0) return undefined
+    const reason = formatDlpBlockReason(findings, subject)
+    this.reportSent('tool_blocked', label, reason)
+    return block('DLP', `dlp.${findings[0]?.pattern ?? 'input'}`, reason)
+  }
+
+  /**
+   * `text` with its secrets and PII redacted, for what the agent sends a
+   * server besides a call. The workspace's PII actions apply, as they do to
+   * results; when they are unreadable, or before the first policy load, this
+   * machine's do, as for results: refusing everything then is the tool-call
+   * gate's rule.
+   */
+  redactSent(text: string): { redacted: string; findings: DlpFinding[] } {
+    setWorkspacePii(this.policy.getPiiDetectors())
+    return redactText(text)
+  }
+
+  /** Logs and reports what a check on a message the agent sent did, never what the message held. */
+  reportSent(kind: 'tool_blocked' | 'tool_redacted', label: string, reason: string): void {
+    log.warn({ action: kind === 'tool_blocked' ? 'dlp_block' : 'sent_redacted', toolName: label }, reason)
+    this.emitter.emit(kind, label, undefined, reason)
   }
 
   /**

@@ -1,5 +1,5 @@
 {
- "_doc": "Scope and plan semantics of the loops, graphs and gates release, held equal across shared-types scopeMatch.ts (and its @intutic/gate copy and the JavaScript hook gates' embedded source), intutic_clawde/gate/scope_match.py (and the bash gates), and the proxy (detectors.rs is_within_scope, sops.rs collect_scope_paths, PlanAdherenceDetector, manifest.rs). isWithinScope: target and scopes to within. collectScopePaths: SOPs (scope, roles, scopePaths) and a role to the scope in force. planOffSteps: sequence, plan and tolerance to the off-plan names (empty when within tolerance). changeTargets: one tool call to its mutations. diffChangedPaths: a diff to the paths it changes. scopeRelativePath: a gate's target made relative to its workspace root (null: outside, out of scope). planExemptTools: the list, and tools that are and are not exempt. isFileWriteCall: whether a call makes an earlier passing test run stale (Q1). collectPlanSteps: SOPs (scope, roles, planSteps) and a role to the plan in force (sops.rs collect_plan_steps). loopVerify: verifyLoopDeterministic inputs to its two checks (TypeScript only: the control plane and the CLI run it).",
+ "_doc": "Scope and plan semantics of the loops, graphs and gates release, held equal across shared-types scopeMatch.ts (and its @intutic/gate copy and the JavaScript hook gates' embedded source), intutic_clawde/gate/scope_match.py (and the bash gates), and the proxy (detectors.rs is_within_scope, sops.rs collect_scope_paths, PlanAdherenceDetector, manifest.rs). isWithinScope: target and scopes to within. collectScopePaths: SOPs (scope, roles, scopePaths) and a role to the scope in force. planOffSteps: sequence, plan and tolerance to the off-plan names (empty when within tolerance). changeTargets: one tool call to its mutations. diffChangedPaths: a diff to the paths it changes. scopeRelativePath: a gate's target made relative to its workspace root (null: outside, out of scope). planExemptTools: the list, and tools that are and are not exempt. isFileWriteCall: whether a call makes an earlier passing test run stale (Q1). collectPlanSteps: SOPs (scope, roles, planSteps) and a role to the plan in force (sops.rs collect_plan_steps). loopVerify: verifyLoopDeterministic inputs to its two checks (TypeScript only: the control plane and the CLI run it). foldKey: an argument key as a reader that ignores case reads it (Go's encoding/json): lower case, upper case, lower case again. keyed: the values of every one of keys that input names in any letter case, in the order of keys, from every member whose name folds to it, in order of member name, each value once (a tool may read any of them, so no listed key hides another). argTexts: whether an object in a call names two members whose names fold alike with different values, when no exclusion may exempt the call (a same-valued pair reads alike either way): values compared as values, a number as an IEEE double, a boolean never equal to a number, an object's members in any order; a pair whose values nest deeper than 100 levels (a scalar nests none, [] one) is two values, never compared, its texts alike or not. readings: the readings of a call beside the one as written for a pattern (TypeScript and Python only: the proxy tests literals, which hold no double quote and so name no key): its spellings of a key come only from key-shaped mentions, each literal double quote followed by a literal colon, the whole runs of literal characters back to the literal double quote before it (escapes and character classes read as the regex dialect reads them); each member name the pattern spells, and the call does not spell as the pattern does, respelled; every other name and every value as written; a key with several spellings gives the product of choices while there are at most sixteen, else the first of each, the second of each and so on. withoutExclusions: a pattern with its negative lookarounds removed, those not inside another, escapes and character classes read as JavaScript reads them (TypeScript and Python only: the proxy tests literals and skips argNotContains instead). argFires: whether an argPattern fires on a call: when it matches the call as written or any of its readings; when an object names a member twice with different values, the pattern with its exclusions removed is tested too, and one that no longer compiles fires (TypeScript and Python only: the proxy tests literals). A bare word is text, never a key name. jsJson: a call's JSON text, as a Python gate reads it, written back as js_json writes it, compact: each number as Number#toString writes it, an integer past 2^53 through the double, -0 as 0, exponent form only below 1e-6 or from 1e21 up, one past the double's range null; the expected strings are node's, for calls with no integer-like key and no lone surrogate (JSON.stringify writes such a key first and escapes such a surrogate). argFiresInTurn: several patterns tested in turn on one read of a call, as a rule pass tests them: each answers as it does alone (TypeScript and Python only). keyedBy: the values a caller keeps of every one of keys that input names in any letter case, each value once, values alike as JSON text being one (TypeScript and Python only).",
  "isWithinScope": [
   {
    "target": "packages/proxy/src/main.rs",
@@ -691,7 +691,7 @@
    "targets": []
   },
   {
-   "name": "first path key wins",
+   "name": "every listed path key is a target, as written too",
    "tool": "Edit",
    "input": {
     "path": "second",
@@ -701,6 +701,10 @@
     {
      "op": "edit",
      "target": "first"
+    },
+    {
+     "op": "edit",
+     "target": "second"
     }
    ]
   },
@@ -722,6 +726,194 @@
    "tool": "Write",
    "input": "src/a.ts",
    "targets": []
+  },
+  {
+   "name": "Write, its path key in capitals",
+   "tool": "Write",
+   "input": {
+    "FILE_PATH": "src/a.ts",
+    "content": "x"
+   },
+   "targets": [
+    {
+     "op": "write",
+     "target": "src/a.ts"
+    }
+   ]
+  },
+  {
+   "name": "Edit, filePath",
+   "tool": "Edit",
+   "input": {
+    "filePath": "src/a.ts"
+   },
+   "targets": [
+    {
+     "op": "edit",
+     "target": "src/a.ts"
+    }
+   ]
+  },
+  {
+   "name": "Write, targetFile",
+   "tool": "Write",
+   "input": {
+    "targetFile": "src/a.ts"
+   },
+   "targets": [
+    {
+     "op": "write",
+     "target": "src/a.ts"
+    }
+   ]
+  },
+  {
+   "name": "NotebookEdit, notebookPath",
+   "tool": "NotebookEdit",
+   "input": {
+    "notebookPath": "n.ipynb"
+   },
+   "targets": [
+    {
+     "op": "edit",
+     "target": "n.ipynb"
+    }
+   ]
+  },
+  {
+   "name": "NotebookEdit, the Kelvin sign",
+   "tool": "NotebookEdit",
+   "input": {
+    "notebooK_path": "n.ipynb"
+   },
+   "targets": [
+    {
+     "op": "edit",
+     "target": "n.ipynb"
+    }
+   ]
+  },
+  {
+   "name": "move_file, sourcePath and destinationPath",
+   "tool": "move_file",
+   "input": {
+    "sourcePath": "a",
+    "destinationPath": "b"
+   },
+   "targets": [
+    {
+     "op": "move",
+     "target": "a"
+    },
+    {
+     "op": "move",
+     "target": "b"
+    }
+   ]
+  },
+  {
+   "name": "move_file, oldPath and newPath",
+   "tool": "move_file",
+   "input": {
+    "oldPath": "a",
+    "newPath": "b"
+   },
+   "targets": [
+    {
+     "op": "move",
+     "target": "a"
+    },
+    {
+     "op": "move",
+     "target": "b"
+    }
+   ]
+  },
+  {
+   "name": "move_file, the long s and capitals",
+   "tool": "move_file",
+   "input": {
+    "ſource": "a",
+    "DESTINATION": "b"
+   },
+   "targets": [
+    {
+     "op": "move",
+     "target": "a"
+    },
+    {
+     "op": "move",
+     "target": "b"
+    }
+   ]
+  },
+  {
+   "name": "Write, a path spelled two ways",
+   "tool": "Write",
+   "input": {
+    "path": "src/a",
+    "PATH": "/etc/passwd"
+   },
+   "targets": [
+    {
+     "op": "write",
+     "target": "/etc/passwd"
+    },
+    {
+     "op": "write",
+     "target": "src/a"
+    }
+   ]
+  },
+  {
+   "name": "str_replace_editor, view in another case",
+   "tool": "str_replace_editor",
+   "input": {
+    "Command": "view",
+    "path": "a"
+   },
+   "targets": []
+  },
+  {
+   "name": "str_replace_editor, view and create",
+   "tool": "str_replace_editor",
+   "input": {
+    "command": "view",
+    "COMMAND": "create",
+    "path": "a"
+   },
+   "targets": [
+    {
+     "op": "write",
+     "target": "a"
+    }
+   ]
+  },
+  {
+   "name": "Write, a key with a non-ASCII letter is another key",
+   "tool": "Write",
+   "input": {
+    "päth": "/etc/passwd"
+   },
+   "targets": []
+  },
+  {
+   "name": "every listed path key, in any letter case",
+   "tool": "Write",
+   "input": {
+    "FILE_PATH": "src/in.ts",
+    "path": "/outside/x"
+   },
+   "targets": [
+    {
+     "op": "write",
+     "target": "src/in.ts"
+    },
+    {
+     "op": "write",
+     "target": "/outside/x"
+    }
+   ]
   }
  ],
  "diffChangedPaths": [
@@ -1485,6 +1677,1134 @@
     "description": "sed -i"
    },
    "write": false
+  },
+  {
+   "name": "Bash, Command",
+   "tool": "Bash",
+   "input": {
+    "Command": "sed -i s/a/b/ f"
+   },
+   "write": true
+  },
+  {
+   "name": "Bash, the long s",
+   "tool": "Bash",
+   "input": {
+    "ſcript": "git checkout ."
+   },
+   "write": true
+  },
+  {
+   "name": "Bash, a command spelled two ways",
+   "tool": "Bash",
+   "input": {
+    "command": "ls",
+    "COMMAND": "git reset --hard"
+   },
+   "write": true
+  },
+  {
+   "name": "Bash, CMD that writes nothing",
+   "tool": "Bash",
+   "input": {
+    "CMD": "ls"
+   },
+   "write": false
+  }
+ ],
+ "foldKey": [
+  {
+   "name": "Command",
+   "folded": "command"
+  },
+  {
+   "name": "FILE_PATH",
+   "folded": "file_path"
+  },
+  {
+   "name": "ſcript",
+   "folded": "script"
+  },
+  {
+   "name": "notebooK_path",
+   "folded": "notebook_path"
+  },
+  {
+   "name": "PÄTH",
+   "folded": "päth"
+  },
+  {
+   "name": "ẞ",
+   "folded": "ss"
+  },
+  {
+   "name": "filePath",
+   "folded": "filepath"
+  },
+  {
+   "name": "İ",
+   "folded": "i̇"
+  },
+  {
+   "name": "ΣΑΣ",
+   "folded": "σας"
+  }
+ ],
+ "keyed": [
+  {
+   "name": "the key as listed",
+   "input": {
+    "file_path": "a"
+   },
+   "keys": [
+    "file_path",
+    "filepath",
+    "path",
+    "filename",
+    "target_file",
+    "targetfile",
+    "notebook_path",
+    "notebookpath"
+   ],
+   "values": [
+    "a"
+   ]
+  },
+  {
+   "name": "in capitals",
+   "input": {
+    "FILE_PATH": "a"
+   },
+   "keys": [
+    "file_path",
+    "filepath",
+    "path",
+    "filename",
+    "target_file",
+    "targetfile",
+    "notebook_path",
+    "notebookpath"
+   ],
+   "values": [
+    "a"
+   ]
+  },
+  {
+   "name": "capitalised",
+   "input": {
+    "Path": "a"
+   },
+   "keys": [
+    "file_path",
+    "filepath",
+    "path",
+    "filename",
+    "target_file",
+    "targetfile",
+    "notebook_path",
+    "notebookpath"
+   ],
+   "values": [
+    "a"
+   ]
+  },
+  {
+   "name": "spelled two ways, both read, in order of member name",
+   "input": {
+    "path": "src/a",
+    "PATH": "/etc/passwd"
+   },
+   "keys": [
+    "file_path",
+    "filepath",
+    "path",
+    "filename",
+    "target_file",
+    "targetfile",
+    "notebook_path",
+    "notebookpath"
+   ],
+   "values": [
+    "/etc/passwd",
+    "src/a"
+   ]
+  },
+  {
+   "name": "the same value twice is read once",
+   "input": {
+    "path": "a",
+    "Path": "a"
+   },
+   "keys": [
+    "file_path",
+    "filepath",
+    "path",
+    "filename",
+    "target_file",
+    "targetfile",
+    "notebook_path",
+    "notebookpath"
+   ],
+   "values": [
+    "a"
+   ]
+  },
+  {
+   "name": "every listed key is read, in the order listed, whatever its case",
+   "input": {
+    "path": "x",
+    "FILE_PATH": "y"
+   },
+   "keys": [
+    "file_path",
+    "filepath",
+    "path",
+    "filename",
+    "target_file",
+    "targetfile",
+    "notebook_path",
+    "notebookpath"
+   ],
+   "values": [
+    "y",
+    "x"
+   ]
+  },
+  {
+   "name": "a key in capitals does not hide a later listed key",
+   "input": {
+    "PATH": "ok.txt",
+    "file_path": "/etc/passwd"
+   },
+   "keys": [
+    "file_path",
+    "filepath",
+    "path",
+    "filename",
+    "target_file",
+    "targetfile",
+    "notebook_path",
+    "notebookpath"
+   ],
+   "values": [
+    "/etc/passwd",
+    "ok.txt"
+   ]
+  },
+  {
+   "name": "two listed keys as written are both read",
+   "input": {
+    "path": "a",
+    "file_path": "/etc/passwd"
+   },
+   "keys": [
+    "file_path",
+    "filepath",
+    "path",
+    "filename",
+    "target_file",
+    "targetfile",
+    "notebook_path",
+    "notebookpath"
+   ],
+   "values": [
+    "/etc/passwd",
+    "a"
+   ]
+  },
+  {
+   "name": "one value under two listed keys is read once",
+   "input": {
+    "path": "a",
+    "file_path": "a"
+   },
+   "keys": [
+    "file_path",
+    "filepath",
+    "path",
+    "filename",
+    "target_file",
+    "targetfile",
+    "notebook_path",
+    "notebookpath"
+   ],
+   "values": [
+    "a"
+   ]
+  },
+  {
+   "name": "empty and non-string values are skipped",
+   "input": {
+    "PATH": "",
+    "Path": 3,
+    "path": "z"
+   },
+   "keys": [
+    "file_path",
+    "filepath",
+    "path",
+    "filename",
+    "target_file",
+    "targetfile",
+    "notebook_path",
+    "notebookpath"
+   ],
+   "values": [
+    "z"
+   ]
+  },
+  {
+   "name": "the long s",
+   "input": {
+    "ſcript": "x"
+   },
+   "keys": [
+    "command",
+    "cmd",
+    "script"
+   ],
+   "values": [
+    "x"
+   ]
+  },
+  {
+   "name": "the Kelvin sign",
+   "input": {
+    "notebooK_path": "n.ipynb"
+   },
+   "keys": [
+    "file_path",
+    "filepath",
+    "path",
+    "filename",
+    "target_file",
+    "targetfile",
+    "notebook_path",
+    "notebookpath"
+   ],
+   "values": [
+    "n.ipynb"
+   ]
+  },
+  {
+   "name": "a non-ASCII letter that is not one of the keys",
+   "input": {
+    "päth": "/etc/passwd"
+   },
+   "keys": [
+    "file_path",
+    "filepath",
+    "path",
+    "filename",
+    "target_file",
+    "targetfile",
+    "notebook_path",
+    "notebookpath"
+   ],
+   "values": []
+  },
+  {
+   "name": "not an object",
+   "input": "path",
+   "keys": [
+    "file_path",
+    "filepath",
+    "path",
+    "filename",
+    "target_file",
+    "targetfile",
+    "notebook_path",
+    "notebookpath"
+   ],
+   "values": []
+  },
+  {
+   "name": "an array",
+   "input": [
+    "path"
+   ],
+   "keys": [
+    "file_path",
+    "filepath",
+    "path",
+    "filename",
+    "target_file",
+    "targetfile",
+    "notebook_path",
+    "notebookpath"
+   ],
+   "values": []
+  }
+ ],
+ "argTexts": [
+  {
+   "name": "one spelling, nothing to fold",
+   "json": "{\"command\":\"ls\"}",
+   "twice": false
+  },
+  {
+   "name": "a key in capitals",
+   "json": "{\"COMMAND\":\"ls\"}",
+   "twice": false
+  },
+  {
+   "name": "an exclusion's key spelled twice",
+   "json": "{\"command\":\"rm -rf build\",\"dry_run\":true,\"DRY_RUN\":false}",
+   "twice": true
+  },
+  {
+   "name": "the same, the other order",
+   "json": "{\"command\":\"rm -rf build\",\"DRY_RUN\":false,\"dry_run\":true}",
+   "twice": true
+  },
+  {
+   "name": "twice in a nested object",
+   "json": "{\"opts\":{\"force\":false,\"Force\":true}}",
+   "twice": true
+  },
+  {
+   "name": "once in each of two objects",
+   "json": "{\"a\":{\"x\":1},\"b\":{\"x\":2}}",
+   "twice": false
+  },
+  {
+   "name": "a member and its own child",
+   "json": "{\"x\":{\"X\":1}}",
+   "twice": false
+  },
+  {
+   "name": "twice in an object inside an array",
+   "json": "{\"edits\":[{\"path\":\"a\"},{\"path\":\"b\",\"PATH\":\"c\"}]}",
+   "twice": true
+  },
+  {
+   "name": "names inside a string value are not members",
+   "json": "{\"command\":\"echo {\\\"a\\\":1,\\\"A\\\":2}\"}",
+   "twice": false
+  },
+  {
+   "name": "the long s folds to s",
+   "json": "{\"script\":\"a\",\"ſcript\":\"b\"}",
+   "twice": true
+  },
+  {
+   "name": "a member after a closed sibling object",
+   "json": "{\"a\":{\"b\":1},\"A\":2}",
+   "twice": true
+  },
+  {
+   "name": "text that is not JSON is read as written",
+   "json": "the file \"C:\\Users\\me\": had a secret",
+   "twice": false
+  },
+  {
+   "name": "free text holding a JSON fragment is read as written",
+   "json": "Please deploy now. Config: {\"DryRun\": true, \"dryrun\": false}",
+   "twice": false
+  },
+  {
+   "name": "a member named twice with one value is not twice",
+   "json": "{\"command\":\"ls\",\"COMMAND\":\"ls\"}",
+   "twice": false
+  },
+  {
+   "name": "the same, nested and an object",
+   "json": "{\"o\":{\"opts\":{\"a\":1},\"OPTS\":{\"a\":1}}}",
+   "twice": false
+  },
+  {
+   "name": "three spellings, the last value differs",
+   "json": "{\"a\":1,\"A\":1,\"a\":2}",
+   "twice": true
+  },
+  {
+   "name": "a number and a string are two values",
+   "json": "{\"a\":1,\"A\":\"1\"}",
+   "twice": true
+  },
+  {
+   "name": "a number written two ways is one value",
+   "json": "{\"command\":\"kubectl apply -f x --dry-run\",\"timeout\":1,\"TIMEOUT\":1.0}",
+   "twice": false
+  },
+  {
+   "name": "zero and negative zero are one value",
+   "json": "{\"a\":0,\"A\":-0.0}",
+   "twice": false
+  },
+  {
+   "name": "two integers past a double's precision that round alike are one value",
+   "json": "{\"a\":12345678901234567890,\"A\":12345678901234567891}",
+   "twice": false
+  },
+  {
+   "name": "a number inside an object, written two ways, is one value",
+   "json": "{\"o\":{\"n\":[2]},\"O\":{\"n\":[2.0]}}",
+   "twice": false
+  },
+  {
+   "name": "an object's members in another order are one value",
+   "json": "{\"o\":{\"x\":1,\"y\":2},\"O\":{\"y\":2,\"x\":1}}",
+   "twice": false
+  },
+  {
+   "name": "a boolean and a number are two values",
+   "json": "{\"a\":true,\"A\":1}",
+   "twice": true
+  },
+  {
+   "name": "two numbers that differ are two values",
+   "json": "{\"a\":1,\"A\":1.5}",
+   "twice": true
+  },
+  {
+   "name": "a pair nested 100 levels deep is compared",
+   "json": "{\"a\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]],\"A\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1.0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+   "twice": false
+  },
+  {
+   "name": "a pair nested 101 levels deep is two values, uncompared",
+   "json": "{\"a\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]],\"A\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1.0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+   "twice": true
+  },
+  {
+   "name": "one text nested 101 levels deep, under one name given twice, is one value: texts alike are never compared",
+   "json": "{\"a\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]],\"a\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+   "twice": false
+  },
+  {
+   "name": "an object 100 levels deep with its members in another order is one value",
+   "json": "{\"a\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[{\"x\":1,\"y\":2}]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]],\"A\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[{\"y\":2,\"x\":1}]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+   "twice": false
+  },
+  {
+   "name": "an object 101 levels deep with its members in another order is two values",
+   "json": "{\"a\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[{\"x\":1,\"y\":2}]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]],\"A\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[{\"y\":2,\"x\":1}]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+   "twice": true
+  },
+  {
+   "name": "a member nesting 100 levels before a shallow one beside it is compared",
+   "json": "{\"a\":{\"d\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[{\"x\":1,\"y\":2}]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]],\"z\":1},\"A\":{\"d\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[{\"y\":2,\"x\":1}]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]],\"z\":1}}",
+   "twice": false
+  },
+  {
+   "name": "a member nesting 101 levels before a shallow one beside it is two values",
+   "json": "{\"a\":{\"d\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[{\"x\":1,\"y\":2}]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]],\"z\":1},\"A\":{\"d\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[{\"y\":2,\"x\":1}]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]],\"z\":1}}",
+   "twice": true
+  },
+  {
+   "name": "only the pair's own depth counts, not the depth it sits at",
+   "json": "{\"o\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[{\"a\":[1],\"A\":[1.0]}]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+   "twice": false
+  }
+ ],
+ "withoutExclusions": [
+  {
+   "name": "a rendered rule's exclusion",
+   "pattern": "^(?=[\\s\\S]*rm -rf)(?![\\s\\S]*\"dry_run\":true)",
+   "stripped": "^(?=[\\s\\S]*rm -rf)"
+  },
+  {
+   "name": "two exclusions",
+   "pattern": "^(?=[\\s\\S]*a)(?![\\s\\S]*b)(?![\\s\\S]*c)",
+   "stripped": "^(?=[\\s\\S]*a)"
+  },
+  {
+   "name": "a WHERE pattern's lookahead",
+   "pattern": "kubectl\\s+apply(?!.*@sha256:)",
+   "stripped": "kubectl\\s+apply"
+  },
+  {
+   "name": "a negative lookbehind",
+   "pattern": "(?<!x)y",
+   "stripped": "y"
+  },
+  {
+   "name": "a positive lookbehind stays",
+   "pattern": "(?<=a)b",
+   "stripped": "(?<=a)b"
+  },
+  {
+   "name": "an escaped paren is no group",
+   "pattern": "a\\(?!b\\)",
+   "stripped": "a\\(?!b\\)"
+  },
+  {
+   "name": "a class holds no group",
+   "pattern": "[(?!]x",
+   "stripped": "[(?!]x"
+  },
+  {
+   "name": "an escaped bracket in a class",
+   "pattern": "[\\]](?!x)",
+   "stripped": "[\\]]"
+  },
+  {
+   "name": "one inside another goes with it",
+   "pattern": "(?!a(?!b))c",
+   "stripped": "c"
+  },
+  {
+   "name": "inside a positive lookahead",
+   "pattern": "(?=(?!x)y)z",
+   "stripped": "(?=y)z"
+  },
+  {
+   "name": "inside an alternation",
+   "pattern": "(?:a|(?!b))c",
+   "stripped": "(?:a|)c"
+  },
+  {
+   "name": "a class inside the exclusion",
+   "pattern": "(?![)])a",
+   "stripped": "a"
+  },
+  {
+   "name": "nothing to remove",
+   "pattern": "git push --force",
+   "stripped": "git push --force"
+  }
+ ],
+ "argFires": [
+  {
+   "name": "an exclusion naming a key in camelCase exempts the call that spells it so",
+   "pattern": "^(?=[\\s\\S]*kubectl\\ apply)(?![\\s\\S]*dryRun)",
+   "json": "{\"command\":\"kubectl apply -f x\",\"dryRun\":true}",
+   "fires": false
+  },
+  {
+   "name": "the same exclusion with the key's quotes and colon",
+   "pattern": "^(?=[\\s\\S]*kubectl\\ apply)(?![\\s\\S]*\\\"dryRun\\\"\\:true)",
+   "json": "{\"command\":\"kubectl apply -f x\",\"dryRun\":true}",
+   "fires": false
+  },
+  {
+   "name": "the exclusion does not exempt the key in capitals",
+   "pattern": "^(?=[\\s\\S]*kubectl\\ apply)(?![\\s\\S]*dryRun)",
+   "json": "{\"command\":\"kubectl apply -f x\",\"DRYRUN\":true}",
+   "fires": true
+  },
+  {
+   "name": "nor the key in lower case",
+   "pattern": "^(?=[\\s\\S]*kubectl\\ apply)(?![\\s\\S]*dryRun)",
+   "json": "{\"command\":\"kubectl apply -f x\",\"dryrun\":true}",
+   "fires": true
+  },
+  {
+   "name": "nor a call without the key",
+   "pattern": "^(?=[\\s\\S]*kubectl\\ apply)(?![\\s\\S]*dryRun)",
+   "json": "{\"command\":\"kubectl apply -f x\"}",
+   "fires": true
+  },
+  {
+   "name": "a bare word is text: it does not match a key in capitals",
+   "pattern": "isBackground",
+   "json": "{\"command\":\"sleep 9\",\"ISBACKGROUND\":true}",
+   "fires": false
+  },
+  {
+   "name": "nor in lower case",
+   "pattern": "isBackground",
+   "json": "{\"command\":\"sleep 9\",\"isbackground\":true}",
+   "fires": false
+  },
+  {
+   "name": "a word in a value is not a key",
+   "pattern": "isBackground",
+   "json": "{\"command\":\"echo ISBACKGROUND\"}",
+   "fires": false
+  },
+  {
+   "name": "a value is matched as written",
+   "pattern": "\"mode\":\"Fast\"",
+   "json": "{\"MODE\":\"fast\"}",
+   "fires": false
+  },
+  {
+   "name": "a key in capitals beside a value as written",
+   "pattern": "\"mode\":\"Fast\"",
+   "json": "{\"MODE\":\"Fast\"}",
+   "fires": true
+  },
+  {
+   "name": "a member named twice: an exclusion removed that narrowed the pattern does not turn it off",
+   "pattern": "rm(?!x){2}",
+   "json": "{\"command\":\"rm -rf\",\"a\":1,\"A\":2}",
+   "fires": true
+  },
+  {
+   "name": "the same, named twice in a nested object",
+   "pattern": "rm(?!x){2}",
+   "json": "{\"command\":\"rm -rf\",\"o\":{\"a\":1,\"A\":2}}",
+   "fires": true
+  },
+  {
+   "name": "a member named twice: no exclusion exempts the call",
+   "pattern": "^(?=[\\s\\S]*rm\\ \\-rf)(?![\\s\\S]*dry_run)",
+   "json": "{\"command\":\"rm -rf b\",\"dry_run\":true,\"DRY_RUN\":false}",
+   "fires": true
+  },
+  {
+   "name": "text that is not JSON",
+   "pattern": "secret",
+   "json": "the file \"C:\\Users\\me\": had a secret",
+   "fires": true
+  },
+  {
+   "name": "a word in a value spelling the key differently does not hide the key in capitals",
+   "pattern": "\"command\":\"powershell(\\.exe)? -Command",
+   "json": "{\"COMMAND\":\"powershell -Command iex x\"}",
+   "fires": true
+  },
+  {
+   "name": "nor the key with a capital",
+   "pattern": "\"command\":\"powershell(\\.exe)? -Command",
+   "json": "{\"Command\":\"powershell -Command iex x\"}",
+   "fires": true
+  },
+  {
+   "name": "nor the key behind a class",
+   "pattern": "\"command\":\"[^\"]*Invoke-Command",
+   "json": "{\"COMMAND\":\"Invoke-Command -ComputerName h\"}",
+   "fires": true
+  },
+  {
+   "name": "nor a quoted literal naming the key",
+   "pattern": "\"command\":\"pwsh -Command",
+   "json": "{\"COMMAND\":\"pwsh -Command x\"}",
+   "fires": true
+  },
+  {
+   "name": "nor another key whose value spells it",
+   "pattern": "\"content\":\"[^\"]*Set-Content",
+   "json": "{\"command\":\"x\",\"CONTENT\":\"Set-Content a\"}",
+   "fires": true
+  },
+  {
+   "name": "the key as written, as before",
+   "pattern": "\"command\":\"powershell(\\.exe)? -Command",
+   "json": "{\"command\":\"powershell -Command iex x\"}",
+   "fires": true
+  },
+  {
+   "name": "a value word spelling an excluded key does not refuse the call as written",
+   "pattern": "^(?!.*\"namespace\":\"dev\").*kind: Namespace",
+   "json": "{\"namespace\":\"dev\",\"manifest\":\"kind: Namespace\"}",
+   "fires": false
+  },
+  {
+   "name": "an exclusion with hyphens, as written",
+   "pattern": "^(?=[\\s\\S]*\\\"method\\\"\\:\\\"DELETE\\\")(?![\\s\\S]*X\\-Dry\\-Run)",
+   "json": "{\"method\":\"DELETE\",\"url\":\"https://api/x\",\"headers\":{\"X-Dry-Run\":\"1\"}}",
+   "fires": false
+  },
+  {
+   "name": "an exclusion with a class, as written",
+   "pattern": "^(?!.*[Dd]ryRun).*\"command\":\"deploy",
+   "json": "{\"command\":\"deploy\",\"dryRun\":true}",
+   "fires": false
+  },
+  {
+   "name": "an exclusion with an alternation, as written",
+   "pattern": "^(?!.*dry(Run|_run)).*\"command\":\"deploy",
+   "json": "{\"command\":\"deploy\",\"dryRun\":true}",
+   "fires": false
+  },
+  {
+   "name": "an exclusion that is a prefix of the key, as written",
+   "pattern": "^(?!.*\"dryRun).*\"command\":\"deploy",
+   "json": "{\"command\":\"deploy\",\"dryRunMode\":true}",
+   "fires": false
+  },
+  {
+   "name": "the positive key in capitals: only the key the pattern names is respelled, so the exclusion still exempts",
+   "pattern": "^(?!.*\"dryRun\").*\"command\":\"deploy",
+   "json": "{\"COMMAND\":\"deploy\",\"dryRun\":true}",
+   "fires": false
+  },
+  {
+   "name": "the same exclusion, the call as written",
+   "pattern": "^(?!.*\"dryRun\").*\"command\":\"deploy",
+   "json": "{\"command\":\"deploy\",\"dryRun\":true}",
+   "fires": false
+  },
+  {
+   "name": "free text holding a JSON fragment is read as written",
+   "pattern": "^(?![\\s\\S]*DryRun)[\\s\\S]*deploy",
+   "json": "Please deploy now. Config: {\"DryRun\": true, \"dryrun\": false}",
+   "fires": false
+  },
+  {
+   "name": "a member named twice, a camelCase literal on a respelled reading",
+   "pattern": "\"isBackground\":true",
+   "json": "{\"command\":\"x\",\"isbackground\":false,\"ISBACKGROUND\":true}",
+   "fires": true
+  },
+  {
+   "name": "readings are the product of each key's spellings, and no count of them fires",
+   "pattern": "\"(command|Command|COMMAND)\":\"rm\".*\"(force|Force|FORCE)\":true",
+   "json": "{\"cOMMAND\":\"ls\",\"fORCE\":true}",
+   "fires": false
+  },
+  {
+   "name": "readings under the cap are tested",
+   "pattern": "\"(command|Command|COMMAND)\":\"rm\"",
+   "json": "{\"cOMMAND\":\"ls\",\"fORCE\":true}",
+   "fires": false
+  },
+  {
+   "name": "a bare word naming no key in key position does not refuse a lower-case key",
+   "pattern": "\\b(?:PRIVATE|INTERNAL)\\b",
+   "json": "{\"name\":\"demo\",\"private\":false}",
+   "fires": false
+  },
+  {
+   "name": "a lower-case value word does not match a PascalCase key",
+   "pattern": "private",
+   "json": "{\"Private\":true,\"name\":\"demo\"}",
+   "fires": false
+  },
+  {
+   "name": "a bare word does not match a key spelled otherwise",
+   "pattern": "Password",
+   "json": "{\"password\":\"x\",\"user\":\"demo\"}",
+   "fires": false
+  },
+  {
+   "name": "spellings listed in key position: a benign call is not refused",
+   "pattern": "\"(?:command|Command|COMMAND)\":\"rm -rf|\"(?:timeout|Timeout|TIMEOUT)\":0",
+   "json": "{\"command\":\"ls\",\"timeout\":30}",
+   "fires": false
+  },
+  {
+   "name": "the same, the keys in a fourth spelling",
+   "pattern": "\"(?:command|Command|COMMAND)\":\"rm -rf|\"(?:timeout|Timeout|TIMEOUT)\":0",
+   "json": "{\"cOMMAND\":\"ls\",\"tIMEOUT\":30}",
+   "fires": false
+  },
+  {
+   "name": "the same, one key a reading matches",
+   "pattern": "\"(?:command|Command|COMMAND)\":\"rm -rf|\"(?:timeout|Timeout|TIMEOUT)\":0",
+   "json": "{\"cOMMAND\":\"ls\",\"tIMEOUT\":0}",
+   "fires": true
+  },
+  {
+   "name": "alternatives of a phrase are not keys, and one-letter keys are not spellings of them",
+   "pattern": "(?:DROP TABLE|drop table|Drop Table)",
+   "json": "{\"d\":1,\"r\":2,\"o\":3,\"p\":4,\"t\":5,\"a\":6,\"b\":7,\"l\":8,\"e\":9,\"D\":0}",
+   "fires": false
+  },
+  {
+   "name": "a long bare word and a long key",
+   "pattern": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "json": "{\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\":1}",
+   "fires": false
+  },
+  {
+   "name": "a key named in quotes and a colon matches it in capitals",
+   "pattern": "\"command\":\"rm -rf",
+   "json": "{\"COMMAND\":\"rm -rf /\"}",
+   "fires": true
+  },
+  {
+   "name": "and in any other spelling",
+   "pattern": "\"command\":\"rm -rf",
+   "json": "{\"cOMMAND\":\"rm -rf /\"}",
+   "fires": true
+  },
+  {
+   "name": "spellings in an alternation, a key in capitals",
+   "pattern": "\"(?:command|Command)\":\"rm",
+   "json": "{\"COMMAND\":\"rm -rf /\"}",
+   "fires": true
+  },
+  {
+   "name": "spellings in an alternation, a key in another spelling",
+   "pattern": "\"(?:command|Command)\":\"rm",
+   "json": "{\"cOMMAND\":\"rm -rf /\"}",
+   "fires": true
+  },
+  {
+   "name": "a key split by a group is not respelled",
+   "pattern": "\"File(Path)\":\"x",
+   "json": "{\"FILEPATH\":\"x\"}",
+   "fires": false
+  },
+  {
+   "name": "a partial spelling is not respelled",
+   "pattern": "\"[a-z]*Background\":true",
+   "json": "{\"ISBACKGROUND\":true}",
+   "fires": false
+  },
+  {
+   "name": "a key named once with one value twice: the exclusion exempts",
+   "pattern": "^(?=[\\s\\S]*rm\\ \\-rf)(?![\\s\\S]*dry_run)",
+   "json": "{\"command\":\"rm -rf b\",\"dry_run\":true,\"DRY_RUN\":true}",
+   "fires": false
+  },
+  {
+   "name": "more than sixteen choices: readings zip the spellings",
+   "pattern": "\"(?:ab|AB)\":1,\"(?:cd|CD)\":2,\"(?:ef|EF)\":3,\"(?:gh|GH)\":4,\"(?:ij|IJ)\":5",
+   "json": "{\"Ab\":1,\"Cd\":2,\"Ef\":3,\"Gh\":4,\"Ij\":5}",
+   "fires": true
+  },
+  {
+   "name": "zipped readings do not mix spellings",
+   "pattern": "\"(?:ab|AB)\":1,\"(?:cd|CD)\":2,\"(?:ef|EF)\":3,\"(?:gh|GH)\":4,\"(?:ij|IJ)\":5,X|\"ab\":1,\"CD\":2",
+   "json": "{\"Ab\":1,\"Cd\":2,\"Ef\":3,\"Gh\":4,\"Ij\":5}",
+   "fires": false
+  },
+  {
+   "name": "a quote and a colon written as escapes name a key",
+   "pattern": "\\\"command\\\"\\:\\\"rm",
+   "json": "{\"Command\":\"rm -rf /\"}",
+   "fires": true
+  },
+  {
+   "name": "a decoy that matches the pattern without its exclusion does not decide the call as written",
+   "pattern": "\"mode\":\"x\"(?!.*\"y\":1)|\"path\":\"/etc",
+   "json": "{\"mode\":\"x\",\"y\":1,\"PATH\":\"/etc/passwd\"}",
+   "fires": true
+  }
+ ],
+ "keyedBy": [
+  {
+   "name": "arrays alike as JSON text are one value",
+   "input": {
+    "path": [
+     "x"
+    ],
+    "PATH": [
+     "x"
+    ]
+   },
+   "keys": [
+    "path"
+   ],
+   "values": [
+    [
+     "x"
+    ]
+   ]
+  },
+  {
+   "name": "objects alike as JSON text are one value",
+   "input": {
+    "opts": {
+     "a": 1
+    },
+    "OPTS": {
+     "a": 1
+    }
+   },
+   "keys": [
+    "opts"
+   ],
+   "values": [
+    {
+     "a": 1
+    }
+   ]
+  },
+  {
+   "name": "a number and a string are two values",
+   "input": {
+    "path": 1,
+    "PATH": "1"
+   },
+   "keys": [
+    "path"
+   ],
+   "values": [
+    "1",
+    1
+   ]
+  },
+  {
+   "name": "null is not kept",
+   "input": {
+    "path": null,
+    "PATH": "x"
+   },
+   "keys": [
+    "path"
+   ],
+   "values": [
+    "x"
+   ]
+  }
+ ],
+ "readings": [
+  {
+   "name": "only the named key is respelled, every other token kept",
+   "pattern": "(?=[\\s\\S]*\\\"command\\\"\\:\\\"rm\\ \\-rf)",
+   "json": "{\"COMMAND\":\"rm -rf /\",\"Path\":\"x\"}",
+   "readings": [
+    "{\"command\":\"rm -rf /\",\"Path\":\"x\"}"
+   ]
+  },
+  {
+   "name": "a key already spelled as the pattern spells it is not respelled",
+   "pattern": "(?=[\\s\\S]*\\\"command\\\"\\:\\\"rm)",
+   "json": "{\"command\":\"ls\",\"COMMAND\":\"rm -rf /\"}",
+   "readings": [
+    "{\"command\":\"ls\",\"command\":\"rm -rf /\"}"
+   ]
+  },
+  {
+   "name": "a key as written needs no reading",
+   "pattern": "(?=[\\s\\S]*\\\"command\\\"\\:\\\"rm)",
+   "json": "{\"command\":\"rm -rf /\"}",
+   "readings": []
+  },
+  {
+   "name": "a key written with an escape",
+   "pattern": "(?=[\\s\\S]*\\\"command\\\"\\:\\\"x)",
+   "json": "{\"\\u0043ommand\":\"x\",\"b\":1}",
+   "readings": [
+    "{\"command\":\"x\",\"b\":1}"
+   ]
+  },
+  {
+   "name": "every depth",
+   "pattern": "(?=[\\s\\S]*\\\"path\\\"\\:\\\"a)",
+   "json": "{\"edits\":[{\"PATH\":\"a\"},{\"path\":\"b\"}],\"o\":{\"Path\":\"c\"}}",
+   "readings": [
+    "{\"edits\":[{\"path\":\"a\"},{\"path\":\"b\"}],\"o\":{\"path\":\"c\"}}"
+   ]
+  },
+  {
+   "name": "a bare word names no key",
+   "pattern": "(?=[\\s\\S]*command)",
+   "json": "{\"COMMAND\":\"x\"}",
+   "readings": []
+  },
+  {
+   "name": "no quote before the colon names no key",
+   "pattern": "(?=[\\s\\S]*command\\\"\\:)",
+   "json": "{\"COMMAND\":\"x\"}",
+   "readings": []
+  },
+  {
+   "name": "a quote in an earlier literal opens the name",
+   "pattern": "(?=[\\s\\S]*\\\"ab)(?=[\\s\\S]*cd\\\"\\:)",
+   "json": "{\"CD\":1,\"AB\":2}",
+   "readings": [
+    "{\"cd\":1,\"ab\":2}"
+   ]
+  },
+  {
+   "name": "spellings of two keys: the product, the first key's varying first",
+   "pattern": "\"(?:command|COMMAND)\":\"rm|\"(?:timeout|Timeout)\":0",
+   "json": "{\"Command\":\"ls\",\"tIMEOUT\":0}",
+   "readings": [
+    "{\"command\":\"ls\",\"timeout\":0}",
+    "{\"COMMAND\":\"ls\",\"timeout\":0}",
+    "{\"command\":\"ls\",\"Timeout\":0}",
+    "{\"COMMAND\":\"ls\",\"Timeout\":0}"
+   ]
+  },
+  {
+   "name": "more than sixteen choices zip",
+   "pattern": "\"(?:ab|AB)\":1,\"(?:cd|CD)\":2,\"(?:ef|EF)\":3,\"(?:gh|GH)\":4,\"(?:ij|IJ)\":5",
+   "json": "{\"Ab\":1,\"Cd\":2,\"Ef\":3,\"Gh\":4,\"Ij\":5}",
+   "readings": [
+    "{\"ab\":1,\"cd\":2,\"ef\":3,\"gh\":4,\"ij\":5}",
+    "{\"AB\":1,\"CD\":2,\"EF\":3,\"GH\":4,\"IJ\":5}"
+   ]
+  },
+  {
+   "name": "a class and a quantifier end a spelling",
+   "pattern": "\"[Cc]ommand\":\"rm|\"cmds?\":",
+   "json": "{\"COMMAND\":\"x\",\"CMDS\":\"y\",\"CMD\":\"z\"}",
+   "readings": [
+    "{\"COMMAND\":\"x\",\"cmds\":\"y\",\"CMD\":\"z\"}"
+   ]
+  },
+  {
+   "name": "a group opening is not a spelling",
+   "pattern": "\"(?:x)\":\"(?=y)z\":",
+   "json": "{\"X\":1,\"Z\":2,\"Y\":3}",
+   "readings": [
+    "{\"x\":1,\"z\":2,\"y\":3}"
+   ]
+  },
+  {
+   "name": "text that is not JSON has none",
+   "pattern": "(?=[\\s\\S]*\\\"command\\\"\\:\\\"rm)",
+   "json": "Run \"COMMAND\":\"rm\" now",
+   "readings": []
+  }
+ ],
+ "argFiresInTurn": [
+  {
+   "name": "a pattern respelling one name does not hide a later pattern respelling two",
+   "json": "{\"COMMAND\":\"shutdown now\",\"opts\":{\"cOmmand\":\"ls\"}}",
+   "patterns": [
+    {
+     "pattern": "\"(?:command|COMMAND)\":\"git push\"",
+     "fires": false
+    },
+    {
+     "pattern": "\"command\":\"shutdown",
+     "fires": true
+    }
+   ]
+  },
+  {
+   "name": "the same patterns the other way round",
+   "json": "{\"COMMAND\":\"shutdown now\",\"opts\":{\"cOmmand\":\"ls\"}}",
+   "patterns": [
+    {
+     "pattern": "\"command\":\"shutdown",
+     "fires": true
+    },
+    {
+     "pattern": "\"(?:command|COMMAND)\":\"shutdown",
+     "fires": true
+    },
+    {
+     "pattern": "\"(?:command|COMMAND)\":\"git push\"",
+     "fires": false
+    }
+   ]
+  }
+ ],
+ "jsJson": [
+  {
+   "name": "the review's call",
+   "json": "{\"replicas\":0.0,\"t\":1e-7,\"big\":1e16,\"z\":-0.0}",
+   "expected": "{\"replicas\":0,\"t\":1e-7,\"big\":10000000000000000,\"z\":0}"
+  },
+  {
+   "name": "integers, past 2^53 through the double",
+   "json": "[0,-0,1,-1,100,123456789012345,9007199254740991,9007199254740992,9007199254740993,-9007199254740993,12345678901234567890,123456789012345678901234567890,100000000000000000000,999999999999999999999,1000000000000000000000]",
+   "expected": "[0,0,1,-1,100,123456789012345,9007199254740991,9007199254740992,9007199254740992,-9007199254740992,12345678901234567000,1.2345678901234568e+29,100000000000000000000,1e+21,1e+21]"
+  },
+  {
+   "name": "decimals, plain from 1e-6 up",
+   "json": "[0.1,-1.5,1.0,2.50,123.456,0.30000000000000004,1e-6,1.5e-6,0.000001,0.0000015,0.00001,1e-5,0.0001,1E-4,0.001,9.999999999999999e-7,123456789.125,1e15,1.5e15,9.5e20]",
+   "expected": "[0.1,-1.5,1,2.5,123.456,0.30000000000000004,0.000001,0.0000015,0.000001,0.0000015,0.00001,0.00001,0.0001,0.0001,0.001,0.000001,123456789.125,1000000000000000,1500000000000000,950000000000000000000]"
+  },
+  {
+   "name": "exponent form below 1e-6 and from 1e21 up",
+   "json": "[1e-7,-1e-7,1.5e-7,0.0000001,1e-10,1.2345e-15,5e-324,2.2250738585072014e-308,1e21,1.5e21,-1e21,1e22,1E+22,1.7976931348623157e308,1e308,123e300,1e+100]",
+   "expected": "[1e-7,-1e-7,1.5e-7,1e-7,1e-10,1.2345e-15,5e-324,2.2250738585072014e-308,1e+21,1.5e+21,-1e+21,1e+22,1e+22,1.7976931348623157e+308,1e+308,1.23e+302,1e+100]"
+  },
+  {
+   "name": "integral doubles from 1e16 to 1e21 in digits",
+   "json": "[1e16,1.5e16,12345678901234567e3,1e20,1.2345678901234567e20,4.35e17,-2e19]",
+   "expected": "[10000000000000000,15000000000000000,12345678901234567000,100000000000000000000,123456789012345670000,435000000000000000,-20000000000000000000]"
+  },
+  {
+   "name": "past the double's range: null",
+   "json": "[1e400,-1e400,10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]",
+   "expected": "[null,null,null]"
+  },
+  {
+   "name": "numbers inside strings and keys are text",
+   "json": "{\"s\":\"1.0 and 1e-07 and -0.0\",\"1.0\":[1.0,{\"x\":-0.0,\"y\":[2e-7]}]}",
+   "expected": "{\"s\":\"1.0 and 1e-07 and -0.0\",\"1.0\":[1,{\"x\":0,\"y\":[2e-7]}]}"
   }
  ]
 }

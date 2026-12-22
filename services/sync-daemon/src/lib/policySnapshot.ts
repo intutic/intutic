@@ -116,6 +116,8 @@ import {
   SKILL_CONTENT_PATTERNS,
   SKILL_SURFACE_PATTERNS,
   assertPortableEre,
+  GrepReadsOtherwise,
+  greedyQuantifiers,
   type GuardPattern,
 } from '../harness/protectedPaths.js'
 
@@ -452,7 +454,7 @@ function stripStart(s: string, ch: string): string {
  * other rule.
  */
 export function validateRule(toolPattern: string, ruleId: string): string | null {
-  const raw = (toolPattern ?? '').trim()
+  const raw = greedyQuantifiers((toolPattern ?? '').trim())
   if (!raw) return 'empty toolPattern'
 
   // Anchors are meaningless once wrapped for token matching, and are the most
@@ -464,7 +466,10 @@ export function validateRule(toolPattern: string, ruleId: string): string | null
   try {
     assertPortableEre(wrapped, ruleId)
   } catch (err) {
-    return `not portable across grep and JS — ${err instanceof Error ? err.message : String(err)}`
+    // One only the token scan refuses ships, as before the scan: the bash gates skip it (grepSkipReason).
+    if (!(err instanceof GrepReadsOtherwise)) {
+      return `not portable across grep and JS — ${err instanceof Error ? err.message : String(err)}`
+    }
   }
 
   let re: RegExp
@@ -504,6 +509,20 @@ export function validateRule(toolPattern: string, ruleId: string): string | null
   return null
 }
 
+/**
+ * Why the bash gates skip a rule {@link validateRule} ships: its pattern is
+ * one a grep refuses or reads otherwise than JavaScript. Null when every gate
+ * enforces it.
+ */
+export function grepSkipReason(toolPattern: string, ruleId: string): string | null {
+  try {
+    assertPortableEre(` (${stripEnd(stripStart(greedyQuantifiers((toolPattern ?? '').trim()), '^'), '$')}) `, ruleId)
+    return null
+  } catch (err) {
+    return err instanceof GrepReadsOtherwise ? err.message : null
+  }
+}
+
 /** Converts one resolved SOP rule into a gate pattern, or null if unusable. */
 function toGuardPattern(
   rule: ResolvedPolicy['sopRules'][number],
@@ -537,6 +556,13 @@ function toGuardPattern(
     )
     return null
   }
+  const grepSkip = grepSkipReason(rule.toolPattern, rule.id)
+  if (grepSkip) {
+    log.warn(
+      { action: 'policy_rule_grep_skipped', ruleId: rule.id, toolPattern: rule.toolPattern, reason: grepSkip },
+      `Policy rule shipped to the JavaScript and Python gates only; the bash gates skip it: ${grepSkip}`,
+    )
+  }
 
   // The ` WHERE ` clause travels with the rule. It is validated only for JS
   // compilability — it is a JS regex matched against serialized tool input,
@@ -558,7 +584,8 @@ function toGuardPattern(
     }
   }
 
-  const stripped = stripEnd(stripStart(rule.toolPattern.trim(), '^'), '$')
+  // Lazy quantifiers made greedy: the gates ask only whether a pattern matches.
+  const stripped = stripEnd(stripStart(greedyQuantifiers(rule.toolPattern.trim()), '^'), '$')
   return {
     id: `sop.${rule.id}`,
     // Wrapped in spaces so the pattern matches a whole tool token: the gate
@@ -591,6 +618,7 @@ function toGuardPattern(
     matches: [],
     notMatches: [],
     ...(argPattern ? { argPattern } : {}),
+    ...(grepSkip ? { grepSkips: true } : {}),
   }
 }
 
@@ -671,10 +699,21 @@ function parseServedHoldRules(value: unknown): ServedHoldRule[] {
       typeof x.source === 'string' && x.source !== '' && !/[\t\n\r]/.test(x.source) &&
       (x.subject === 'phrase' || x.subject === 'action') &&
       (x.severity === 'hold' || x.severity === 'shadow') &&
-      typeof x.reason === 'string'
+      typeof x.reason === 'string' &&
+      // An action rule's source is grep's to read, as a phrase rule's is not.
+      (x.subject !== 'action' || portableEre(x.source, x.id))
     if (!ok) log.warn({ action: 'served_hold_rule_rejected', id: x.id }, 'A served hold rule is not one a gate takes — not shipped')
     return ok
   })
+}
+
+function portableEre(source: string, id: string): boolean {
+  try {
+    assertPortableEre(source, id)
+    return true
+  } catch {
+    return false
+  }
 }
 
 function parseServedRevertHolds(value: unknown): ServedRevertHold[] {
@@ -1310,7 +1349,8 @@ function ssoGroupPatterns(policy: ResolvedPolicy): GuardPattern[] {
     // tool on any server, `mcp__<server>__<tool>` (ssoGroupToolMatches).
     const name = tool.replace(/\s+/g, ' ').trim()
     if (!name) continue
-    const literal = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    // `]` and `}` stay as written: literals to both.
+    const literal = name.replace(/[.*+?^${()|[\\]/g, '\\$&')
     const source = name.startsWith('mcp__') ? ` (${literal}) ` : ` (${literal}|mcp__.+__${literal}) `
     try {
       assertPortableEre(source, decision.ruleId)

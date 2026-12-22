@@ -12,7 +12,7 @@ import { callDaemonSocket } from './daemonClient.js'
 import { HttpStatusError, httpRequest } from './httpJson.js'
 import type { ResolvedPolicy } from './daemon/policyCache.js'
 import type { GateRuleCall, GateRuleEvaluation, GateRuleRecord, PolicyResolveResponse, ServedGateRecord, SopRulesResponse, WireFields } from '@intutic/shared-types'
-import { evaluateGateRuleRecords, fromServedGateRecord } from '@intutic/shared-types'
+import { evaluateGateRuleRecords, fromServedGateRecord, scopeArgFires, scopeArgTexts } from '@intutic/shared-types'
 import {
   isOpaqueInterventionMode,
   parseMcpBudgetPolicy,
@@ -521,20 +521,31 @@ export class PolicyClient {
    */
   matchRule(toolName: string, toolInputJson: string): SopRule | null {
     let decided: SopRule | null = null
+    // The texts an argument pattern is tested on, read once for every rule.
+    const args = scopeArgTexts(toolInputJson)
     for (const rule of this.rules) {
       if (decided !== null && (RULE_SEVERITY[rule.action] ?? 0) <= (RULE_SEVERITY[decided.action] ?? 0)) continue
+      let toolRegex: RegExp
+      let argRegex: RegExp | null
       try {
-        const toolRegex = new RegExp(rule.toolPattern)
-        if (!toolRegex.test(toolName)) continue
-        if (rule.argPattern) {
-          const argRegex = new RegExp(rule.argPattern)
-          if (!argRegex.test(toolInputJson)) continue
-        }
-        decided = rule
-        if (rule.action === 'block') break
+        toolRegex = new RegExp(rule.toolPattern)
+        argRegex = rule.argPattern ? new RegExp(rule.argPattern) : null
       } catch {
         // Malformed regex in rule — skip silently
+        continue
       }
+      try {
+        if (!toolRegex.test(toolName)) continue
+        // As written and with the keys the pattern names in key position
+        // spelled as it spells them (a tool that reads keys whatever their
+        // case runs COMMAND as command), and also with its exclusions removed
+        // when the input names a member twice with different values.
+        if (argRegex && !scopeArgFires(argRegex, args)) continue
+      } catch {
+        // A match that throws (backtracking past the stack) is a match: failing closed.
+      }
+      decided = rule
+      if (rule.action === 'block') break
     }
     return decided
   }

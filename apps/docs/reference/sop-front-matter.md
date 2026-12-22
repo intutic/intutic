@@ -64,6 +64,13 @@ Both failures point the same way — the control fires on everything rather than
 nothing, which reads as an over-eager product rather than a misconfiguration.
 :::
 
+`scope_paths:` and `allow_commands:` read an argument key whatever its letter
+case: `FILE_PATH`, `filePath` and `Command` are `file_path`, `filepath` and
+`command`, as Go's `encoding/json` reads them, which also counts the long s
+(U+017F) as `s` and the Kelvin sign (U+212A) as `k`. A key spelled two ways in
+one call has every spelling checked, and the call is in scope, or allowed, only
+if each one is.
+
 `risk_tier:` is also parsed, but **no proxy detector reads it** — it is passed to
 [WASM rules](/guide/wasm-rules), which may act on it. A SOP declaring only
 `risk_tier:` will be reported as enforcing nothing, because as far as the proxy's
@@ -417,7 +424,13 @@ hook_rule: {"id":"guardrail.pgr_x","tools":["Bash"],"argContains":["kubectl appl
 
 The rule fires on a call to one of `tools` — the exact name, case included —
 whose arguments, serialised as compact JSON, contain every `argContains`
-literal and none of the `argNotContains` ones. The response gate withholds the
+literal and none of the `argNotContains` ones. A literal is text, tested on the
+arguments as written: it holds no double quote, so it names no key in key
+position, and `["isBackground"]` matches `"isBackground":` and not
+`"ISBACKGROUND":`. When one object in the call names a member twice in
+spellings that fold alike, with different values, `argNotContains` exempts
+nothing: a tool that reads keys whatever their case reads one of the two. The
+response gate withholds the
 call before the client sees it and answers with a `TOOL_DENIED` refusal naming
 `id`; `mode: shadow` in the same block reports instead. The proxy also refuses a
 request whose latest turn reports a call the rule refuses.

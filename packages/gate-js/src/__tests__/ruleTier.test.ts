@@ -180,6 +180,20 @@ describe('Tier R', () => {
     expect(((await outcome(gate.guard('Bash', DEPLOY))) as IntuticGateRefusal).reason).toContain('files changed after the last passing action:run_tests')
   })
 
+  it('records a test run only when the command has one value, in whatever letter case', async () => {
+    // A tool that reads keys whatever their case runs one of two values, and
+    // which is its own choice: neither is taken for the run.
+    snapshotFor({ requiresBefore: [['action:run_tests[ok]', 'action:deploy', false]] })
+    for (const input of [{ command: 'cargo test', COMMAND: 'ls' }, { command: 'ls', COMMAND: 'cargo test' }]) {
+      const gate = new Gate({ repoRoot: join(dir, 'repo'), workspaceId: WS, useHookGate: false, useSopRules: false }, client())
+      gate.recordOutcome('Bash', input, { exitCode: 0 })
+      expect(((await outcome(gate.guard('Bash', DEPLOY))) as IntuticGateRefusal).code, JSON.stringify(input)).toBe('PREREQUISITE_UNMET')
+    }
+    const gate = new Gate({ repoRoot: join(dir, 'repo'), workspaceId: WS, useHookGate: false, useSopRules: false }, client())
+    gate.recordOutcome('Bash', { COMMAND: 'cargo test' }, { exitCode: 0 })
+    expect(await outcome(gate.guard('Bash', DEPLOY))).toBeNull()
+  })
+
   it('counts a thrown test run as a failure', async () => {
     snapshotFor({ requiresBefore: [['action:run_tests[ok]', 'action:deploy', false]] })
     const gate = new Gate({ repoRoot: join(dir, 'repo'), workspaceId: WS, useHookGate: false, useSopRules: false }, client())

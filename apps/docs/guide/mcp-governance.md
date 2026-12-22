@@ -609,6 +609,15 @@ upstream transport — `handleHarnessLine` and `handleServerLine`
 (`packages/mcp-proxy/src/proxy.ts`) are the identical functions both stdio
 proxy mode and the remote bridge call.
 
+Over Streamable HTTP (`--remote-transport http`), the bridge sends no request
+or notification after `notifications/initialized` until the server has
+accepted it and answered the transport's request for its server-to-client
+stream, which the transport makes only on that acceptance. A sampling or
+elicitation request the server sent during an earlier first call would go to
+no stream and be lost. A server that never answers the stream request delays
+the first request by two seconds, once. The harness's answers to the server
+are never held. Legacy SSE (`--remote-transport sse`) is unchanged.
+
 ### What the bridge adds beyond egress control
 
 Wrapped-remote traffic remains fully subject to host-level
@@ -697,15 +706,21 @@ trusted party had typed it — unless something scans the result first.
 **Where it runs**, mirroring the pipeline position the Rust proxy uses
 (after DLP, before anomaly detection):
 
-- **Response direction** — every `tools/call` result and `resources/read`
-  body, scanned *after* DLP redaction completes, so a credential can never
-  reach the injection scanner (or transit this new code path at all)
-  unredacted.
-- **`tools/list` descriptions**, post-curation — scanned after allowlist
-  filtering and operator description overrides, so what gets scanned is what
-  the agent will actually read. **Report-only in v1**: curation and TOFU
-  pinning (above) already govern what a `tools/list` response contains: a
-  matched description never itself hides or blocks a tool.
+- **Response direction** — every answer the server sends (a `tools/call`
+  result, a `resources/read` body, a prompt, the instructions of an
+  `initialize` answer) and what a request or notification from the server
+  carries (a sampling request's messages), scanned *after* DLP redaction
+  completes, so a credential can never reach the injection scanner (or
+  transit this new code path at all) unredacted. A server line carrying a
+  result or an error is delivered only as the answer to a request the proxy
+  forwarded and that is still unanswered; any other is dropped and filed as
+  an `mcp:response_gate` finding.
+- **`tools/list` tool definitions**, post-curation — each definition,
+  input schema included, scanned after allowlist filtering and operator
+  description overrides, so what gets scanned is what the agent will
+  actually read. **Report-only in v1**: curation and TOFU pinning (above)
+  already govern what a `tools/list` response contains: a match never itself
+  hides or blocks a tool.
 - **Request direction** — the `arguments` of an incoming `tools/call`. This
   catches a subtler case: an agent that already ingested injected content on
   an earlier turn, now echoing attacker instructions into its own tool call.
@@ -724,7 +739,9 @@ this product's logs never quote matched payloads. A response-side match does
 not claim the tool call itself was blocked, because it wasn't: it replaces
 the delivered result with a withheld-error frame saying the call already ran
 and its output was not delivered, the same framing the DLP reparse-withheld
-path already uses when a redaction doesn't survive re-parsing.
+path already uses when a redaction doesn't survive re-parsing. An `initialize`
+answer whose instructions are all that matched is delivered without them
+instead, so the agent can still connect to the server.
 
 Every match, on any surface, in either mode, emits an `injection_detected`
 event carrying the pattern names and the source

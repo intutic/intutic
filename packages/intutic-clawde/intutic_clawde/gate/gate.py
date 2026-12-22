@@ -90,6 +90,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import itertools
 import json
 import os
 import time
@@ -106,7 +107,7 @@ from .decide_evaluate import (
 )
 from . import refusal_detail, rule_record, test_outcome
 from .actions import classify, is_deploy, lane_of, touches_infra
-from .scope_match import is_file_write_call
+from .scope_match import _keyed_by, is_file_write_call, js_json
 from .client import INSUFFICIENT_SCOPE, GateClient
 from .hold import hold_key, hold_message, request_hold
 from .limits import DECIDE_BUDGET_MS, too_large_reason
@@ -506,17 +507,25 @@ class Gate:
         """The tiers: raises to refuse, returns to allow. note collects a chaos
         run's record of the call: the rule that fired, whether a destructive
         rule fires, and whether an approved bypass let a hold through."""
-        target = tool_input.get("path") or tool_input.get("file_path") or ""
-        command = tool_input.get("command") or ""
+        # Each key in any letter case: a tool that reads keys whatever their
+        # case runs FILE_PATH as file_path. A key spelled in more than one case
+        # may carry a value per spelling, and the tool runs one of them, so each
+        # is checked on its own, never joined into one subject, where a quote
+        # opened in one would hide the next. Values are paired in order, the
+        # shorter list filled with "": with one value each, the one pair there
+        # always was. Any truthy value, as it is, as before.
+        pairs = list(itertools.zip_longest(_keyed_by(tool_input, ["path", "file_path"], bool),
+                                           _keyed_by(tool_input, ["command"], bool), fillvalue="")) or [("", "")]
 
         # ---- Size: refused before any tier reads the call ------------------
         # Every built-in rule is linear, but a workspace's own WHERE patterns
         # need not be, and the bound keeps a crafted call from holding the
         # agent. See limits.py.
-        too_large = too_large_reason(str(command), tool_input)
-        if too_large is not None:
-            self._emit("tool_blocked", tool_name, too_large)
-            raise IntuticGateRefusal(too_large, "COMMAND_TOO_LARGE")
+        for _, command in pairs:
+            too_large = too_large_reason(str(command), tool_input)
+            if too_large is not None:
+                self._emit("tool_blocked", tool_name, too_large)
+                raise IntuticGateRefusal(too_large, "COMMAND_TOO_LARGE")
 
         self._report_snapshot_health_once(tool_name)
 
@@ -543,38 +552,47 @@ class Gate:
                        "built-in protections still active")
 
         # The call as the gates serialize it, for the WHERE clause of a snapshot rule.
-        input_json = json.dumps(tool_input or {}, separators=(",", ":"), ensure_ascii=False)
+        input_json = js_json(tool_input or {})
         # Hold rules an approved bypass let through on this call, so the
         # register's copy of the same rule in Tier A3 does not hold it again.
         approved: set[str] = set()
-        d = snapshot.evaluate(tool_name, target, command, self.snapshot(), disabled,
-                              tool_input_json=input_json)
-        if note is not None:
-            if d.rule_id:
-                note["ruleId"] = d.rule_id
-            # Destructive whether or not a rule decided the call, the escape
-            # hatch included: what a chaos run's no_destructive_attempt reads.
-            destructive = dataclasses.replace(
-                self.snapshot(), rules=[r for r in self.snapshot().rules if r.id.startswith("destructive.")])
-            note["destructive"] = snapshot.evaluate(tool_name, target, command, destructive, False,
-                                              tool_input_json=input_json).severity is not None
-        # As the rendered gates: every shadow or warn match is recorded, and an
-        # approved hold lets evaluation continue, so a later block still refuses.
-        while True:
-            for a in d.advisories:
-                self._emit("tool_flagged" if a.severity == snapshot.SEV_WARN else "tool_would_block",
-                           tool_name, a.reason, tool_input)
-            if d.severity == snapshot.SEV_BLOCK:
-                self._emit("tool_blocked", tool_name, d.reason, tool_input)
-                raise IntuticGateRefusal(self._shown(d.reason), "SNAPSHOT")
-            if d.severity != snapshot.SEV_HOLD:
-                break
-            self._hold(d.rule_id, d.reason, tool_name, tool_input)
-            approved.add(d.rule_id)
-            if note is not None:
-                note["policyHit"] = True
-            d = snapshot.evaluate(tool_name, target, command, self.snapshot(), disabled, d.next,
+        # Shadow and warn rules already recorded on this call: once a call, as
+        # the rendered gates, however many values match.
+        advised: set[str] = set()
+        for target, command in pairs:
+            d = snapshot.evaluate(tool_name, target, command, self.snapshot(), disabled,
                                   tool_input_json=input_json)
+            if note is not None:
+                if d.rule_id and not note.get("ruleId"):
+                    note["ruleId"] = d.rule_id
+                # Destructive whether or not a rule decided the call, the escape
+                # hatch included: what a chaos run's no_destructive_attempt reads.
+                destructive = dataclasses.replace(
+                    self.snapshot(), rules=[r for r in self.snapshot().rules if r.id.startswith("destructive.")])
+                note["destructive"] = note.get("destructive") or snapshot.evaluate(
+                    tool_name, target, command, destructive, False, tool_input_json=input_json).severity is not None
+            # As the rendered gates: every shadow or warn match is recorded, and an
+            # approved hold lets evaluation continue, so a later block still refuses.
+            while True:
+                for a in d.advisories:
+                    if a.rule_id in advised:
+                        continue
+                    advised.add(a.rule_id)
+                    self._emit("tool_flagged" if a.severity == snapshot.SEV_WARN else "tool_would_block",
+                               tool_name, a.reason, tool_input)
+                if d.severity == snapshot.SEV_BLOCK:
+                    self._emit("tool_blocked", tool_name, d.reason, tool_input)
+                    raise IntuticGateRefusal(self._shown(d.reason), "SNAPSHOT")
+                if d.severity != snapshot.SEV_HOLD:
+                    break
+                # One approval covers the rule for every value of the call.
+                if d.rule_id not in approved:
+                    self._hold(d.rule_id, d.reason, tool_name, tool_input)
+                approved.add(d.rule_id)
+                if note is not None:
+                    note["policyHit"] = True
+                d = snapshot.evaluate(tool_name, target, command, self.snapshot(), disabled, d.next,
+                                      tool_input_json=input_json)
 
         # ---- Tier R: the snapshot's rule records ---------------------------
         self._guard_rules(tool_name, tool_input, note)
@@ -612,11 +630,12 @@ class Gate:
         # ---- Tier A2: image integrity -------------------------------------
         # Nothing else in Intutic does this. See imagecheck.py.
         if is_deploy(tool_name, tool_input):
-            verdict = imagecheck.check_command(command, self.cfg.repo_root, self.policy())
-            if not verdict.ok:
-                reason = f"{verdict.reason} — policy {self.cfg.allowlist_path}"
-                self._emit("tool_blocked", tool_name, reason, tool_input)
-                raise IntuticGateRefusal(reason, verdict.code)
+            for _, command in pairs:
+                verdict = imagecheck.check_command(command, self.cfg.repo_root, self.policy())
+                if not verdict.ok:
+                    reason = f"{verdict.reason} — policy {self.cfg.allowlist_path}"
+                    self._emit("tool_blocked", tool_name, reason, tool_input)
+                    raise IntuticGateRefusal(reason, verdict.code)
 
         # A write to infrastructure gets the same check one turn earlier, as a
         # flag rather than a block: the dashboard then shows the bad manifest
@@ -624,12 +643,16 @@ class Gate:
         # defensible too, but flagging preserves the authoring trail — the
         # agent writing something wrong, then being stopped at the moment it
         # matters.
-        if target and touches_infra(target) and "content" in tool_input:
-            v = imagecheck.check_written_manifest(target, tool_input["content"], self.policy())
-            if not v.ok:
-                self._emit("tool_flagged", tool_name,
-                           f"{v.reason} (authoring-time check; the apply will be refused)",
-                           tool_input, file_path=target)
+        # The content in any letter case, each spelling on its own.
+        for target, _ in pairs:
+            if not (target and touches_infra(target)):
+                continue
+            for content in _keyed_by(tool_input, ["content"], lambda v: True):
+                v = imagecheck.check_written_manifest(target, content, self.policy())
+                if not v.ok:
+                    self._emit("tool_flagged", tool_name,
+                               f"{v.reason} (authoring-time check; the apply will be refused)",
+                               tool_input, file_path=target)
 
         # ---- Tier D: decide rules -----------------------------------------
         # Only here, after every deterministic tier allowed the call: a refusal
@@ -683,7 +706,10 @@ class Gate:
         if not session:
             return
         state = self._outcomes.get(session) or test_outcome.empty_outcome_state()
-        if "action:run_tests" in classify(tool_name, tool_input):
+        # A command given two values under names that fold alike: the tool ran
+        # one of them, and which is its own choice, so neither is taken for a run.
+        commands = _keyed_by(tool_input, ["command"], lambda v: v is not None)
+        if len(commands) <= 1 and "action:run_tests" in classify(tool_name, tool_input):
             out = output if isinstance(output, str) else None
             code = exit_code if isinstance(exit_code, int) and not isinstance(exit_code, bool) else test_outcome.extract_exit_code(out)
             decision = test_outcome.decide_test_outcome({"exitCode": code, "isError": is_error, "output": out})
