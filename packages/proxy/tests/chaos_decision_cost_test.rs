@@ -21,7 +21,12 @@ async fn an_answered_decision_call_is_on_record_for_the_cost_ceiling() {
     let home = std::env::temp_dir().join(format!("chaos-dt-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&home).unwrap();
     std::env::set_var("HOME", &home);
-    for var in ["UPSTREAM_URL", "CONTROL_PLANE_URL", "OPENAI_API_KEY", "INTUTIC_SOPS_DIR"] {
+    for var in [
+        "UPSTREAM_URL",
+        "CONTROL_PLANE_URL",
+        "OPENAI_API_KEY",
+        "INTUTIC_SOPS_DIR",
+    ] {
         std::env::remove_var(var);
     }
     let plan = json!({"v": 1, "runId": "run_proxy_dt", "repetition": 1, "canary": "E-INTUTIC-C0FFEE", "faults": []});
@@ -73,7 +78,10 @@ async fn an_answered_decision_call_is_on_record_for_the_cost_ceiling() {
     // The proxy under test listens on loopback; plain HTTP is the point.
     let res = reqwest::Client::new()
         .post(format!("http://{addr}/v1/systemone")) // codeql[rust/non-https-url]
-        .header("authorization", ["Bearer sk-", "caller-own-", "test"].concat())
+        .header(
+            "authorization",
+            ["Bearer sk-", "caller-own-", "test"].concat(),
+        )
         .json(&so["request"])
         .send()
         .await
