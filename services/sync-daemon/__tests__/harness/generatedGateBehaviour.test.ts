@@ -1505,7 +1505,8 @@ for (const g of GATES) {
       // one would drop cat too on a merged-/usr Linux, where /bin is /usr/bin.
       const tools = mkdtempSync(join(home, `no-python-${g.name}-`))
       for (const dir of ['/usr/bin', '/bin']) for (const f of readdirSync(dir)) {
-        if (!f.startsWith('python') && !existsSync(join(tools, f))) symlinkSync(join(dir, f), join(tools, f))
+        // A dead link (GitHub's image has one) never reads as existing, so it would be made twice.
+        if (!f.startsWith('python') && existsSync(join(dir, f)) && !existsSync(join(tools, f))) symlinkSync(join(dir, f), join(tools, f))
       }
       const r = await runGate(g, { command: 'ls -la' }, { cwd: workspace, env: { PATH: `${shims}:${tools}` } })
       assertCleanExit(g, r, 'an ordinary call, python3 set only in the project')
