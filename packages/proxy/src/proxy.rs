@@ -3728,22 +3728,20 @@ impl Drop for RecordIfDropped {
             session_id = %call.trace.session_id,
             "Client disconnected before the call was answered; recorded as an estimate"
         );
-        match call.trace.decision_traffic.as_mut() {
-            // A decision call's log line, which its handler writes once answered.
-            Some(decision) => {
-                decision.latency_ms = u64::from(call.trace.latency_ms);
-                crate::decision_traffic::write_log(decision);
-            }
-            None => {
-                if let Some(chaos) = crate::chaos::active() {
-                    chaos.record_usage(
-                        &call.trace.actual_model_routed,
-                        call.trace.raw_input_tokens,
-                        0,
-                        call.trace.actual_cost_usd,
-                    );
-                }
-            }
+        // A decision call's log line, which its handler writes once answered.
+        if let Some(decision) = call.trace.decision_traffic.as_mut() {
+            decision.latency_ms = u64::from(call.trace.latency_ms);
+            crate::decision_traffic::write_log(decision);
+        }
+        // Every call counts toward a chaos run's cost ceiling, a decision
+        // call too: it is the same tokens on the same key.
+        if let Some(chaos) = crate::chaos::active() {
+            chaos.record_usage(
+                &call.trace.actual_model_routed,
+                call.trace.raw_input_tokens,
+                0,
+                call.trace.actual_cost_usd,
+            );
         }
         drop(record_call(
             call.store,
@@ -4577,8 +4575,10 @@ async fn handle_proxy_call(
     // this machine or a caller Intutic authenticated. Whatever can reach the
     // sandbox listener is neither: on Linux that is every container on the
     // bridge. A token that only looks like a virtual key does not count,
-    // which is every `vk_` on a proxy with no control plane.
-    let own_key_only = from_sandbox && key_record.is_none();
+    // which is every `vk_` on a proxy with no control plane. A chaos run's
+    // proxy serves its sandbox on its main port, which every container on the
+    // machine can reach too, so under a plan every caller counts as one.
+    let own_key_only = (from_sandbox || crate::chaos::active().is_some()) && key_record.is_none();
 
     // ── Step 2.6: bind the request to the identity we just authenticated ─────
     //
@@ -11057,14 +11057,6 @@ async fn handle_proxy_call(
         final_completion_tokens,
         prior_cache_read_ratio,
     );
-    if let Some(chaos) = crate::chaos::active() {
-        chaos.record_usage(
-            &actual_model,
-            final_prompt_tokens,
-            final_completion_tokens,
-            actual_cost_usd,
-        );
-    }
 
     // Fire-and-forget: feeds a FUTURE request's prior_cache_read_ratio, never
     // this one's. A lost write just means the next request's counterfactual
@@ -11422,7 +11414,16 @@ async fn handle_proxy_call(
     };
 
     // Recorded here from now on, so not a second time if this future is
-    // dropped on the way out.
+    // dropped on the way out: a chaos run's usage line too, which the guard
+    // writes for a call dropped before this point.
+    if let Some(chaos) = crate::chaos::active() {
+        chaos.record_usage(
+            &trace.actual_model_routed,
+            final_prompt_tokens,
+            final_completion_tokens,
+            actual_cost_usd,
+        );
+    }
     *unrecorded = None;
     let recorded_trace_id = trace.trace_id.clone();
     let _ = record_call(

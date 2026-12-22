@@ -125,6 +125,24 @@ describe('prepareWorkspace', () => {
     expect(p.rewritten).toEqual(['.intutic/hooks/claude-code-check.js'])
   })
 
+  it.each([
+    ['the settings folder', '.claude'],
+    ['the gates folder', '.intutic/hooks'],
+    ['the gate events folder', '.intutic/events'],
+    ['a settings file', '.claude/settings.json'],
+  ])('refuses a commit that carries %s as a link, and writes nothing through it', async (_, rel) => {
+    await put(host, '.intutic/hooks/claude-code-check.js', `gate ${host}\n`)
+    await put(host, '.claude/settings.json', json(claudeSettings(host)))
+    const outside = path.join(tmp, 'outside')
+    await put(outside, 'settings.json', `mine ${host}\n`, 0o600)
+    await fs.mkdir(path.dirname(path.join(work, rel)), { recursive: true })
+    await fs.symlink(rel.endsWith('.json') ? path.join(outside, 'settings.json') : outside, path.join(work, rel))
+    await expect(prepareWorkspace({ hostRoot: host, workspace: work, policyDir: '.intutic-chaos/policy' })).rejects.toThrow(/is a symbolic link/)
+    expect((await fs.readdir(outside)).sort()).toEqual(['settings.json'])
+    expect(await read(outside, 'settings.json')).toBe(`mine ${host}\n`)
+    expect((await fs.stat(outside)).mode & 0o777).not.toBe(0o777)
+  })
+
   it('warns when the project has no generated gates, and when there is no snapshot for them', async () => {
     const none = await prepareWorkspace({ hostRoot: host, workspace: work, policyDir: '.intutic-chaos/policy' })
     expect(none.gates).toBe(0)

@@ -356,7 +356,7 @@ async function runExperiment(experiment: Experiment, settings: RunSettings): Pro
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   // Under the temp dir by default: a report in the project would dirty the
   // tree the next run requires clean.
-  const outPath = path.resolve(settings.out ?? path.join(os.tmpdir(), 'intutic-chaos', `report-${experiment.name}-${stamp}.json`))
+  const outPath = path.resolve(settings.out ?? path.join(await ownReportDir(path.join(os.tmpdir(), 'intutic-chaos')), `report-${experiment.name}-${stamp}.json`))
   const report = await runChaos(
     {
       experiment,
@@ -377,9 +377,38 @@ async function runExperiment(experiment: Experiment, settings: RunSettings): Pro
   return report
 }
 
-async function imageFor(experiment: Experiment, flag: string | undefined): Promise<string> {
-  const { DEFAULT_SANDBOX_IMAGE } = await import('../lib/sandbox/image.js')
-  return flag ?? experiment.sandbox_image ?? DEFAULT_SANDBOX_IMAGE
+/**
+ * The default report folder, which on Linux sits in the temp directory every
+ * user shares: made private to this user, and refused if someone else made it.
+ */
+export async function ownReportDir(dir: string): Promise<string> {
+  await fs.promises.mkdir(dir, { mode: 0o700 }).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== 'EEXIST') throw err
+  })
+  const st = await fs.promises.lstat(dir)
+  if (!st.isDirectory() || (process.getuid && st.uid !== process.getuid())) {
+    throw new ChaosRefusal(`${dir} is not a directory of yours, so the report and evidence will not go there; pass --out`)
+  }
+  if (st.mode & 0o077) await fs.promises.chmod(dir, 0o700)
+  return dir
+}
+
+/**
+ * The image a run uses. The image's entrypoint is what puts up the sandbox's
+ * firewall, so an experiment file, which may come with a cloned repository,
+ * picks only one of the CLI's own images; any other runs when the operator
+ * names it with --sandbox-image.
+ */
+export async function imageFor(experiment: Experiment, flag: string | undefined): Promise<string> {
+  const { DEFAULT_SANDBOX_IMAGE, NODE_SANDBOX_IMAGE } = await import('../lib/sandbox/image.js')
+  const image = flag ?? experiment.sandbox_image ?? DEFAULT_SANDBOX_IMAGE
+  if (image.startsWith('-')) throw new ChaosRefusal(`sandbox image ${JSON.stringify(image)} is not an image name. Nothing was run`)
+  if (flag === undefined && image !== DEFAULT_SANDBOX_IMAGE && image !== NODE_SANDBOX_IMAGE) {
+    throw new ChaosRefusal(
+      `the experiment names sandbox image ${image}, and an image decides the sandbox's firewall, so a run uses one the file names only when you name it too: pass --sandbox-image ${image}. Nothing was run`,
+    )
+  }
+  return image
 }
 
 /** Why a run did not start, in one line, or the error itself when it is not a refusal. */
@@ -390,7 +419,11 @@ function refusal(err: unknown): string {
 
 /** The pre-flight summary, warnings as warnings. */
 async function printPreflight(experiment: Experiment, sandboxImage: string | undefined): Promise<void> {
-  for (const line of preflightSummary(experiment, { image: await imageFor(experiment, sandboxImage), gates: await findGates(process.cwd()) }).split('\n')) {
+  const image = await imageFor(experiment, sandboxImage).catch((err: unknown) => {
+    log.error(`Refusing to run: ${refusal(err)}`)
+    process.exit(1)
+  })
+  for (const line of preflightSummary(experiment, { image, gates: await findGates(process.cwd()) }).split('\n')) {
     if (line.startsWith('Warning: ')) log.warn(line.slice('Warning: '.length))
     else console.log(line)
   }
@@ -740,7 +773,8 @@ function startProxy(port: number, env: Record<string, string>, logPath: string):
   // repetition's proxy would try to listen on it too, and stop.
   delete inherited.INTUTIC_SANDBOX_LISTEN
   const child = spawn(resolveProxyBinary(), [], {
-    stdio: ['ignore', out, out],
+    // stdin is how the proxy is asked to stop (stop() below).
+    stdio: ['pipe', out, out],
     // The repetition's sandbox has to reach this proxy, and on Linux the
     // bridge it comes in on is not up yet: nothing is attached to it until
     // that sandbox starts. So this proxy asks the kernel for the address.
@@ -748,9 +782,12 @@ function startProxy(port: number, env: Record<string, string>, logPath: string):
       ...inherited,
       ...sandboxBindEnv(inherited, undefined, undefined, dockerBridgeAddress),
       INTUTIC_STANDALONE: '1',
+      INTUTIC_CHAOS_STOP_ON_STDIN_CLOSE: '1',
       ...env,
     },
   })
+  // A proxy that has exited closes the pipe; writing to it is not an error here.
+  child.stdin?.on('error', () => {})
   fs.closeSync(out)
   const exited = new Promise<string>((resolve) => {
     child.on('error', (err: NodeJS.ErrnoException) =>
@@ -766,8 +803,11 @@ function startProxy(port: number, env: Record<string, string>, logPath: string):
     exited,
     async stop() {
       if (done) return
-      child.kill('SIGTERM')
-      // Longer than the proxy's STOP_RECORDS_WITHIN (10 s): on SIGTERM it waits for its streamed calls, a cut one included, to reach the events file.
+      // Closing stdin asks the proxy to stop once its streamed calls, a cut one included, are in the events file.
+      // That works on Windows, where a signal ends a process at once; SIGTERM also asks a proxy from before this.
+      child.stdin?.end()
+      if (process.platform !== 'win32') child.kill('SIGTERM')
+      // Longer than the proxy's STOP_RECORDS_WITHIN (10 s).
       const timeout = new Promise<'timeout'>((r) => setTimeout(() => r('timeout'), 15_000).unref())
       if ((await Promise.race([exited, timeout])) === 'timeout') child.kill('SIGKILL')
     },

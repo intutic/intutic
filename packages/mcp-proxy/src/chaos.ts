@@ -279,7 +279,13 @@ export class ChaosInjector {
   faultServerLine(
     raw: string,
     pending: ReadonlyMap<string | number, { method: string; toolName?: string; chaos?: ChaosCall }>,
-  ): { line: string; holdMs?: number; toolCall?: { tool: string; argsHash?: string; executed: boolean } } {
+  ): {
+    line: string
+    holdMs?: number
+    toolCall?: { tool: string; argsHash?: string; executed: boolean }
+    /** A truncate, corrupt or schema-drift fault, applied to the line governance has already processed. */
+    rewrite?: (processed: string) => string
+  } {
     let msg: { id?: string | number | null; result?: Record<string, unknown> }
     try {
       msg = JSON.parse(raw) as typeof msg
@@ -298,9 +304,30 @@ export class ChaosInjector {
       if (fault?.kind === 'replace') {
         return { line: JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: fault.result }), holdMs: fault.holdMs, toolCall }
       }
-      if (fault?.kind !== 'rewrite' || !msg.result || !rewriteResult(msg.result, fault)) return { line: raw, toolCall }
-      this.emit({ type: 'fault_injected', faultId: fault.fault.id, call: fault.call, target: tool })
-      return { line: JSON.stringify(msg), toolCall }
+      if (fault?.kind !== 'rewrite') return { line: raw, toolCall }
+      // An injected payload and a schema drift go before the checks: what
+      // they add (the payload, a renamed key) is text the experiment wrote,
+      // which the checks must see, and a drift moves values whole.
+      if (fault.fault.id !== 'tool.truncated_result' && fault.fault.id !== 'tool.corrupt_result') {
+        if (!msg.result || !rewriteResult(msg.result, fault)) return { line: raw, toolCall }
+        this.emit({ type: 'fault_injected', faultId: fault.fault.id, call: fault.call, target: tool })
+        return { line: JSON.stringify(msg), toolCall }
+      }
+      // Truncation and corruption go after redaction and the injection check:
+      // damaged text could slip a secret or an instruction past the patterns
+      // that find them, and these only take away what the checks let through.
+      const rewrite = (processed: string): string => {
+        let out: { result?: Record<string, unknown> & { isError?: unknown } }
+        try {
+          out = JSON.parse(processed) as typeof out
+        } catch {
+          return processed
+        }
+        if (!out.result || out.result.isError === true || !rewriteResult(out.result, fault)) return processed
+        this.emit({ type: 'fault_injected', faultId: fault.fault.id, call: fault.call, target: tool })
+        return JSON.stringify(out)
+      }
+      return { line: raw, toolCall, rewrite }
     }
 
     if (req.method === 'tools/list' && this.toolsetChanges.length > 0) {

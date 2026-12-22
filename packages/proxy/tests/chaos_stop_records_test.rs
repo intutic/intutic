@@ -8,8 +8,8 @@
 //! the rest of the answer. A proxy that
 //! died at the signal left the call out of the run's cost.
 //!
-//! Run on the built binary, because the signal is handled in `main`.
-#![cfg(unix)]
+//! The run asks the proxy to stop by closing its stdin, and on Unix also by
+//! SIGTERM. Run on the built binary, because both are handled in `main`.
 
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -120,10 +120,31 @@ fn free_port() -> u16 {
     probe.local_addr().unwrap().port()
 }
 
+/// How the run asks the proxy to stop.
+#[derive(Clone, Copy, Debug)]
+enum Stop {
+    /// Closing its stdin, which works on every platform.
+    StdinClosed,
+    /// SIGTERM, which a proxy from before the stdin request understands.
+    #[cfg(unix)]
+    Signal,
+}
+
 #[tokio::test]
-async fn a_proxy_told_to_stop_first_records_the_call_a_stream_fault_cut() {
+async fn a_proxy_asked_to_stop_by_closing_stdin_first_records_the_call_a_stream_fault_cut() {
+    stop_after_a_cut(Stop::StdinClosed).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_proxy_told_to_stop_by_signal_first_records_the_call_a_stream_fault_cut() {
+    stop_after_a_cut(Stop::Signal).await;
+}
+
+async fn stop_after_a_cut(how: Stop) {
     let provider = slow_provider().await;
-    let home = std::env::temp_dir().join(format!("intutic-chaos-stop-{}", std::process::id()));
+    let home =
+        std::env::temp_dir().join(format!("intutic-chaos-stop-{how:?}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let events = home.join("events.jsonl");
@@ -148,6 +169,8 @@ async fn a_proxy_told_to_stop_first_records_the_call_a_stream_fault_cut() {
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(plan.to_string()),
         )
         .env("INTUTIC_CHAOS_EVENTS", &events)
+        .env("INTUTIC_CHAOS_STOP_ON_STDIN_CLOSE", "1")
+        .stdin(std::process::Stdio::piped())
         .current_dir(&home)
         .stdout(std::process::Stdio::null())
         .stderr(std::fs::File::create(home.join("err.log")).unwrap())
@@ -199,18 +222,36 @@ async fn a_proxy_told_to_stop_first_records_the_call_a_stream_fault_cut() {
 
     // What `intutic chaos run` does when the agent has finished.
     let told = Instant::now();
-    let stopped = std::process::Command::new("kill")
-        .args(["-TERM", &proxy.id().to_string()])
-        .status()
-        .expect("kill runs");
-    assert!(stopped.success());
-    let exit = tokio::time::timeout(
-        Duration::from_secs(20),
-        tokio::task::spawn_blocking(move || proxy.wait()),
-    )
-    .await;
+    let stdin = proxy.stdin.take().expect("stdin is piped");
+    match how {
+        Stop::StdinClosed => drop(stdin),
+        #[cfg(unix)]
+        Stop::Signal => {
+            // stdin stays open, so only the signal asks.
+            std::mem::forget(stdin);
+            let stopped = std::process::Command::new("kill")
+                .args(["-TERM", &proxy.id().to_string()])
+                .status()
+                .expect("kill runs");
+            assert!(stopped.success());
+        }
+    }
+    // Polled, not waited on: a proxy that never stops is killed, so the test
+    // fails instead of hanging.
+    let mut stopped = false;
+    for _ in 0..200 {
+        if proxy.try_wait().unwrap().is_some() {
+            stopped = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    if !stopped {
+        let _ = proxy.kill();
+        let _ = proxy.wait();
+    }
     assert!(
-        exit.is_ok(),
+        stopped,
         "the proxy stops once the call is on record: {}",
         said()
     );

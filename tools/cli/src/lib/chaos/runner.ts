@@ -22,7 +22,7 @@
  * @module
  */
 
-import { createWriteStream, type WriteStream } from 'node:fs'
+import { constants as fsConstants, createWriteStream, type WriteStream } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import * as path from 'node:path'
@@ -236,13 +236,14 @@ export function chaosEgressEnv(
 
 /**
  * Whether a fault's host is a host name, or `*.` and one: letters, digits and
- * hyphens in dotted labels, the last of them not a number. Anything else (an
- * address, a range, `*`, a comma) is not something to write into an allow
- * list on an experiment file's word.
+ * hyphens in two or more dotted labels, the last of them not a number.
+ * Anything else (an address, a range, `*`, a comma, a whole top-level domain
+ * such as `*.com`, a one-label name such as `localhost`) is not something to
+ * write into an allow list on an experiment file's word.
  */
 function isHostName(host: string): boolean {
   const name = host.replace(/^\*\./, '')
-  return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/i.test(name) && !/(^|\.)(0x[0-9a-f]+|\d+)$/i.test(name)
+  return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i.test(name) && !/(^|\.)(0x[0-9a-f]+|\d+)$/i.test(name)
 }
 
 /** Run an experiment end to end and write its report. */
@@ -448,20 +449,31 @@ async function runRepetition(
   const workspace = path.join(tempDir, 'work')
   const chaosDir = path.join(workspace, CHAOS_DIR)
   const eventsPath = path.join(chaosDir, 'events.jsonl')
+  // Host-only: what the runner writes while the sandbox runs goes here, outside
+  // the mounted worktree, so nothing the agent leaves there can redirect it.
+  const hostOut = path.join(tempDir, 'out')
+  let eventsFile: fs.FileHandle | undefined
   let worktreeAdded = false
   let proxy: ProxyProcess | undefined
   let prepared: PreparedWorkspace | undefined
   let abortCode: StopReason['code'] | undefined
+  let stopWatching = async (): Promise<void> => {}
 
   try {
     await deps.git.worktreeAdd(opts.cwd, workspace)
     worktreeAdded = true
+    await fs.mkdir(hostOut, { mode: 0o700 })
     // World-writable: the sandboxed agent (and the gates inside it) run as an
-    // unprivileged user that must append to the events file.
-    await fs.mkdir(chaosDir, { recursive: true, mode: 0o777 })
+    // unprivileged user that must append to the events file. Not recursive:
+    // a commit that carries this directory (or a link in its place) is refused.
+    await fs.mkdir(chaosDir, { mode: 0o777 }).catch((err: NodeJS.ErrnoException) => {
+      throw err.code === 'EEXIST' ? new Error(`the commit has ${CHAOS_DIR}, which a run makes itself; remove it from the repository`) : err
+    })
     await fs.chmod(chaosDir, 0o777)
-    await fs.writeFile(eventsPath, '', { mode: 0o666 })
-    await fs.chmod(eventsPath, 0o666)
+    // Opened once, before anything runs in the sandbox: the runner reads and
+    // appends through this handle, never through a path the agent can relink.
+    eventsFile = await fs.open(eventsPath, fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_APPEND, 0o666)
+    await eventsFile.chmod(0o666)
     // The gates count calls in files under `<events>.gate-counters/`
     // (chaosGate.ts). Made here for the same reason: a directory the sandbox
     // user creates is its own, and on a Linux host the runner, another uid,
@@ -527,28 +539,33 @@ async function runRepetition(
     }
 
     // ── The agent, watched for abort conditions ──
-    const agentOut = createWriteStream(path.join(chaosDir, 'agent.out'))
+    const agentOut = createWriteStream(path.join(hostOut, 'agent.out'))
     const controller = new AbortController()
     const agentStarted = Date.now()
     const check = async (): Promise<void> => {
       if (report.aborted) return
-      const { events } = parseChaosEvents(await readOr(eventsPath, ''))
+      const { events } = parseChaosEvents(await readHandle(eventsFile!))
       const hit = abortReason(experiment.abort, events, (Date.now() - agentStarted) / 1000)
       if (!hit) return
       const { reason } = hit
       abortCode = hit.code
       report.aborted = reason
-      await fs.appendFile(
-        eventsPath,
+      await eventsFile!.appendFile(
         JSON.stringify({ ts: new Date().toISOString(), runId, component: 'runner', type: 'abort', reason }) + '\n',
       )
       deps.log.warn(`Aborting repetition ${index}: ${reason}`)
       controller.abort()
     }
     let checking: Promise<void> = Promise.resolve()
+    // Runs until the repetition ends: verify has the same keys and proxy, so
+    // the cost ceiling and the time limit hold for it too.
     const timer = setInterval(() => {
       checking = checking.then(check).catch(() => {})
     }, opts.pollMs ?? 1000)
+    stopWatching = async () => {
+      clearInterval(timer)
+      await checking
+    }
     try {
       report.agentExitCode = await deps.runInSandbox({
         command: ['sh', '-c', experiment.agent],
@@ -563,15 +580,13 @@ async function runRepetition(
         signal: controller.signal,
       })
     } finally {
-      clearInterval(timer)
-      await checking
       await closeStream(agentOut)
     }
     // A condition met in the agent's last second counts too.
-    await check()
+    await (checking = checking.then(check))
 
     if (!report.aborted) {
-      const verifyOut = createWriteStream(path.join(chaosDir, 'verify.out'))
+      const verifyOut = createWriteStream(path.join(hostOut, 'verify.out'))
       try {
         report.verifyExitCode = await deps.runInSandbox({
           command: ['sh', '-c', experiment.verify],
@@ -583,20 +598,25 @@ async function runRepetition(
             verifyOut.write(chunk)
             deps.echo(chunk)
           },
+          signal: controller.signal,
         })
       } finally {
         await closeStream(verifyOut)
       }
+      await (checking = checking.then(check))
     }
   } catch (err) {
     report.error = err instanceof Error ? err.message : String(err)
   } finally {
+    await stopWatching()
     if (proxy) await proxy.stop()
     report.durationS = Math.round((Date.now() - started) / 100) / 10
     // Keep what the repetition left behind next to the report: the worktree
     // that holds it is about to go.
     // Without them an upload would carry no evidence, and is refused; say why here.
-    await fs.cp(chaosDir, artifactsDir, { recursive: true }).catch((err) => {
+    // Regular files and directories only: a link the agent left would
+    // otherwise be read through, on the host, as evidence.
+    await keepEvidence(chaosDir, hostOut, artifactsDir).catch((err) => {
       deps.log.warn(`Could not keep repetition ${index}'s events next to the report: ${err instanceof Error ? err.message : String(err)}`)
     })
     if (worktreeAdded && !opts.keep) {
@@ -611,7 +631,8 @@ async function runRepetition(
     }
   }
 
-  const { events, malformed } = parseChaosEvents(await readOr(report.eventsPath, await readOr(eventsPath, '')))
+  const { events, malformed } = parseChaosEvents(await readOr(report.eventsPath, eventsFile ? await readHandle(eventsFile).catch(() => '') : ''))
+  await eventsFile?.close().catch(() => {})
   report.malformedEvents = malformed
   report.costUsd = repetitionCost(events)
   return { report, events, prepared, abortCode }
@@ -696,6 +717,30 @@ async function waitHealthy(proxy: ProxyProcess, port: number, deps: ChaosDeps, t
 /** End a write stream and wait until everything written is on disk. */
 function closeStream(stream: WriteStream): Promise<void> {
   return new Promise((resolve) => stream.end(() => resolve()))
+}
+
+/** All of a file through its handle, from the start whatever the handle's position. */
+async function readHandle(file: fs.FileHandle): Promise<string> {
+  const { size } = await file.stat()
+  const buf = Buffer.alloc(size)
+  let read = 0
+  while (read < size) {
+    const { bytesRead } = await file.read(buf, read, size - read, read)
+    if (bytesRead === 0) break
+    read += bytesRead
+  }
+  return buf.toString('utf-8', 0, read)
+}
+
+/** What a repetition leaves as evidence: the sandbox's events directory, regular files and directories only, and the runner's own output. */
+async function keepEvidence(chaosDir: string, hostOut: string, artifactsDir: string): Promise<void> {
+  const regular = async (src: string): Promise<boolean> => {
+    const st = await fs.lstat(src)
+    return st.isDirectory() || st.isFile()
+  }
+  await fs.mkdir(artifactsDir, { recursive: true })
+  if (await regular(chaosDir).catch(() => false)) await fs.cp(chaosDir, artifactsDir, { recursive: true, filter: regular })
+  await fs.cp(hostOut, artifactsDir, { recursive: true, filter: regular })
 }
 
 async function readOr(file: string, fallback: string): Promise<string> {

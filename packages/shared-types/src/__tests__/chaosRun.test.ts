@@ -319,6 +319,15 @@ describe('ChaosRunCreateSchema', () => {
     expect(accepts(ChaosRunCreateSchema, { ...run, finishedAt: stretch(run.finishedAt, 41) })).toBe(false)
   })
 
+  it('takes only times a run could have had: from 2000 to a day ahead, the start not after the finish', () => {
+    expect(accepts(ChaosRunCreateSchema, { ...run, startedAt: '+275760-09-13T00:00:00.000Z' })).toBe(false)
+    expect(accepts(ChaosRunCreateSchema, { ...run, startedAt: '1970-01-01T00:00:00.000Z' })).toBe(false)
+    const nextWeek = new Date(Date.now() + 7 * 86_400_000).toISOString()
+    expect(accepts(ChaosRunCreateSchema, { ...run, finishedAt: nextWeek })).toBe(false)
+    expect(accepts(ChaosRunCreateSchema, { ...run, startedAt: run.finishedAt, finishedAt: run.startedAt })).toBe(false)
+    expect(accepts(ChaosRunCreateSchema, { ...run, finishedAt: run.startedAt })).toBe(true)
+  })
+
   it('takes an experiment hash of 64 lower-case hex characters and a whole commit hash', () => {
     const withField = (patch: object) => accepts(ChaosRunCreateSchema, { ...run, ...patch })
     expect(withField({ experimentHash: hash.slice(1) })).toBe(false)

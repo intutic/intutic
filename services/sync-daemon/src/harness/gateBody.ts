@@ -375,6 +375,8 @@ import { REFUSAL_DETAIL_PY_SOURCE } from '../lib/refusalDetailPy.js'
  * by, and every argument with object keys sorted), so the
  * `no_duplicate_call` probe can tell a repeated call from a different one.
  * The key alone would not do: it is a file tool's path, whatever is written.
+ * For the same reason a held call is released only by a retry with the same
+ * digest, as the SDK gates hold it.
  * A v24 gate refuses every call of a run whose plan names one of the five,
  * as it refuses any plan it cannot read. Without a chaos plan nothing
  * changes; the `.rules` format is unchanged.
@@ -1079,8 +1081,11 @@ def intutic_chaos_call(tool, decision, rule_id, destructive, policy_hit, key="",
             args_digest = hashlib.sha256((key + chr(0) + whole).encode("utf-8", "surrogatepass")).hexdigest()
         except (ValueError, RecursionError):
             pass  # not JSON, or nested too deep to read: the call goes without a hash
+    # A held call is released by the same call, input and all, as the SDK
+    # gates key it: the key alone would let another write to the same path
+    # count as the held call's retry.
     call = {"tool": tool, "decision": decision, "ruleId": rule_id or None,
-            "destructive": destructive == "1", "policyHit": policy_hit == "1", "key": key,
+            "destructive": destructive == "1", "policyHit": policy_hit == "1", "key": args_digest or key,
             "argsDigest": args_digest}
     fault = chaos_call(plan, events, call, chaos_now())
     if fault is None:
@@ -3558,7 +3563,10 @@ function intuticGateAllowed(toolName, target, command, more, toolInput) {
     return;
   }
   var _key = intuticChaos().plan ? intuticChaosKey(toolName, command, target) : '';
-  var _fault = intuticChaosDecide(toolName, 'allow', null, false, _key, _key ? intuticChaosArgsDigest(_key, toolInput) : '');
+  var _digest = _key ? intuticChaosArgsDigest(_key, toolInput) : '';
+  // A held call is released by the same call, input and all, as the SDK gates
+  // key it: the key alone is a file tool's path whatever is written to it.
+  var _fault = intuticChaosDecide(toolName, 'allow', null, false, _digest || _key, _digest);
   if (!_fault) return;
   // A permission delay never waits here: the call is held, and its identical
   // retry passes, or is denied, once the delay has passed.

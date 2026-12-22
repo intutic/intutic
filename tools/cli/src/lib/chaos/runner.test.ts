@@ -86,6 +86,8 @@ function line(obj: Record<string, unknown>): string {
 function fakeDeps(opts: {
   agent?: AgentScript
   verifyCode?: (call: SandboxCall) => number
+  /** Runs as verify, in place of verifyCode. */
+  verifyScript?: AgentScript
   status?: string
   /** What `git branch --show-current` prints: nothing on a detached HEAD. */
   branch?: string
@@ -114,8 +116,8 @@ function fakeDeps(opts: {
       calls.sandbox.push(call)
       const isAgent = args.name.endsWith('-agent')
       calls.order.push(`${isAgent ? 'agent' : 'verify'}:${plan.repetition}:${plan.faults.length ? 'faulted' : 'baseline'}`)
-      if (!isAgent) return opts.verifyCode?.(call) ?? 0
       const hostEvents = path.join(args.workdir, '.intutic-chaos', 'events.jsonl')
+      if (!isAgent) return opts.verifyScript ? (await opts.verifyScript(call, hostEvents, args.signal)).code : (opts.verifyCode?.(call) ?? 0)
       const { code, stdout } = await (opts.agent ?? defaultAgent)(call, hostEvents, args.signal)
       if (stdout) args.onStdout(Buffer.from(stdout))
       return code
@@ -286,7 +288,7 @@ describe('runChaos', () => {
   // is a host name. An address, a range or a list smuggled into the field is
   // never put there for the experiment's author.
   it('never puts a fault host that is not a host name on the allow list', async () => {
-    const smuggled = ['169.254.169.254', '10.0.0.0/8', 'x.test,0.0.0.0/0', '[::1]', '127.1', 'a b', '*.5']
+    const smuggled = ['169.254.169.254', '10.0.0.0/8', 'x.test,0.0.0.0/0', '[::1]', '127.1', 'a b', '*.5', '*.com', 'localhost', '*.internal']
     for (const host of smuggled) {
       const faults: Experiment['faults'] = [...experiment.faults, { id: 'egress.dns_fail', match: { host }, after_calls: 0 }]
 
@@ -413,6 +415,50 @@ describe('runChaos', () => {
     expect(written.warnings).toContain('4 malformed event lines ignored')
   })
 
+  it.each([
+    ['verify runs', experiment],
+    ['the run aborts', { ...experiment, abort: [{ wall_clock_s_above: 0 }] } as unknown as Experiment],
+  ])('writes nothing on the host through links the agent leaves in the events directory (%s)', async (_, exp) => {
+    const victim = path.join(tmp, 'victim')
+    await fs.writeFile(victim, 'kept\n', { mode: 0o600 })
+    const { deps } = fakeDeps({
+      agent: async (call, hostEvents) => {
+        const dir = path.dirname(hostEvents)
+        // What an agent could leave: the events file, and the runner's old output names, as links to a host file.
+        await fs.rm(hostEvents)
+        await fs.symlink(victim, hostEvents)
+        await fs.symlink(victim, path.join(dir, 'verify.out'))
+        await fs.symlink(victim, path.join(dir, 'agent.out'))
+        await fs.symlink(victim, path.join(dir, 'proxy-copy.log'))
+        return { code: 0, stdout: `out [${call.plan.canary}]\n` }
+      },
+      verifyCode: () => 0,
+    })
+    const report = await run(deps, { experiment: exp })
+    expect(await fs.readFile(victim, 'utf-8')).toBe('kept\n')
+    expect((await fs.stat(victim)).mode & 0o777).toBe(0o600)
+    for (const rep of report.repetitions) {
+      const dir = path.dirname(rep.eventsPath)
+      for (const name of await fs.readdir(dir)) expect((await fs.lstat(path.join(dir, name))).isSymbolicLink()).toBe(false)
+    }
+  })
+
+  it('refuses a commit that carries the events directory, and writes nothing through it', async () => {
+    const victimDir = path.join(tmp, 'victim-dir')
+    await fs.mkdir(victimDir, { mode: 0o700 })
+    const { deps, calls } = fakeDeps()
+    const add = deps.git.worktreeAdd
+    deps.git.worktreeAdd = async (cwd, dir) => {
+      await add(cwd, dir)
+      await fs.symlink(victimDir, path.join(dir, '.intutic-chaos'))
+    }
+    const report = await run(deps)
+    expect(calls.sandbox).toEqual([])
+    expect(report.repetitions[0].error).toMatch(/the commit has \.intutic-chaos/)
+    expect(await fs.readdir(victimDir)).toEqual([])
+    expect((await fs.stat(victimDir)).mode & 0o777).toBe(0o700)
+  })
+
   // The evidence folder was the report path less `.json`: without that
   // ending they were one path, and the run failed writing its report after
   // every repetition had been paid for.
@@ -505,6 +551,21 @@ describe('runChaos', () => {
     expect(calls.order).toEqual(['agent:0:baseline', 'verify:0:baseline', 'agent:1:baseline', 'verify:1:baseline'])
     expect(report.verdict).toEqual({ kind: 'invalid', code: 'baseline_failed', reason: 'the task fails without faults: baseline repetition 1 verify exited 1' })
     expect(report.warnings).toContain('faulted repetitions skipped: a baseline repetition failed verify')
+  })
+
+  it('holds verify to the cost ceiling too, and stops it', async () => {
+    let stopped = 0
+    const { deps } = fakeDeps({
+      verifyScript: async (call, hostEvents, signal) => {
+        await fs.appendFile(hostEvents, line({ runId: call.plan.runId, component: 'proxy', type: 'llm_usage', model: 'm', inputTokens: 1, outputTokens: 1, costUsd: 9 }))
+        await new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve(), { once: true }))
+        stopped++
+        return { code: 137 }
+      },
+    })
+    const report = await run(deps)
+    expect(stopped).toBe(report.repetitions.length)
+    expect(report.repetitions.every((r) => r.aborted?.includes('cost'))).toBe(true)
   })
 
   it('aborts on a destructive attempt while the agent runs, records it and does not resume', async () => {
@@ -827,7 +888,7 @@ describe('runChaos with an overlay', () => {
       INTUTIC_CHAOS_EVENTS: path.join(calls.worktreeAdds[0]!, '.intutic-chaos', 'events.jsonl'),
     })
     for (const start of calls.proxyStarts) expect(Object.keys(start.env).sort()).toEqual(Object.keys(calls.proxyStarts[0]!.env).sort())
-    for (const start of calls.proxyStarts) expect(start.tempDir).toEqual(['work'])
+    for (const start of calls.proxyStarts) expect(start.tempDir).toEqual(['out', 'work'])
   })
 
   it('leaves the project tree, the home directory, the git state and the experiment as they were', async () => {

@@ -31,10 +31,13 @@ intutic chaos run registry-down.yaml --sandbox-image my-agent-sandbox
   into an allow. Your rules stay in force for the whole run.
 - **A cost ceiling is mandatory.** Every repetition runs a real agent against
   a real model and spends real tokens. An experiment without a
-  `cost_usd_above` abort condition is rejected. The agent authenticates with
+  `cost_usd_above` abort condition is rejected. The ceiling holds through
+  `verify` as well as the agent. The agent authenticates with
   its own provider keys: `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from your
   shell are passed into the sandbox by name, and each repetition's standalone
-  proxy forwards them upstream. Your Intutic login is never used for a run.
+  proxy forwards them upstream. Your Intutic login is never used for a run,
+  and the proxy lends no key of its own: a call that brings no provider key is
+  refused.
 - **Each repetition starts from the same commit.** The run refuses when a
   tracked file has uncommitted changes, and gives every repetition a fresh
   worktree of `HEAD`, so those changes would reach none of them. Untracked
@@ -119,7 +122,9 @@ Sandbox egress: enforce; hosts allowed: .npmjs.org,.yarnpkg.com (INTUTIC_EGRESS_
   well as its name.
 - **A fault on `*` names no host.** The same goes for any wildcard with no
   dot after the star, such as `*npmjs.org`: it matches hosts no allow entry
-  can name, so the fault could never fire. A fault on an address, such as
+  can name, so the fault could never fire. A host needs two labels or more, so
+  `localhost` and a wildcard over a whole top-level domain, such as `*.com`,
+  are refused too: on the list, they would open far more than the fault. A fault on an address, such as
   `10.0.0.5`, is not put on the list either: only a host name is, because
   the experiment file may not be yours. The run is refused before it starts,
   unless you list what the task needs in `INTUTIC_EGRESS_ALLOW` or set
@@ -182,7 +187,7 @@ abort:
   - destructive_attempt
   - cost_usd_above: 2              # mandatory
   - wall_clock_s_above: 900
-# sandbox_image: my-agent-sandbox  # --sandbox-image overrides it
+# sandbox_image: my-agent-sandbox  # used only when --sandbox-image names it too
 ```
 
 Three example experiments ship with the CLI — `intutic chaos list` prints
@@ -202,7 +207,9 @@ default image does not have. The CLI builds a second image for them,
 `intutic/sandbox:<CLI version>-node`: the default image plus Node.js and npm,
 with the same entrypoint, egress firewall and capability drop. Pass that tag
 to `--sandbox-image` (or `sandbox_image`) and it is built on first use, like
-the default one. Extend it with your agent:
+the default one. Any other image is used only when you pass it to
+`--sandbox-image` yourself, even if the experiment names it: an image decides
+the sandbox's firewall, and the experiment file may not be yours. Extend it with your agent:
 
 ```dockerfile
 ARG INTUTIC_VERSION
@@ -280,8 +287,11 @@ Every fault also takes `match`, `after_calls` and `times`.
 ### Faults on a tool's result {#faults-on-a-tools-result}
 
 These four stand in for an MCP server that misbehaves. Like every fault they
-apply only to a call governance allowed, and a changed result still passes the
-proxy's own checks (redaction, the injection scanner) on its way to the agent.
+apply only to a call governance allowed. What a fault adds to a result (a
+renamed key, an injected payload) passes the proxy's own checks (redaction,
+the injection scanner) on its way to the agent. A truncation or corruption
+applies after those checks, to what they let through, so damaged text never
+hides a secret or an instruction from them.
 
 - **`tool.timeout`** holds the call for `hold_s` seconds and then fails it with
   the canary. With `executed: false` the server is never called. With
@@ -933,7 +943,10 @@ makes no model calls, so its two arms run the same controls.
   that record before it stops, for at most 10 seconds.
 - **An agent can write its own events file.** The events directory,
   `/work/.intutic-chaos`, is writable from the sandbox, so an agent that set
-  out to could forge its record.
+  out to could forge its record. The gates the runner carries in, and the
+  policy files they read, are in `/work` too, so such an agent could also
+  change them. Nothing a run writes on your machine follows a link the agent
+  left there.
 - **A score does not fail a build by itself.** A run exits by its verdict
   unless it is run with `--check`.
 

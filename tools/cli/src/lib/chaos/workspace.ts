@@ -90,21 +90,23 @@ export async function prepareWorkspace(opts: PrepareOptions): Promise<PreparedWo
 
   // 1. The generated gates, where the commit does not carry them.
   for (const rel of await filesUnder(hostRoot, GATE_DIR)) {
-    if (await copyIfAbsent(path.join(hostRoot, rel), path.join(workspace, rel))) out.copied.push(rel)
+    if (await copyIfAbsent(path.join(hostRoot, rel), workspace, rel)) out.copied.push(rel)
   }
   // 2. Hook settings the commit does not carry (settings.local.json is
   //    normally ignored).
   for (const rel of HARNESS_SETTINGS) {
-    if (await copyIfAbsent(path.join(hostRoot, rel), path.join(workspace, rel))) out.copied.push(rel)
+    if (await copyIfAbsent(path.join(hostRoot, rel), workspace, rel)) out.copied.push(rel)
     if (await isFile(path.join(workspace, rel))) out.settings.push(rel)
   }
 
   // 3. Host paths to sandbox paths, in the worktree's copies only.
+  await refuseLinks(workspace, GATE_DIR)
   const gateFiles = await filesUnder(workspace, GATE_DIR)
   out.gates = gateFiles.length
   const targets = [...out.settings, ...gateFiles]
   const pattern = hostRootPattern(await hostRoots(hostRoot, targets.map((rel) => path.join(workspace, rel))))
   for (const rel of targets) {
+    await refuseLinks(workspace, rel)
     if (await rewriteFile(path.join(workspace, rel), pattern)) out.rewritten.push(rel)
   }
 
@@ -113,12 +115,14 @@ export async function prepareWorkspace(opts: PrepareOptions): Promise<PreparedWo
   //    not that user) owns it and can remove it afterwards.
   if (out.gates > 0) {
     const events = path.join(workspace, GATE_EVENTS_DIR)
+    await refuseLinks(workspace, GATE_EVENTS_DIR)
     await fs.mkdir(events, { recursive: true })
     await fs.chmod(events, 0o777)
   }
 
   // 5. What the gates read from the host's home.
   const policyDir = path.join(workspace, opts.policyDir)
+  await refuseLinks(workspace, opts.policyDir)
   const sandboxPolicyDir = `${SANDBOX_ROOT}/${opts.policyDir.split(path.sep).join('/')}`
   if (opts.snapshotRules && (await isFile(opts.snapshotRules))) {
     await fs.mkdir(policyDir, { recursive: true })
@@ -288,12 +292,31 @@ async function rewriteFile(file: string, pattern: RegExp): Promise<boolean> {
   return true
 }
 
-/** Copy `from` to `to` unless `to` exists or `from` does not; true when copied. */
-async function copyIfAbsent(from: string, to: string): Promise<boolean> {
+/** Copy `from` to `rel` in the worktree unless it exists there or `from` does not; true when copied. */
+async function copyIfAbsent(from: string, workspace: string, rel: string): Promise<boolean> {
+  const to = path.join(workspace, rel)
   if (!(await isFile(from)) || (await exists(to))) return false
+  await refuseLinks(workspace, path.dirname(rel))
   await fs.mkdir(path.dirname(to), { recursive: true })
-  await fs.copyFile(from, to)
+  await fs.copyFile(from, to, fs.constants.COPYFILE_EXCL)
   return true
+}
+
+/**
+ * Throws when `rel`, or a directory on the way to it, is a symbolic link in
+ * the worktree. The runner writes there on the host before the agent starts,
+ * and a link the commit carries would take that write out of the worktree.
+ */
+async function refuseLinks(workspace: string, rel: string): Promise<void> {
+  let at = workspace
+  for (const part of rel.split(/[\\/]/).filter((p) => p && p !== '.')) {
+    at = path.join(at, part)
+    const st = await fs.lstat(at).catch(() => undefined)
+    if (!st) return
+    if (st.isSymbolicLink()) {
+      throw new Error(`${path.relative(workspace, at)} in the commit is a symbolic link, and a run writes there without following links; replace it with the file or directory`)
+    }
+  }
 }
 
 /** Regular files under `root/dir`, relative to `root`, with `/` separators. */
