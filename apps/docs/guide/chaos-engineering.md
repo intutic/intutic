@@ -925,11 +925,12 @@ makes no model calls, so its two arms run the same controls.
 - **The four `tool.*` result faults are the MCP proxy's.** A built-in tool
   that a harness runs itself has no result the MCP proxy sees, so these faults
   do not apply to it.
-- **Stopping a repetition can take up to 30 seconds after a cut stream.**
-  When a fault cuts the agent's stream, the proxy keeps reading the
-  provider's response so it can record the call's cost. When the repetition
-  ends first, the proxy finishes those reads before it stops, for at most 30
-  seconds. A call the provider has not finished by then is not counted.
+- **A cut call costs what was read before the cut.** When a fault cuts the
+  agent's stream, the proxy hangs up on the provider, as it does for any
+  client that leaves, and records the call from what it had read, with the
+  output counted from the text. The provider may bill a few more tokens, the
+  ones it generated before it saw the hang-up. A repetition's proxy waits for
+  that record before it stops, for at most 10 seconds.
 - **An agent can write its own events file.** The events directory,
   `/work/.intutic-chaos`, is writable from the sandbox, so an agent that set
   out to could forge its record.
