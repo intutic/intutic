@@ -1127,7 +1127,7 @@ for (const g of GATES) {
         where('sop.rmalt', 'Run', '"(?:command|Command)":"rm'),
         where('sop.private', 'Repo', '\\b(?:PRIVATE|INTERNAL)\\b'),
         where('sop.lower', 'Repo2', '\\bprivate\\b'),
-        where('sop.password', 'Login', 'Password'),
+        where('sop.hostname', 'Login', 'Hostname'),
         where('sop.three', 'Exec', '"(?:command|Command|COMMAND)":"rm -rf|"(?:timeout|Timeout|TIMEOUT)":0'),
         where('sop.drop', 'Sql', '(?:DROP TABLE|drop table|Drop Table)'),
       ])
@@ -1147,7 +1147,7 @@ for (const g of GATES) {
         // A bare word is text, never a key name, in either direction.
         ['Repo', { name: 'demo', private: false }, false],
         ['Repo2', { name: 'demo', Private: true }, false],
-        ['Login', { user: 'u', password: 'x' }, false],
+        ['Login', { user: 'u', hostname: 'x' }, false],
         // Spellings the pattern lists already, or none, read nothing new; no
         // count of readings refuses a call.
         ['Exec', { command: 'ls', timeout: 5 }, false],
