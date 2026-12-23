@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-23
+
 ### Added
 
 - **Five faults for `intutic chaos run`.** `tool.timeout` (a tool call hangs, then fails; with `executed: true` it runs first and the agent is told it failed), `tool.truncated_result`, `tool.corrupt_result` and `tool.schema_drift` (a tool's result arrives cut short, with characters replaced, or with fields renamed or missing), all injected by the MCP proxy, and `llm.stream_stall` (a streamed model response pauses part-way, then continues or ends with an error), injected by the proxy. An experiment that uses none of them produces the plan it produced before.
@@ -46,6 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **What the agent sends an MCP server besides a tool call's arguments is checked for secrets.** Resource URIs, prompt arguments, completion values, notifications, and the agent's answers to a server's own requests go through the same credential and PII patterns as a tool call. A request that matches is refused with `DLP`; an answer or a notification is redacted. A 40-character hex string, such as a full git commit id, is one of the patterns, as it already is in a tool call.
 - **A tool call the proxy cannot read is withheld.** Where a response-gate policy is in force, a call whose arguments nest more than 128 levels deep or do not parse is withheld as `RESPONSE_UNPARSEABLE` (`response_gate.fail_closed`). A request body that looks like JSON and does not parse gets a `400` (`invalid_body`) that says why.
 - **The AgentCore Gateway interceptor checks what a client sends a target besides a tool call's arguments.** Requests, answers and notifications are now sent to the control plane's gateway check with a new `message` field, and a body that is not one JSON-RPC message is refused. Update the control plane first: an older one does not know the field, checks such a message as a tool call, and sends back no redacted copy.
+
+- **Dependencies with known advisories are updated.** The builds carry `cross-spawn` 7.1.2, `hono` 4.13.28 and `ws` 8.23.4, each past the advisories published for it by 22 December 2026.
 
 ### Fixed
 
