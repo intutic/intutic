@@ -214,7 +214,7 @@ class TestPhraseRules:
     def test_stays_linear_on_crafted_input(self, s, unit, times):
         from linear_time import assert_linear_time
 
-        commands = {1: unit * (times // 4), 4: unit * times}
+        commands = {1: unit * (times // 16), 16: unit * times}
         assert_linear_time(repr(unit), lambda scale: snap.evaluate("shell", "", commands[scale], s))
 
 

@@ -106,23 +106,23 @@ const jsActions = new Function(`${emitJsActionClassifier()}\nreturn intuticActio
 const tokens = (s: string) => s.trim().split(/\s+/).filter(Boolean).join(' ')
 
 const ALL = [...HELD.map(([c]) => c), ...NOT_HELD]
-/** Each adversarial vector at a quarter of its size and at its size: the linear-time check's n and 4n. */
+/** Each adversarial vector at a sixteenth of its size and at its size: the linear-time check's n and 16n. */
 const ADVERSARIAL = VECTORS.adversarial.map(([unit, times]) => {
-  const base = Math.ceil(times / 4)
-  return { 1: unit.repeat(base), 4: unit.repeat(base * 4) }
+  const base = Math.ceil(times / 16)
+  return { 1: unit.repeat(base), 16: unit.repeat(base * 16) }
 })
 let python: Map<string, string>
-let pythonAdversarialMs: Array<{ 1: number; 4: number }>
+let pythonAdversarialMs: Array<{ 1: number; 16: number }>
 let pythonWrite: string
 
 beforeAll(async () => {
   const out = await pythonActions([
     ...ALL.map((c) => ['Bash', c] as const),
-    ...ADVERSARIAL.flatMap((c) => [['Bash', c[1]] as const, ['Bash', c[4]] as const]),
+    ...ADVERSARIAL.flatMap((c) => [['Bash', c[1]] as const, ['Bash', c[16]] as const]),
     ['Write', 'git push'] as const,
   ])
   python = new Map(ALL.map((c, i) => [c, out[i]![0]]))
-  pythonAdversarialMs = ADVERSARIAL.map((_, i) => ({ 1: out[ALL.length + 2 * i]![1], 4: out[ALL.length + 2 * i + 1]![1] }))
+  pythonAdversarialMs = ADVERSARIAL.map((_, i) => ({ 1: out[ALL.length + 2 * i]![1], 16: out[ALL.length + 2 * i + 1]![1] }))
   pythonWrite = out[out.length - 1]![0]
 })
 
@@ -147,7 +147,7 @@ describe('the hold classifier', () => {
     'classifies %j repeated up to %i times in linear time in both dialects',
     (unit, _times, i) => {
       expectLinearTime(`JS gate, ${JSON.stringify(unit)}`, (scale) => jsActions('Bash', ADVERSARIAL[i]![scale]))
-      expectLinearTimes(`bash gate (Python), ${JSON.stringify(unit)}`, pythonAdversarialMs[i]![1], pythonAdversarialMs[i]![4])
+      expectLinearTimes(`bash gate (Python), ${JSON.stringify(unit)}`, pythonAdversarialMs[i]![1], pythonAdversarialMs[i]![16])
     },
   )
 

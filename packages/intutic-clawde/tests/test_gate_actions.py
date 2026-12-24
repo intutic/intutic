@@ -118,8 +118,8 @@ def test_adversarial_input_classifies_in_linear_time(unit, times):
     # talked into writing. The phrase matcher must stay linear on these.
     from linear_time import assert_linear_time
 
-    base = -(-times // 4)
-    commands = {1: unit * base, 4: unit * (base * 4)}
+    base = -(-times // 16)
+    commands = {1: unit * base, 16: unit * (base * 16)}
     assert_linear_time(repr(unit), lambda scale: actions.classify("bash", {"command": commands[scale]}))
 
 

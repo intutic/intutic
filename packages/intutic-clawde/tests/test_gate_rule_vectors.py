@@ -29,9 +29,9 @@ VECTORS = json.loads((FIXTURES / "gate-rule-vectors.json").read_text(encoding="u
 READABLE = [v for v in VECTORS["rules"] if v["subject"] != "content" and not v["argPattern"]]
 
 
-def build_text(c: dict, scale: int = 4) -> str:
-    """The adversarial text, length characters at most; a quarter of that at scale 1."""
-    length = c["length"] // 4 * scale
+def build_text(c: dict, scale: int = 16) -> str:
+    """The adversarial text, length characters at most; a sixteenth of that at scale 1."""
+    length = c["length"] // 16 * scale
     n = (length - len(c["prefix"]) - len(c["suffix"])) // len(c["unit"])
     return c["prefix"] + c["unit"] * n + c["suffix"]
 
@@ -57,8 +57,8 @@ def test_rule_decides_its_vectors(tmp_path, v):
     for k, call in enumerate(v["benign"]):
         assert not decide(tmp_path, v, call), f"{v['id']} benign[{k}]"
     for c in v["adversarial"]:
-        calls = {scale: {"tool": c["tool"], "input": {**c["input"], c["fill"]: build_text(c, scale)}} for scale in (1, 4)}
-        assert decide(tmp_path, v, calls[4]) == c["held"], f"{v['id']} adversarial {c['name']!r}"
+        calls = {scale: {"tool": c["tool"], "input": {**c["input"], c["fill"]: build_text(c, scale)}} for scale in (1, 16)}
+        assert decide(tmp_path, v, calls[16]) == c["held"], f"{v['id']} adversarial {c['name']!r}"
         assert_linear_time(f"{v['id']} adversarial {c['name']!r}", lambda scale: decide(tmp_path, v, calls[scale]))
 
 

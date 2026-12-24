@@ -67,7 +67,7 @@ describe('db_write, whatever separates the keywords', () => {
   // engine; here a backtracking one took seconds on text an agent can be talked
   // into writing. The phrase matcher must stay linear on every one of these.
   it.each(vectors.adversarial)('classifies %j repeated up to %i times in linear time', (unit, times) => {
-    const commands = { 1: unit.repeat(Math.ceil(times / 4)), 4: unit.repeat(Math.ceil(times / 4) * 4) }
+    const commands = { 1: unit.repeat(Math.ceil(times / 16)), 16: unit.repeat(Math.ceil(times / 16) * 16) }
     expectLinearTime(JSON.stringify(unit), (scale) => classify('bash', { command: commands[scale] }))
   })
 

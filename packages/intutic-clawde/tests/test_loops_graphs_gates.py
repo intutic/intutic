@@ -94,7 +94,7 @@ def test_unmet_reasons_are_byte_identical():
 
 @pytest.mark.parametrize("name,field,unit,times", TO["adversarial"], ids=lambda v: v if isinstance(v, str) else None)
 def test_outcome_in_linear_time(name, field, unit, times):
-    outputs = {1: unit * -(-times // 4), 4: unit * (-(-times // 4) * 4)}
+    outputs = {1: unit * -(-times // 16), 16: unit * (-(-times // 16) * 16)}
 
     def run(scale):
         test_outcome.decide_test_outcome({"output": outputs[scale]})
@@ -267,7 +267,7 @@ def test_lane_classify(command, tokens):
 
 def test_classifying_a_remove_outside_the_tree_is_linear():
     unit = "rm -rf a "
-    words = {1: unit * 5000, 4: unit * 20000}
+    words = {1: unit * 1250, 16: unit * 20000}
     assert_linear_time("remove words", lambda s: actions.classify("bash", {"command": words[s]}))
 
 

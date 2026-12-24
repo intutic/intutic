@@ -179,15 +179,15 @@ function buildVectors(): { rules: VectorRule[] } & Record<string, unknown> {
 
 /**
  * The adversarial text: what every reader builds from the recipe, `length`
- * characters at most. At scale 1 a quarter of that: the linear-time check
+ * characters at most. At scale 1 a sixteenth of that: the linear-time check
  * compares the two.
  */
-function buildText(c: Adversarial, scale: 1 | 4 = 4): string {
-  const length = (c.length / 4) * scale
+function buildText(c: Adversarial, scale: 1 | 16 = 16): string {
+  const length = (c.length / 16) * scale
   return c.prefix + c.unit.repeat(Math.floor((length - c.prefix.length - c.suffix.length) / c.unit.length)) + c.suffix
 }
 
-function materialise(c: Adversarial, scale: 1 | 4 = 4): Call {
+function materialise(c: Adversarial, scale: 1 | 16 = 16): Call {
   return { tool: c.tool, input: { ...c.input, [c.fill]: buildText(c, scale) } }
 }
 
