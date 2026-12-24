@@ -164,11 +164,13 @@ commit by its full id is refused, and one in a sampling answer is redacted.
 These checks use the workspace's PII detector actions as the last policy
 delivered them; before the first policy load, or when the actions cannot be
 read, they use this machine's own, as redaction does, where a tool call is
-refused under fail-closed. A message too deep to scan follows the tool-call
-rule: under fail-open it is sent as it came; under fail-closed a request is
-refused and an answer replaced by an error, both with `GOVERNANCE_UNAVAILABLE`
-(rule `mcpProxyFailBehavior`), and a notification is not sent. A line from the
-agent whose envelope JSON-RPC does not allow (no `"jsonrpc": "2.0"`, a
+refused under fail-closed. A tool call whose arguments are nested too deep to
+scan is refused in either mode (`GOVERNANCE_UNAVAILABLE`, rule `toolInput`).
+Any other message too deep to scan follows the fail setting: under fail-open it
+is sent as it came; under fail-closed a request is refused and an answer
+replaced by an error, both with `GOVERNANCE_UNAVAILABLE` (rule
+`mcpProxyFailBehavior`), and a notification is not sent. A line from the agent
+whose envelope JSON-RPC does not allow (no `"jsonrpc": "2.0"`, a
 `method` that is not a string, an `id` that is not a string, a number or null)
 is not sent, as from the server.
 

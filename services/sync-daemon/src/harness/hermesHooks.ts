@@ -27,11 +27,18 @@ import { HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { emitShellGate, SHELL_EXTRACT, emitShellFailClosed } from './gateBody.js'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
 import { hookHostFallback } from '../lib/hookHost.js'
+import { execGate, gitBash } from '../lib/gateBash.js'
 
 const log = createLogger('sync-hermes-hooks')
 
+/** Hermes's own folder: `~/.hermes`, or `%LOCALAPPDATA%\\hermes` on Windows. */
+export function hermesHome(): string {
+  if (process.platform !== 'win32') return path.join(os.homedir(), '.hermes')
+  return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'hermes')
+}
+
 /** Path to the Hermes global config file. */
-const HERMES_CONFIG = path.join(os.homedir(), '.hermes', 'config.yaml')
+const HERMES_CONFIG = path.join(hermesHome(), 'config.yaml')
 
 /** Governance-sensitive paths that the hook gate protects. */
 // ─── Bash hook script template ────────────────────────────────────────────────
@@ -120,10 +127,14 @@ exit 0
  * when the gate times out, crashes or prints something it cannot read, where
  * its default runs it; \`timeout\` replaces Hermes's 60 s default, and the
  * gate refuses at its own deadline inside it. Hermes splits \`command\` with
- * shlex, so a path with a space or a quote in it is quoted.
+ * shlex, so a path with a space or a quote in it is quoted. On Windows it
+ * undoes one pair of quotes and no escape, and starts a \`.sh\` with Git's bash,
+ * which cannot open a path with an apostrophe in it unless it is quoted again.
  */
 export function hermesHookEntry(hookScriptPath: string): Record<string, unknown> {
-  const command = /[\s'"\\]/.test(hookScriptPath) ? `'${hookScriptPath.replace(/'/g, `'"'"'`)}'` : hookScriptPath
+  const command = process.platform === 'win32'
+    ? hookScriptPath.includes("'") ? `"${gitBash()}" -c "${execGate(hookScriptPath)}"` : `"${hookScriptPath}"`
+    : /[\s'"\\]/.test(hookScriptPath) ? `'${hookScriptPath.replace(/'/g, `'"'"'`)}'` : hookScriptPath
   return { command, timeout: HOOK_TIMEOUT_SECONDS, fail_closed: true }
 }
 
@@ -153,7 +164,7 @@ export function mergeHermesYaml(existing: string, hookScriptPath: string): strin
   if (isSeq(list)) {
     list.items = list.items.filter((item) => {
       const command = isMap(item) ? item.get('command') : undefined
-      return !(typeof command === 'string' && /hermes-check\.sh'?$/.test(command))
+      return !(typeof command === 'string' && /hermes-check\.sh['"]*$/.test(command))
     })
     list.items.push(entry)
   } else {
@@ -230,7 +241,7 @@ export async function writeHermesHooks(
   const globalHookDir = path.join(os.homedir(), '.intutic', 'hooks')
   const hookEventsDir = path.join(workspaceRoot, '.intutic', 'events')
   const envDir = path.join(workspaceRoot, '.intutic', 'env')
-  const hermesDir = path.join(os.homedir(), '.hermes')
+  const hermesDir = hermesHome()
   const skillsDir = path.join(hermesDir, 'skills', 'intutic-governance')
   const skillPath = path.join(skillsDir, 'SKILL.md')
 
@@ -276,7 +287,7 @@ export async function writeHermesHooks(
   const envSnippet = [
     `# Intutic Hermes governance env`,
     `INTUTIC_HERMES_HOOK=~/.intutic/hooks/hermes-check.sh`,
-    `INTUTIC_HERMES_CONFIG=~/.hermes/config.yaml`,
+    `INTUTIC_HERMES_CONFIG=${HERMES_CONFIG.replace(os.homedir(), '~')}`,
   ].join('\n') + '\n'
 
   const envFilePath = path.join(envDir, 'hermes.env')

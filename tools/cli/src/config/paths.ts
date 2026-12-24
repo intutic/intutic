@@ -1,13 +1,10 @@
 /**
- * Cross-platform path resolution for Intutic CLI config.
- *
- * - macOS/Linux: ~/.intutic/
- * - Windows: %APPDATA%\intutic\
+ * Path resolution for Intutic CLI config: `~/.intutic/` on every platform.
  *
  * @module
  */
 
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { CLOUD_RELEASED, HOSTED_CONTROL_PLANE_URL, NO_CONTROL_PLANE_MESSAGE } from '@intutic/shared-types'
@@ -16,31 +13,39 @@ import { CLOUD_RELEASED, HOSTED_CONTROL_PLANE_URL, NO_CONTROL_PLANE_MESSAGE } fr
  * Returns the Intutic config directory path for a given home directory.
  *
  * Split out from {@link getIntuticDir} so an elevated (`sudo`) process can
- * resolve the REAL invoking user's config dir — via
- * `elevation.ts`'s `invokingUserHome()` — without a second, drifting copy of
- * this platform logic. `os.homedir()` under `sudo` resolves to root's home,
+ * resolve the REAL invoking user's config dir, via `elevation.ts`'s
+ * `invokingUserHome()`. `os.homedir()` under `sudo` resolves to root's home,
  * not the real user's, which is exactly the bug the deleted
  * `enterprise-install.ts` had (it read `~/.intutic/ca.crt` under `sudo` and
  * always got ENOENT).
  */
 export function getIntuticDirFor(home: string): string {
-  if (process.platform === 'win32') {
-    const appData = process.env.APPDATA
-    if (appData) return join(appData, 'intutic')
-    // Fallback for Windows if APPDATA is not set
-    return join(home, 'AppData', 'Roaming', 'intutic')
-  }
-  // macOS and Linux
   return join(home, '.intutic')
 }
 
-/**
- * Returns the Intutic config directory path.
- * - macOS/Linux: ~/.intutic/
- * - Windows: %APPDATA%\intutic\
- */
+/** Returns the Intutic config directory path, `~/.intutic/`. */
 export function getIntuticDir(): string {
   return getIntuticDirFor(homedir())
+}
+
+/**
+ * Up to 3.3.0 the CLI and the proxy kept their files in `%APPDATA%\intutic` on
+ * Windows, where the gates, the sync daemon and the SDKs never looked. Moves
+ * what is there to `~/.intutic`, leaving anything that already has a newer
+ * namesake. The proxy does the same (`move_from_appdata` in
+ * `packages/proxy/src/paths.rs`), as it also runs without the CLI.
+ */
+export function moveFromAppData(): void {
+  if (process.platform !== 'win32' || !process.env.APPDATA) return
+  const from = join(process.env.APPDATA, 'intutic')
+  const to = getIntuticDir()
+  try {
+    const names = readdirSync(from)
+    mkdirSync(to, { recursive: true })
+    for (const name of names) if (!existsSync(join(to, name))) renameSync(join(from, name), join(to, name))
+  } catch {
+    // Nothing there (the usual case), or a file in use: it stays where it is.
+  }
 }
 
 /** Path to credentials file (~/.intutic/credentials.json). */
@@ -58,14 +63,8 @@ export function getConfigPath(): string {
  * (`~/.intutic/logs/traces-YYYY-MM-DD.jsonl`) — see
  * `packages/proxy/src/local_spend.rs`'s `log_offline_trace`.
  *
- * On Windows, the proxy's `intutic_dir()` (`packages/proxy/src/paths.rs`)
- * and this file's `getIntuticDirFor` both resolve to `%APPDATA%\intutic` —
- * reconciled (they used to disagree: the proxy fell through to
- * `%USERPROFILE%\.intutic`, silently splitting trace logs, the local spend
- * ledger, the CA cert `caTrust.ts` installs, the egress policy snapshot, and
- * bandit state across two directories nothing else on either side could see
- * into). Keep the two definitions in sync — neither imports the other, so
- * nothing but code review catches drift between them again.
+ * The proxy's `intutic_dir()` (`packages/proxy/src/paths.rs`) names the same
+ * directory. Neither imports the other: change both together.
  */
 export function getTracesLogDir(): string {
   return join(getIntuticDir(), 'logs')

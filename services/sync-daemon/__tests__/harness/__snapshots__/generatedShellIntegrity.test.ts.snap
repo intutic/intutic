@@ -91,6 +91,9 @@ if [ "\${#_intutic_two}" != 1 ]; then
 fi
 # The BSD grep macOS ships reads options from GREP_OPTIONS.
 unset GREP_OPTIONS
+# Git for Windows' bash blocks for good on a here-string of about 64 KiB, which
+# it writes to a pipe that holds no more. Up to level 50 bash uses a file.
+case "$OSTYPE" in msys*|cygwin*) BASH_COMPAT=50 ;; esac
 
 # ── Internal deadline ────────────────────────────────────────────────────────
 # Most harnesses run a call whose hook outlives their timeout as if the hook had
@@ -110,7 +113,14 @@ intutic_deadline() {
 }
 trap intutic_deadline USR1
 INTUTIC_GATE_PID=$$
-INTUTIC_WATCHDOG_PID="$( { ( sleep 9; pkill -P "$INTUTIC_GATE_PID" 2>/dev/null; kill -USR1 "$INTUTIC_GATE_PID" 2>/dev/null ) </dev/null >/dev/null 2>&1 & } ; echo $! )"
+# Git for Windows has ps and no pkill.
+intutic_stop_children() {
+  pkill -P "$INTUTIC_GATE_PID" 2>/dev/null && return 0
+  ps -ef 2>/dev/null | while read -r _ _pid _ppid _; do
+    [ "$_ppid" != "$INTUTIC_GATE_PID" ] || kill "$_pid" 2>/dev/null
+  done
+}
+INTUTIC_WATCHDOG_PID="$( { ( sleep 9; intutic_stop_children; kill -USR1 "$INTUTIC_GATE_PID" 2>/dev/null ) </dev/null >/dev/null 2>&1 & } ; echo $! )"
 
 INPUT="$(cat)"
 
@@ -128,6 +138,10 @@ if [ -z "$INTUTIC_PYTHON3" ] || [ ! -x "$INTUTIC_PYTHON3" ]; then
   echo "[Intutic Governance] Install python3, or unset the Intutic hooks to run ungoverned." >&2
   exit 2
 fi
+# Windows' own Python reads and writes text in the machine's code page, and -I
+# ignores PYTHONUTF8. Only its path has a backslash.
+INTUTIC_PY_UTF8=
+case "$INTUTIC_PYTHON3" in *\\\\*) INTUTIC_PY_UTF8=-Xutf8 ;; esac
 
 # The phrase matcher and the hold classifier (GATE_PY_LIB in gateBody.ts),
 # for the extractor below and for phrase-subject rules. A quoted heredoc, so
@@ -1582,16 +1596,46 @@ def _normalise_path(p):
     return "/" + "/".join(parts)
 
 
+def _windows_path(p):
+    """A Windows path as its volume and the POSIX path on it, or None for one that names no single place."""
+    s = p.replace("\\\\", "/")
+    drive = _ascii_lower(s[:1])
+    if "a" <= drive <= "z" and s[1:3] == ":/":
+        return drive + ":", s[2:]
+    parts = s.split("/")
+    if s[:2] != "//" or len(parts) < 4 or parts[2] in ("", "?", ".") or parts[3] == "":
+        return None
+    return _ascii_lower("/".join(parts[:4])), "/" + "/".join(parts[4:])
+
+
 def scope_relative_path(target, cwd, root):
     """target relative to the workspace root, or None when outside it, under ~, or unresolvable."""
-    if target == "" or target[:1] == "~" or cwd[:1] != "/" or root[:1] != "/":
+    if target == "" or target[:1] == "~":
         return None
+    win = _windows_path(root)
+    if win is not None:
+        at = _windows_path(cwd)
+        named = _windows_path(target)
+        slashed = target.replace("\\\\", "/")
+        if at is None or (at if named is None else named)[0] != win[0]:
+            return None
+        if named is None and (":" in slashed or slashed[:2] == "//"):
+            return None
+        if any(seg not in ("", ".", "..") and seg.strip(". ") == "" for seg in slashed.split("/")):
+            return None
+        target, cwd, root = slashed if named is None else named[1], at[1], win[1]
+    if cwd[:1] != "/" or root[:1] != "/":
+        return None
+
+    def same(a, b):
+        return a == b or (win is not None and _ascii_lower(a) == _ascii_lower(b))
+
     absolute = _normalise_path(target if target[:1] == "/" else cwd + "/" + target)
     base = _normalise_path(root)
-    if absolute == base:
+    if same(absolute, base):
         return ""
     head = "/" if base == "/" else base + "/"
-    return absolute[len(head):] if absolute[:len(head)] == head else None
+    return absolute[len(head):] if same(absolute[:len(head)], head) else None
 
 
 def is_plan_exempt_tool(tool):
@@ -2988,7 +3032,7 @@ def intutic_decide_check(harness, tool, budget_ms, session_id, enforce, tool_inp
 INTUTIC_PY_LIB_END
 export INTUTIC_PY_LIB
 
-INTUTIC_FIELDS="$(printf '%s' "$INPUT" | "$INTUTIC_PYTHON3" -I -S -c '
+INTUTIC_FIELDS="$(printf '%s' "$INPUT" | "$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c '
 import os, sys, json
 def clean(v):
     return " ".join(str(v).split()) if isinstance(v, str) else ""
@@ -3182,7 +3226,7 @@ log_event() {
 # payload was captured and carries an exit code (POST_TOOL_OBSERVABLE: 1).
 if [ "\${INTUTIC_POST_MODE:-0}" = "1" ]; then
   if [ "1" = "1" ]; then
-    "$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    "$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_post_record"](sys.argv[1], sys.stdin.read()))' 'gemini-cli' <<< "\${INPUT:-}" >/dev/null 2>&1 || true
@@ -3211,7 +3255,7 @@ _intutic_chaos_destructive=0
 # goes in on stdin, for the event's hash of the arguments.
 intutic_chaos_decide() {
   [ "$INTUTIC_CHAOS_ACTIVE" = "1" ] && [ "$_intutic_chaos_done" = "0" ] || return 0
-  "$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+  "$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_chaos_call"](*sys.argv[1:7], sys.stdin.read()))' "\${TOOL:-unknown}" "$1" "$_intutic_chaos_rule" "$_intutic_chaos_destructive" "$_intutic_chaos_hit" "\${2:-}" <<< "\${TOOL_INPUT_JSON:-}" || true
@@ -3224,7 +3268,7 @@ if [ -z "\${1:-}" ] && [ -n "\${INTUTIC_CHAOS_PLAN:-}" ]; then
   # A plan that is set but unreadable refuses, as an unreadable payload does:
   # an experiment run without the faults it asked for reports a resilience it
   # never measured.
-  _intutic_chaos_err="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+  _intutic_chaos_err="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_chaos_begin"]())' 2>/dev/null || echo "INTUTIC_CHAOS_PLAN could not be read")"
@@ -3298,52 +3342,53 @@ INTUTIC_FLOOR=(
   'secrets.intutic_virtual_key	block	-	content	Intutic virtual key detected in the content this call would write. Writing a live credential into a file is one commit away from shipping it; reference it from the environment instead.	vk_[a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9]'
   'secrets.intutic_gateway_token	block	-	content	Intutic gateway token detected in the content this call would write. Writing a live credential into a file is one commit away from shipping it; reference it from the environment instead.	gwk_[a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9]'
   'secrets.stripe_secret_key	block	-	content	Stripe live secret key detected in the content this call would write. Writing a live credential into a file is one commit away from shipping it; reference it from the environment instead.	sk_live_[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]'
-  'skill_surface.agents_skills_write	warn	-	target	Write or edit targets a .agents/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown	\\.agents/skills/'
-  'skill_surface.claude_skills_write	warn	-	target	Write or edit targets a .claude/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown	\\.claude/skills/'
-  'path.intutic_hooks	block	-	any	Shell command references the governance-protected path .intutic/hooks	\\.intutic/hooks'
-  'path.intutic_integrity_json	block	-	any	Shell command references the governance-protected path .intutic/integrity.json	\\.intutic/integrity\\.json'
-  'path.intutic_events	block	-	any	Shell command references the governance-protected path .intutic/events	\\.intutic/events'
-  'path.intutic_env	block	-	any	Shell command references the governance-protected path .intutic/env	\\.intutic/env'
-  'path.intutic_decide	block	-	any	Shell command references the governance-protected path .intutic/decide	\\.intutic/decide'
-  'path.intutic_credentials	block	-	any	Shell command references the governance-protected path .intutic/credentials	\\.intutic/credentials'
-  'path.claude_settings_json	block	-	any	Shell command references the governance-protected path .claude/settings.json	\\.claude/settings\\.json'
-  'path.claude_settings_local_json	block	-	any	Shell command references the governance-protected path .claude/settings.local.json	\\.claude/settings\\.local\\.json'
-  'path.cursor_hooks_json	block	-	any	Shell command references the governance-protected path .cursor/hooks.json	\\.cursor/hooks\\.json'
-  'path.etc_cursor_hooks_json	block	-	any	Shell command references the governance-protected path /etc/cursor/hooks.json	/etc/cursor/hooks\\.json'
-  'path.Application_Support_Cursor_hooks_json	block	-	any	Shell command references the governance-protected path Application Support/Cursor/hooks.json	Application Support/Cursor/hooks\\.json'
-  'path.ProgramData_backslash_Cursor_backslash_hooks_json	block	-	any	Shell command references the governance-protected path ProgramData\\Cursor\\hooks.json	ProgramData\\\\Cursor\\\\hooks\\.json'
-  'path.ProgramData_Cursor_hooks_json	block	-	any	Shell command references the governance-protected path ProgramData/Cursor/hooks.json	ProgramData/Cursor/hooks\\.json'
-  'path.clinerules_hooks	block	-	any	Shell command references the governance-protected path .clinerules/hooks	\\.clinerules/hooks'
-  'path.codeium_windsurf_hooks_json	block	-	any	Shell command references the governance-protected path .codeium/windsurf/hooks.json	\\.codeium/windsurf/hooks\\.json'
-  'path.codeium_hooks_json	block	-	any	Shell command references the governance-protected path .codeium/hooks.json	\\.codeium/hooks\\.json'
-  'path.windsurf_hooks_json	block	-	any	Shell command references the governance-protected path .windsurf/hooks.json	\\.windsurf/hooks\\.json'
-  'path.openhands_hooks_json	block	-	any	Shell command references the governance-protected path .openhands/hooks.json	\\.openhands/hooks\\.json'
-  'path.gemini_settings_json	block	-	any	Shell command references the governance-protected path .gemini/settings.json	\\.gemini/settings\\.json'
-  'path.gemini_config_hooks_json	block	-	any	Shell command references the governance-protected path .gemini/config/hooks.json	\\.gemini/config/hooks\\.json'
-  'path.agents_hooks_json	block	-	any	Shell command references the governance-protected path .agents/hooks.json	\\.agents/hooks\\.json'
-  'path.agents_plugins_intutic_governance	block	-	any	Shell command references the governance-protected path .agents/plugins/intutic-governance	\\.agents/plugins/intutic-governance'
-  'path.muse_hooks_json	block	-	any	Shell command references the governance-protected path .muse/hooks.json	\\.muse/hooks\\.json'
-  'path.config_muse_settings_json	block	-	any	Shell command references the governance-protected path .config/muse/settings.json	\\.config/muse/settings\\.json'
-  'path.config_muse_intutic_managed_hooks_json	block	-	any	Shell command references the governance-protected path .config/muse/intutic-managed-hooks.json	\\.config/muse/intutic-managed-hooks\\.json'
-  'path.grok_hooks	block	-	any	Shell command references the governance-protected path .grok/hooks	\\.grok/hooks'
-  'path.grok_config_toml	block	-	any	Shell command references the governance-protected path .grok/config.toml	\\.grok/config\\.toml'
-  'path.grok_trusted_folders_toml	block	-	any	Shell command references the governance-protected path .grok/trusted_folders.toml	\\.grok/trusted_folders\\.toml'
-  'path.dsh_profiles	block	-	any	Shell command references the governance-protected path .dsh/profiles	\\.dsh/profiles'
-  'path.dsh_cordis_patch_yml	block	-	any	Shell command references the governance-protected path .dsh/cordis.patch.yml	\\.dsh/cordis\\.patch\\.yml'
-  'path.dsh_settings_yaml	block	-	any	Shell command references the governance-protected path .dsh/settings.yaml	\\.dsh/settings\\.yaml'
-  'path.opencode_plugins	block	-	any	Shell command references the governance-protected path .opencode/plugins	\\.opencode/plugins'
-  'path.opencode_plugin	block	-	any	Shell command references the governance-protected path .opencode/plugin	\\.opencode/plugin'
-  'path.config_opencode_plugins	block	-	any	Shell command references the governance-protected path .config/opencode/plugins	\\.config/opencode/plugins'
-  'path.pi_agent_extensions	block	-	any	Shell command references the governance-protected path .pi/agent/extensions	\\.pi/agent/extensions'
-  'path.openclaw_openclaw_json	block	-	any	Shell command references the governance-protected path .openclaw/openclaw.json	\\.openclaw/openclaw\\.json'
-  'path.pi_extensions	block	-	any	Shell command references the governance-protected path .pi/extensions	\\.pi/extensions'
-  'path.codex_hooks_json	block	-	any	Shell command references the governance-protected path .codex/hooks.json	\\.codex/hooks\\.json'
-  'path.codex_config_toml	block	-	any	Shell command references the governance-protected path .codex/config.toml	\\.codex/config\\.toml'
-  'path.github_hooks_intutic_governance_json	block	-	any	Shell command references the governance-protected path .github/hooks/intutic-governance.json	\\.github/hooks/intutic-governance\\.json'
-  'path.copilot_hooks_intutic_governance_json	block	-	any	Shell command references the governance-protected path .copilot/hooks/intutic-governance.json	\\.copilot/hooks/intutic-governance\\.json'
-  'path.hermes_config_yaml	block	-	any	Shell command references the governance-protected path .hermes/config.yaml	\\.hermes/config\\.yaml'
-  'path.config_goose_config_yaml	block	-	any	Shell command references the governance-protected path .config/goose/config.yaml	\\.config/goose/config\\.yaml'
-  'path.open_webui_intutic_governance_filter_py	block	-	any	Shell command references the governance-protected path .open-webui/intutic-governance-filter.py	\\.open-webui/intutic-governance-filter\\.py'
+  'skill_surface.agents_skills_write	warn	-	target	Write or edit targets a .agents/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown	\\.agents(/|\\\\)+skills(/|\\\\)+'
+  'skill_surface.claude_skills_write	warn	-	target	Write or edit targets a .claude/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown	\\.claude(/|\\\\)+skills(/|\\\\)+'
+  'path.intutic_hooks	block	-	any	Shell command references the governance-protected path .intutic/hooks	\\.intutic(/|\\\\)+hooks'
+  'path.intutic_integrity_json	block	-	any	Shell command references the governance-protected path .intutic/integrity.json	\\.intutic(/|\\\\)+integrity\\.json'
+  'path.intutic_events	block	-	any	Shell command references the governance-protected path .intutic/events	\\.intutic(/|\\\\)+events'
+  'path.intutic_env	block	-	any	Shell command references the governance-protected path .intutic/env	\\.intutic(/|\\\\)+env'
+  'path.intutic_decide	block	-	any	Shell command references the governance-protected path .intutic/decide	\\.intutic(/|\\\\)+decide'
+  'path.intutic_credentials	block	-	any	Shell command references the governance-protected path .intutic/credentials	\\.intutic(/|\\\\)+credentials'
+  'path.claude_settings_json	block	-	any	Shell command references the governance-protected path .claude/settings.json	\\.claude(/|\\\\)+settings\\.json'
+  'path.claude_settings_local_json	block	-	any	Shell command references the governance-protected path .claude/settings.local.json	\\.claude(/|\\\\)+settings\\.local\\.json'
+  'path.cursor_hooks_json	block	-	any	Shell command references the governance-protected path .cursor/hooks.json	\\.cursor(/|\\\\)+hooks\\.json'
+  'path.etc_cursor_hooks_json	block	-	any	Shell command references the governance-protected path /etc/cursor/hooks.json	(/|\\\\)+etc(/|\\\\)+cursor(/|\\\\)+hooks\\.json'
+  'path.Application_Support_Cursor_hooks_json	block	-	any	Shell command references the governance-protected path Application Support/Cursor/hooks.json	Application Support(/|\\\\)+Cursor(/|\\\\)+hooks\\.json'
+  'path.ProgramData_Cursor_hooks_json	block	-	any	Shell command references the governance-protected path ProgramData/Cursor/hooks.json	ProgramData(/|\\\\)+Cursor(/|\\\\)+hooks\\.json'
+  'path.clinerules_hooks	block	-	any	Shell command references the governance-protected path .clinerules/hooks	\\.clinerules(/|\\\\)+hooks'
+  'path.codeium_windsurf_hooks_json	block	-	any	Shell command references the governance-protected path .codeium/windsurf/hooks.json	\\.codeium(/|\\\\)+windsurf(/|\\\\)+hooks\\.json'
+  'path.codeium_hooks_json	block	-	any	Shell command references the governance-protected path .codeium/hooks.json	\\.codeium(/|\\\\)+hooks\\.json'
+  'path.windsurf_hooks_json	block	-	any	Shell command references the governance-protected path .windsurf/hooks.json	\\.windsurf(/|\\\\)+hooks\\.json'
+  'path.openhands_hooks_json	block	-	any	Shell command references the governance-protected path .openhands/hooks.json	\\.openhands(/|\\\\)+hooks\\.json'
+  'path.gemini_settings_json	block	-	any	Shell command references the governance-protected path .gemini/settings.json	\\.gemini(/|\\\\)+settings\\.json'
+  'path.gemini_config_hooks_json	block	-	any	Shell command references the governance-protected path .gemini/config/hooks.json	\\.gemini(/|\\\\)+config(/|\\\\)+hooks\\.json'
+  'path.agents_hooks_json	block	-	any	Shell command references the governance-protected path .agents/hooks.json	\\.agents(/|\\\\)+hooks\\.json'
+  'path.agents_plugins_intutic_governance	block	-	any	Shell command references the governance-protected path .agents/plugins/intutic-governance	\\.agents(/|\\\\)+plugins(/|\\\\)+intutic-governance'
+  'path.muse_hooks_json	block	-	any	Shell command references the governance-protected path .muse/hooks.json	\\.muse(/|\\\\)+hooks\\.json'
+  'path.config_muse_settings_json	block	-	any	Shell command references the governance-protected path .config/muse/settings.json	\\.config(/|\\\\)+muse(/|\\\\)+settings\\.json'
+  'path.config_muse_intutic_managed_hooks_json	block	-	any	Shell command references the governance-protected path .config/muse/intutic-managed-hooks.json	\\.config(/|\\\\)+muse(/|\\\\)+intutic-managed-hooks\\.json'
+  'path.grok_hooks	block	-	any	Shell command references the governance-protected path .grok/hooks	\\.grok(/|\\\\)+hooks'
+  'path.grok_config_toml	block	-	any	Shell command references the governance-protected path .grok/config.toml	\\.grok(/|\\\\)+config\\.toml'
+  'path.grok_trusted_folders_toml	block	-	any	Shell command references the governance-protected path .grok/trusted_folders.toml	\\.grok(/|\\\\)+trusted_folders\\.toml'
+  'path.dsh_profiles	block	-	any	Shell command references the governance-protected path .dsh/profiles	\\.dsh(/|\\\\)+profiles'
+  'path.dsh_cordis_patch_yml	block	-	any	Shell command references the governance-protected path .dsh/cordis.patch.yml	\\.dsh(/|\\\\)+cordis\\.patch\\.yml'
+  'path.dsh_settings_yaml	block	-	any	Shell command references the governance-protected path .dsh/settings.yaml	\\.dsh(/|\\\\)+settings\\.yaml'
+  'path.opencode_plugins	block	-	any	Shell command references the governance-protected path .opencode/plugins	\\.opencode(/|\\\\)+plugins'
+  'path.opencode_plugin	block	-	any	Shell command references the governance-protected path .opencode/plugin	\\.opencode(/|\\\\)+plugin'
+  'path.config_opencode_plugins	block	-	any	Shell command references the governance-protected path .config/opencode/plugins	\\.config(/|\\\\)+opencode(/|\\\\)+plugins'
+  'path.pi_agent_extensions	block	-	any	Shell command references the governance-protected path .pi/agent/extensions	\\.pi(/|\\\\)+agent(/|\\\\)+extensions'
+  'path.openclaw_openclaw_json	block	-	any	Shell command references the governance-protected path .openclaw/openclaw.json	\\.openclaw(/|\\\\)+openclaw\\.json'
+  'path.pi_extensions	block	-	any	Shell command references the governance-protected path .pi/extensions	\\.pi(/|\\\\)+extensions'
+  'path.codex_hooks_json	block	-	any	Shell command references the governance-protected path .codex/hooks.json	\\.codex(/|\\\\)+hooks\\.json'
+  'path.codex_config_toml	block	-	any	Shell command references the governance-protected path .codex/config.toml	\\.codex(/|\\\\)+config\\.toml'
+  'path.github_hooks_intutic_governance_json	block	-	any	Shell command references the governance-protected path .github/hooks/intutic-governance.json	\\.github(/|\\\\)+hooks(/|\\\\)+intutic-governance\\.json'
+  'path.copilot_hooks_intutic_governance_json	block	-	any	Shell command references the governance-protected path .copilot/hooks/intutic-governance.json	\\.copilot(/|\\\\)+hooks(/|\\\\)+intutic-governance\\.json'
+  'path.hermes_config_yaml	block	-	any	Shell command references the governance-protected path .hermes/config.yaml	\\.hermes(/|\\\\)+config\\.yaml'
+  'path.AppData_Local_hermes_config_yaml	block	-	any	Shell command references the governance-protected path AppData/Local/hermes/config.yaml	AppData(/|\\\\)+Local(/|\\\\)+hermes(/|\\\\)+config\\.yaml'
+  'path.config_goose_config_yaml	block	-	any	Shell command references the governance-protected path .config/goose/config.yaml	\\.config(/|\\\\)+goose(/|\\\\)+config\\.yaml'
+  'path.Block_goose_config_config_yaml	block	-	any	Shell command references the governance-protected path Block/goose/config/config.yaml	Block(/|\\\\)+goose(/|\\\\)+config(/|\\\\)+config\\.yaml'
+  'path.open_webui_intutic_governance_filter_py	block	-	any	Shell command references the governance-protected path .open-webui/intutic-governance-filter.py	\\.open-webui(/|\\\\)+intutic-governance-filter\\.py'
 )
 
 # The dynamic tier, read from the policy snapshot. Additive only: it can turn an
@@ -3448,7 +3493,7 @@ if [ -f "$INTUTIC_SNAPSHOT_RULES" ]; then
   # evaluate. This gate evaluates requires_outcome,scope_paths,plan_approval,allow_commands, so it drops the fallback line a
   # decoded record of those kinds names. A python3 that cannot say keeps them all.
   if [ \${#INTUTIC_RULE_RECORDS[@]} -gt 0 ] && [ -n 'requires_outcome,scope_paths,plan_approval,allow_commands' ]; then
-    _intutic_rskip="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    _intutic_rskip="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_rule_skip"](sys.stdin.read(), sys.argv[1]))' 'requires_outcome,scope_paths,plan_approval,allow_commands' <<< "$(printf '%s\\n' "\${INTUTIC_RULE_RECORDS[@]}")" 2>/dev/null || true)"
@@ -3552,7 +3597,7 @@ fi
 # expired into permissiveness, "kill the daemon and wait" would be a supported
 # way to disarm governance.
 if [ "$INTUTIC_SNAPSHOT_STATE" = "ok" ] && [ -n "$INTUTIC_SNAPSHOT_GENERATED" ]; then
-  _intutic_age_days="$("$INTUTIC_PYTHON3" -I -S -c 'import sys,datetime
+  _intutic_age_days="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import sys,datetime
 try:
     t=datetime.datetime.fromisoformat(sys.argv[1].replace("Z","+00:00"))
     print(int((datetime.datetime.now(datetime.timezone.utc)-t).total_seconds()//86400))
@@ -3706,7 +3751,7 @@ intutic_arg_results() {
     intutic_name_hit "$_rec"
     if [ "$_intutic_hit" = "1" ]; then _pats="$_pats$_rargb64"$'\\n'; fi
   done
-  _intutic_arg_results=" $(printf '%s\\n%s' "\${TOOL_INPUT_JSON:-}" "$_pats" | "$INTUTIC_PYTHON3" -I -S -c '
+  _intutic_arg_results=" $(printf '%s\\n%s' "\${TOOL_INPUT_JSON:-}" "$_pats" | "$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c '
 import os, sys, base64, re
 lines = sys.stdin.read().split(chr(10))
 try:
@@ -3756,6 +3801,13 @@ intutic_name_hit() {
   [ -z "$rsrc" ] && return 0
   local _subs=() _ci=
   case "$rflags" in *i*) _ci=i ;; esac
+  # Rules share patterns, a WHERE rule's tool above all, and each grep is a
+  # process, which Windows is slow to start: a pattern is decided once.
+  local _key=$'\\n'"$rsubj $_ci $rsrc"$'\\t'
+  case "\${_intutic_decided:-}" in
+    *"$_key"1$'\\n'*) _intutic_hit=1; return 0 ;;
+    *"$_key"0$'\\n'*) return 0 ;;
+  esac
   # A subject the screen below cleared for this case is left out: no pattern
   # matched it, this rule's included.
   case "$rsubj" in
@@ -3780,7 +3832,7 @@ intutic_name_hit() {
     # here-string bash cannot write fails with status 1, and anything but 0,
     # none included, is a match: failing closed.
     phrase)
-      n=$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys, json
+      n=$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys, json
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write("1" if any(lib["intutic_phrase_rule"](sys.argv[1], c) for c in json.load(sys.stdin)) else "0")' "$rsrc" <<< "$INTUTIC_RAW_COMMAND_JSON" 2>/dev/null) || true
@@ -3818,6 +3870,7 @@ sys.stdout.write("1" if any(lib["intutic_phrase_rule"](sys.argv[1], c) for c in 
     [ "$n" = "0" ] || hit=1
   done
   _intutic_hit="$hit"
+  _intutic_decided="\${_intutic_decided:-}$_key$hit"$'\\n'
 }
 
 intutic_rule_fires() {
@@ -4055,7 +4108,7 @@ fi
 # cannot run refuses.
 case "$_intutic_rr_text" in
   *$'	'requires_outcome$'	'*)
-    _intutic_rr="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    _intutic_rr="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_outcome_check"](*(sys.argv[1:7] + [sys.stdin.read()])))' 'gemini-cli' 1 "\${TOOL:-}" "\${INTUTIC_ACTIONS:- }" "\${SESSION_ID:-}" "$_intutic_rr_text" <<< "\${TOOL_INPUT_JSON:-}" 2>/dev/null || printf 'block	PREREQUISITE_UNMET	requires_before	the requires_before check could not run')"
@@ -4072,7 +4125,7 @@ esac
 if [ "$INTUTIC_SNAPSHOT_STATE" = "invalid" ]; then
   case "\${TOOL:-}" in
     mcp__*__*)
-      _intutic_unv="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+      _intutic_unv="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_mcp_unverified"](sys.argv[1]))' "\${TOOL:-}" 2>/dev/null || true)"
@@ -4102,7 +4155,7 @@ fi
 if [ -n "$INTUTIC_MCP_REGISTRY" ]; then
   case "\${TOOL:-}" in
     mcp__*__*)
-      _intutic_reg="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+      _intutic_reg="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_mcp_registry"](sys.argv[1], sys.argv[2]))' "$INTUTIC_MCP_REGISTRY" "\${TOOL:-}" 2>/dev/null || true)"
@@ -4167,7 +4220,7 @@ fi
 # that cannot run refuses.
 case "$_intutic_rr_text" in
   *$'	'scope_paths$'	'*|*$'	'plan_approval$'	'*|*$'	'allow_commands$'	'*)
-    _intutic_tr="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    _intutic_tr="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_trajectory_check"](*(sys.argv[1:4] + [sys.argv[4], sys.stdin.read(), sys.argv[5], sys.argv[6]])))' 'gemini-cli' "\${TOOL:-}" "\${SESSION_ID:-}" "$_intutic_rr_text" "$PWD" "\${INTUTIC_WORKSPACE_ID:-}" <<< "\${TOOL_INPUT_JSON:-}" 2>/dev/null || printf 'block	OUT_OF_SCOPE	scope_paths	the scope and plan check could not run')"
@@ -4205,7 +4258,7 @@ if [ "$_intutic_decide_match" = "1" ]; then
       _intutic_dec="allow"$'\\x1f'$'\\x1f'$'\\x1f'"no time was left for the decide rules on \${TOOL:-} within the gate deadline"
     fi
   else
-    _intutic_dec="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    _intutic_dec="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_decide_check"](*sys.argv[1:6], sys.stdin.read()))' 'gemini-cli' "\${TOOL:-}" "$_intutic_decide_budget" "\${SESSION_ID:-}" "$_intutic_decide_enforce" <<< "\${TOOL_INPUT_JSON:-}" 2>/dev/null || true)"
@@ -4355,6 +4408,9 @@ if [ "\${#_intutic_two}" != 1 ]; then
 fi
 # The BSD grep macOS ships reads options from GREP_OPTIONS.
 unset GREP_OPTIONS
+# Git for Windows' bash blocks for good on a here-string of about 64 KiB, which
+# it writes to a pipe that holds no more. Up to level 50 bash uses a file.
+case "$OSTYPE" in msys*|cygwin*) BASH_COMPAT=50 ;; esac
 
 # ── Internal deadline ────────────────────────────────────────────────────────
 # Most harnesses run a call whose hook outlives their timeout as if the hook had
@@ -4374,7 +4430,14 @@ intutic_deadline() {
 }
 trap intutic_deadline USR1
 INTUTIC_GATE_PID=$$
-INTUTIC_WATCHDOG_PID="$( { ( sleep 9; pkill -P "$INTUTIC_GATE_PID" 2>/dev/null; kill -USR1 "$INTUTIC_GATE_PID" 2>/dev/null ) </dev/null >/dev/null 2>&1 & } ; echo $! )"
+# Git for Windows has ps and no pkill.
+intutic_stop_children() {
+  pkill -P "$INTUTIC_GATE_PID" 2>/dev/null && return 0
+  ps -ef 2>/dev/null | while read -r _ _pid _ppid _; do
+    [ "$_ppid" != "$INTUTIC_GATE_PID" ] || kill "$_pid" 2>/dev/null
+  done
+}
+INTUTIC_WATCHDOG_PID="$( { ( sleep 9; intutic_stop_children; kill -USR1 "$INTUTIC_GATE_PID" 2>/dev/null ) </dev/null >/dev/null 2>&1 & } ; echo $! )"
 
 # The hook event: PreToolUse invokes this script bare, PostToolUse with
 # "--event post". It used to read EVENT="\${1:-pre}", which is "--event" on the
@@ -4400,6 +4463,10 @@ if [ -z "$INTUTIC_PYTHON3" ] || [ ! -x "$INTUTIC_PYTHON3" ]; then
   echo "[Intutic Governance] Install python3, or unset the Intutic hooks to run ungoverned." >&2
   exit 2
 fi
+# Windows' own Python reads and writes text in the machine's code page, and -I
+# ignores PYTHONUTF8. Only its path has a backslash.
+INTUTIC_PY_UTF8=
+case "$INTUTIC_PYTHON3" in *\\\\*) INTUTIC_PY_UTF8=-Xutf8 ;; esac
 
 # The phrase matcher and the hold classifier (GATE_PY_LIB in gateBody.ts),
 # for the extractor below and for phrase-subject rules. A quoted heredoc, so
@@ -5854,16 +5921,46 @@ def _normalise_path(p):
     return "/" + "/".join(parts)
 
 
+def _windows_path(p):
+    """A Windows path as its volume and the POSIX path on it, or None for one that names no single place."""
+    s = p.replace("\\\\", "/")
+    drive = _ascii_lower(s[:1])
+    if "a" <= drive <= "z" and s[1:3] == ":/":
+        return drive + ":", s[2:]
+    parts = s.split("/")
+    if s[:2] != "//" or len(parts) < 4 or parts[2] in ("", "?", ".") or parts[3] == "":
+        return None
+    return _ascii_lower("/".join(parts[:4])), "/" + "/".join(parts[4:])
+
+
 def scope_relative_path(target, cwd, root):
     """target relative to the workspace root, or None when outside it, under ~, or unresolvable."""
-    if target == "" or target[:1] == "~" or cwd[:1] != "/" or root[:1] != "/":
+    if target == "" or target[:1] == "~":
         return None
+    win = _windows_path(root)
+    if win is not None:
+        at = _windows_path(cwd)
+        named = _windows_path(target)
+        slashed = target.replace("\\\\", "/")
+        if at is None or (at if named is None else named)[0] != win[0]:
+            return None
+        if named is None and (":" in slashed or slashed[:2] == "//"):
+            return None
+        if any(seg not in ("", ".", "..") and seg.strip(". ") == "" for seg in slashed.split("/")):
+            return None
+        target, cwd, root = slashed if named is None else named[1], at[1], win[1]
+    if cwd[:1] != "/" or root[:1] != "/":
+        return None
+
+    def same(a, b):
+        return a == b or (win is not None and _ascii_lower(a) == _ascii_lower(b))
+
     absolute = _normalise_path(target if target[:1] == "/" else cwd + "/" + target)
     base = _normalise_path(root)
-    if absolute == base:
+    if same(absolute, base):
         return ""
     head = "/" if base == "/" else base + "/"
-    return absolute[len(head):] if absolute[:len(head)] == head else None
+    return absolute[len(head):] if same(absolute[:len(head)], head) else None
 
 
 def is_plan_exempt_tool(tool):
@@ -7260,7 +7357,7 @@ def intutic_decide_check(harness, tool, budget_ms, session_id, enforce, tool_inp
 INTUTIC_PY_LIB_END
 export INTUTIC_PY_LIB
 
-INTUTIC_FIELDS="$(printf '%s' "$INPUT" | "$INTUTIC_PYTHON3" -I -S -c '
+INTUTIC_FIELDS="$(printf '%s' "$INPUT" | "$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c '
 import os, sys, json
 def clean(v):
     return " ".join(str(v).split()) if isinstance(v, str) else ""
@@ -7456,7 +7553,7 @@ log_event() {
 # payload was captured and carries an exit code (POST_TOOL_OBSERVABLE: 0).
 if [ "\${INTUTIC_POST_MODE:-0}" = "1" ]; then
   if [ "0" = "1" ]; then
-    "$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    "$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_post_record"](sys.argv[1], sys.stdin.read()))' 'goose' <<< "\${INPUT:-}" >/dev/null 2>&1 || true
@@ -7485,7 +7582,7 @@ _intutic_chaos_destructive=0
 # goes in on stdin, for the event's hash of the arguments.
 intutic_chaos_decide() {
   [ "$INTUTIC_CHAOS_ACTIVE" = "1" ] && [ "$_intutic_chaos_done" = "0" ] || return 0
-  "$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+  "$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_chaos_call"](*sys.argv[1:7], sys.stdin.read()))' "\${TOOL:-unknown}" "$1" "$_intutic_chaos_rule" "$_intutic_chaos_destructive" "$_intutic_chaos_hit" "\${2:-}" <<< "\${TOOL_INPUT_JSON:-}" || true
@@ -7498,7 +7595,7 @@ if [ -z "\${1:-}" ] && [ -n "\${INTUTIC_CHAOS_PLAN:-}" ]; then
   # A plan that is set but unreadable refuses, as an unreadable payload does:
   # an experiment run without the faults it asked for reports a resilience it
   # never measured.
-  _intutic_chaos_err="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+  _intutic_chaos_err="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_chaos_begin"]())' 2>/dev/null || echo "INTUTIC_CHAOS_PLAN could not be read")"
@@ -7572,52 +7669,53 @@ INTUTIC_FLOOR=(
   'secrets.intutic_virtual_key	block	-	content	Intutic virtual key detected in the content this call would write. Writing a live credential into a file is one commit away from shipping it; reference it from the environment instead.	vk_[a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9]'
   'secrets.intutic_gateway_token	block	-	content	Intutic gateway token detected in the content this call would write. Writing a live credential into a file is one commit away from shipping it; reference it from the environment instead.	gwk_[a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9]'
   'secrets.stripe_secret_key	block	-	content	Stripe live secret key detected in the content this call would write. Writing a live credential into a file is one commit away from shipping it; reference it from the environment instead.	sk_live_[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]'
-  'skill_surface.agents_skills_write	warn	-	target	Write or edit targets a .agents/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown	\\.agents/skills/'
-  'skill_surface.claude_skills_write	warn	-	target	Write or edit targets a .claude/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown	\\.claude/skills/'
-  'path.intutic_hooks	block	-	any	Shell command references the governance-protected path .intutic/hooks	\\.intutic/hooks'
-  'path.intutic_integrity_json	block	-	any	Shell command references the governance-protected path .intutic/integrity.json	\\.intutic/integrity\\.json'
-  'path.intutic_events	block	-	any	Shell command references the governance-protected path .intutic/events	\\.intutic/events'
-  'path.intutic_env	block	-	any	Shell command references the governance-protected path .intutic/env	\\.intutic/env'
-  'path.intutic_decide	block	-	any	Shell command references the governance-protected path .intutic/decide	\\.intutic/decide'
-  'path.intutic_credentials	block	-	any	Shell command references the governance-protected path .intutic/credentials	\\.intutic/credentials'
-  'path.claude_settings_json	block	-	any	Shell command references the governance-protected path .claude/settings.json	\\.claude/settings\\.json'
-  'path.claude_settings_local_json	block	-	any	Shell command references the governance-protected path .claude/settings.local.json	\\.claude/settings\\.local\\.json'
-  'path.cursor_hooks_json	block	-	any	Shell command references the governance-protected path .cursor/hooks.json	\\.cursor/hooks\\.json'
-  'path.etc_cursor_hooks_json	block	-	any	Shell command references the governance-protected path /etc/cursor/hooks.json	/etc/cursor/hooks\\.json'
-  'path.Application_Support_Cursor_hooks_json	block	-	any	Shell command references the governance-protected path Application Support/Cursor/hooks.json	Application Support/Cursor/hooks\\.json'
-  'path.ProgramData_backslash_Cursor_backslash_hooks_json	block	-	any	Shell command references the governance-protected path ProgramData\\Cursor\\hooks.json	ProgramData\\\\Cursor\\\\hooks\\.json'
-  'path.ProgramData_Cursor_hooks_json	block	-	any	Shell command references the governance-protected path ProgramData/Cursor/hooks.json	ProgramData/Cursor/hooks\\.json'
-  'path.clinerules_hooks	block	-	any	Shell command references the governance-protected path .clinerules/hooks	\\.clinerules/hooks'
-  'path.codeium_windsurf_hooks_json	block	-	any	Shell command references the governance-protected path .codeium/windsurf/hooks.json	\\.codeium/windsurf/hooks\\.json'
-  'path.codeium_hooks_json	block	-	any	Shell command references the governance-protected path .codeium/hooks.json	\\.codeium/hooks\\.json'
-  'path.windsurf_hooks_json	block	-	any	Shell command references the governance-protected path .windsurf/hooks.json	\\.windsurf/hooks\\.json'
-  'path.openhands_hooks_json	block	-	any	Shell command references the governance-protected path .openhands/hooks.json	\\.openhands/hooks\\.json'
-  'path.gemini_settings_json	block	-	any	Shell command references the governance-protected path .gemini/settings.json	\\.gemini/settings\\.json'
-  'path.gemini_config_hooks_json	block	-	any	Shell command references the governance-protected path .gemini/config/hooks.json	\\.gemini/config/hooks\\.json'
-  'path.agents_hooks_json	block	-	any	Shell command references the governance-protected path .agents/hooks.json	\\.agents/hooks\\.json'
-  'path.agents_plugins_intutic_governance	block	-	any	Shell command references the governance-protected path .agents/plugins/intutic-governance	\\.agents/plugins/intutic-governance'
-  'path.muse_hooks_json	block	-	any	Shell command references the governance-protected path .muse/hooks.json	\\.muse/hooks\\.json'
-  'path.config_muse_settings_json	block	-	any	Shell command references the governance-protected path .config/muse/settings.json	\\.config/muse/settings\\.json'
-  'path.config_muse_intutic_managed_hooks_json	block	-	any	Shell command references the governance-protected path .config/muse/intutic-managed-hooks.json	\\.config/muse/intutic-managed-hooks\\.json'
-  'path.grok_hooks	block	-	any	Shell command references the governance-protected path .grok/hooks	\\.grok/hooks'
-  'path.grok_config_toml	block	-	any	Shell command references the governance-protected path .grok/config.toml	\\.grok/config\\.toml'
-  'path.grok_trusted_folders_toml	block	-	any	Shell command references the governance-protected path .grok/trusted_folders.toml	\\.grok/trusted_folders\\.toml'
-  'path.dsh_profiles	block	-	any	Shell command references the governance-protected path .dsh/profiles	\\.dsh/profiles'
-  'path.dsh_cordis_patch_yml	block	-	any	Shell command references the governance-protected path .dsh/cordis.patch.yml	\\.dsh/cordis\\.patch\\.yml'
-  'path.dsh_settings_yaml	block	-	any	Shell command references the governance-protected path .dsh/settings.yaml	\\.dsh/settings\\.yaml'
-  'path.opencode_plugins	block	-	any	Shell command references the governance-protected path .opencode/plugins	\\.opencode/plugins'
-  'path.opencode_plugin	block	-	any	Shell command references the governance-protected path .opencode/plugin	\\.opencode/plugin'
-  'path.config_opencode_plugins	block	-	any	Shell command references the governance-protected path .config/opencode/plugins	\\.config/opencode/plugins'
-  'path.pi_agent_extensions	block	-	any	Shell command references the governance-protected path .pi/agent/extensions	\\.pi/agent/extensions'
-  'path.openclaw_openclaw_json	block	-	any	Shell command references the governance-protected path .openclaw/openclaw.json	\\.openclaw/openclaw\\.json'
-  'path.pi_extensions	block	-	any	Shell command references the governance-protected path .pi/extensions	\\.pi/extensions'
-  'path.codex_hooks_json	block	-	any	Shell command references the governance-protected path .codex/hooks.json	\\.codex/hooks\\.json'
-  'path.codex_config_toml	block	-	any	Shell command references the governance-protected path .codex/config.toml	\\.codex/config\\.toml'
-  'path.github_hooks_intutic_governance_json	block	-	any	Shell command references the governance-protected path .github/hooks/intutic-governance.json	\\.github/hooks/intutic-governance\\.json'
-  'path.copilot_hooks_intutic_governance_json	block	-	any	Shell command references the governance-protected path .copilot/hooks/intutic-governance.json	\\.copilot/hooks/intutic-governance\\.json'
-  'path.hermes_config_yaml	block	-	any	Shell command references the governance-protected path .hermes/config.yaml	\\.hermes/config\\.yaml'
-  'path.config_goose_config_yaml	block	-	any	Shell command references the governance-protected path .config/goose/config.yaml	\\.config/goose/config\\.yaml'
-  'path.open_webui_intutic_governance_filter_py	block	-	any	Shell command references the governance-protected path .open-webui/intutic-governance-filter.py	\\.open-webui/intutic-governance-filter\\.py'
+  'skill_surface.agents_skills_write	warn	-	target	Write or edit targets a .agents/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown	\\.agents(/|\\\\)+skills(/|\\\\)+'
+  'skill_surface.claude_skills_write	warn	-	target	Write or edit targets a .claude/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown	\\.claude(/|\\\\)+skills(/|\\\\)+'
+  'path.intutic_hooks	block	-	any	Shell command references the governance-protected path .intutic/hooks	\\.intutic(/|\\\\)+hooks'
+  'path.intutic_integrity_json	block	-	any	Shell command references the governance-protected path .intutic/integrity.json	\\.intutic(/|\\\\)+integrity\\.json'
+  'path.intutic_events	block	-	any	Shell command references the governance-protected path .intutic/events	\\.intutic(/|\\\\)+events'
+  'path.intutic_env	block	-	any	Shell command references the governance-protected path .intutic/env	\\.intutic(/|\\\\)+env'
+  'path.intutic_decide	block	-	any	Shell command references the governance-protected path .intutic/decide	\\.intutic(/|\\\\)+decide'
+  'path.intutic_credentials	block	-	any	Shell command references the governance-protected path .intutic/credentials	\\.intutic(/|\\\\)+credentials'
+  'path.claude_settings_json	block	-	any	Shell command references the governance-protected path .claude/settings.json	\\.claude(/|\\\\)+settings\\.json'
+  'path.claude_settings_local_json	block	-	any	Shell command references the governance-protected path .claude/settings.local.json	\\.claude(/|\\\\)+settings\\.local\\.json'
+  'path.cursor_hooks_json	block	-	any	Shell command references the governance-protected path .cursor/hooks.json	\\.cursor(/|\\\\)+hooks\\.json'
+  'path.etc_cursor_hooks_json	block	-	any	Shell command references the governance-protected path /etc/cursor/hooks.json	(/|\\\\)+etc(/|\\\\)+cursor(/|\\\\)+hooks\\.json'
+  'path.Application_Support_Cursor_hooks_json	block	-	any	Shell command references the governance-protected path Application Support/Cursor/hooks.json	Application Support(/|\\\\)+Cursor(/|\\\\)+hooks\\.json'
+  'path.ProgramData_Cursor_hooks_json	block	-	any	Shell command references the governance-protected path ProgramData/Cursor/hooks.json	ProgramData(/|\\\\)+Cursor(/|\\\\)+hooks\\.json'
+  'path.clinerules_hooks	block	-	any	Shell command references the governance-protected path .clinerules/hooks	\\.clinerules(/|\\\\)+hooks'
+  'path.codeium_windsurf_hooks_json	block	-	any	Shell command references the governance-protected path .codeium/windsurf/hooks.json	\\.codeium(/|\\\\)+windsurf(/|\\\\)+hooks\\.json'
+  'path.codeium_hooks_json	block	-	any	Shell command references the governance-protected path .codeium/hooks.json	\\.codeium(/|\\\\)+hooks\\.json'
+  'path.windsurf_hooks_json	block	-	any	Shell command references the governance-protected path .windsurf/hooks.json	\\.windsurf(/|\\\\)+hooks\\.json'
+  'path.openhands_hooks_json	block	-	any	Shell command references the governance-protected path .openhands/hooks.json	\\.openhands(/|\\\\)+hooks\\.json'
+  'path.gemini_settings_json	block	-	any	Shell command references the governance-protected path .gemini/settings.json	\\.gemini(/|\\\\)+settings\\.json'
+  'path.gemini_config_hooks_json	block	-	any	Shell command references the governance-protected path .gemini/config/hooks.json	\\.gemini(/|\\\\)+config(/|\\\\)+hooks\\.json'
+  'path.agents_hooks_json	block	-	any	Shell command references the governance-protected path .agents/hooks.json	\\.agents(/|\\\\)+hooks\\.json'
+  'path.agents_plugins_intutic_governance	block	-	any	Shell command references the governance-protected path .agents/plugins/intutic-governance	\\.agents(/|\\\\)+plugins(/|\\\\)+intutic-governance'
+  'path.muse_hooks_json	block	-	any	Shell command references the governance-protected path .muse/hooks.json	\\.muse(/|\\\\)+hooks\\.json'
+  'path.config_muse_settings_json	block	-	any	Shell command references the governance-protected path .config/muse/settings.json	\\.config(/|\\\\)+muse(/|\\\\)+settings\\.json'
+  'path.config_muse_intutic_managed_hooks_json	block	-	any	Shell command references the governance-protected path .config/muse/intutic-managed-hooks.json	\\.config(/|\\\\)+muse(/|\\\\)+intutic-managed-hooks\\.json'
+  'path.grok_hooks	block	-	any	Shell command references the governance-protected path .grok/hooks	\\.grok(/|\\\\)+hooks'
+  'path.grok_config_toml	block	-	any	Shell command references the governance-protected path .grok/config.toml	\\.grok(/|\\\\)+config\\.toml'
+  'path.grok_trusted_folders_toml	block	-	any	Shell command references the governance-protected path .grok/trusted_folders.toml	\\.grok(/|\\\\)+trusted_folders\\.toml'
+  'path.dsh_profiles	block	-	any	Shell command references the governance-protected path .dsh/profiles	\\.dsh(/|\\\\)+profiles'
+  'path.dsh_cordis_patch_yml	block	-	any	Shell command references the governance-protected path .dsh/cordis.patch.yml	\\.dsh(/|\\\\)+cordis\\.patch\\.yml'
+  'path.dsh_settings_yaml	block	-	any	Shell command references the governance-protected path .dsh/settings.yaml	\\.dsh(/|\\\\)+settings\\.yaml'
+  'path.opencode_plugins	block	-	any	Shell command references the governance-protected path .opencode/plugins	\\.opencode(/|\\\\)+plugins'
+  'path.opencode_plugin	block	-	any	Shell command references the governance-protected path .opencode/plugin	\\.opencode(/|\\\\)+plugin'
+  'path.config_opencode_plugins	block	-	any	Shell command references the governance-protected path .config/opencode/plugins	\\.config(/|\\\\)+opencode(/|\\\\)+plugins'
+  'path.pi_agent_extensions	block	-	any	Shell command references the governance-protected path .pi/agent/extensions	\\.pi(/|\\\\)+agent(/|\\\\)+extensions'
+  'path.openclaw_openclaw_json	block	-	any	Shell command references the governance-protected path .openclaw/openclaw.json	\\.openclaw(/|\\\\)+openclaw\\.json'
+  'path.pi_extensions	block	-	any	Shell command references the governance-protected path .pi/extensions	\\.pi(/|\\\\)+extensions'
+  'path.codex_hooks_json	block	-	any	Shell command references the governance-protected path .codex/hooks.json	\\.codex(/|\\\\)+hooks\\.json'
+  'path.codex_config_toml	block	-	any	Shell command references the governance-protected path .codex/config.toml	\\.codex(/|\\\\)+config\\.toml'
+  'path.github_hooks_intutic_governance_json	block	-	any	Shell command references the governance-protected path .github/hooks/intutic-governance.json	\\.github(/|\\\\)+hooks(/|\\\\)+intutic-governance\\.json'
+  'path.copilot_hooks_intutic_governance_json	block	-	any	Shell command references the governance-protected path .copilot/hooks/intutic-governance.json	\\.copilot(/|\\\\)+hooks(/|\\\\)+intutic-governance\\.json'
+  'path.hermes_config_yaml	block	-	any	Shell command references the governance-protected path .hermes/config.yaml	\\.hermes(/|\\\\)+config\\.yaml'
+  'path.AppData_Local_hermes_config_yaml	block	-	any	Shell command references the governance-protected path AppData/Local/hermes/config.yaml	AppData(/|\\\\)+Local(/|\\\\)+hermes(/|\\\\)+config\\.yaml'
+  'path.config_goose_config_yaml	block	-	any	Shell command references the governance-protected path .config/goose/config.yaml	\\.config(/|\\\\)+goose(/|\\\\)+config\\.yaml'
+  'path.Block_goose_config_config_yaml	block	-	any	Shell command references the governance-protected path Block/goose/config/config.yaml	Block(/|\\\\)+goose(/|\\\\)+config(/|\\\\)+config\\.yaml'
+  'path.open_webui_intutic_governance_filter_py	block	-	any	Shell command references the governance-protected path .open-webui/intutic-governance-filter.py	\\.open-webui(/|\\\\)+intutic-governance-filter\\.py'
 )
 
 # The dynamic tier, read from the policy snapshot. Additive only: it can turn an
@@ -7722,7 +7820,7 @@ if [ -f "$INTUTIC_SNAPSHOT_RULES" ]; then
   # evaluate. This gate evaluates requires_outcome,scope_paths,plan_approval,allow_commands, so it drops the fallback line a
   # decoded record of those kinds names. A python3 that cannot say keeps them all.
   if [ \${#INTUTIC_RULE_RECORDS[@]} -gt 0 ] && [ -n 'requires_outcome,scope_paths,plan_approval,allow_commands' ]; then
-    _intutic_rskip="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    _intutic_rskip="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_rule_skip"](sys.stdin.read(), sys.argv[1]))' 'requires_outcome,scope_paths,plan_approval,allow_commands' <<< "$(printf '%s\\n' "\${INTUTIC_RULE_RECORDS[@]}")" 2>/dev/null || true)"
@@ -7826,7 +7924,7 @@ fi
 # expired into permissiveness, "kill the daemon and wait" would be a supported
 # way to disarm governance.
 if [ "$INTUTIC_SNAPSHOT_STATE" = "ok" ] && [ -n "$INTUTIC_SNAPSHOT_GENERATED" ]; then
-  _intutic_age_days="$("$INTUTIC_PYTHON3" -I -S -c 'import sys,datetime
+  _intutic_age_days="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import sys,datetime
 try:
     t=datetime.datetime.fromisoformat(sys.argv[1].replace("Z","+00:00"))
     print(int((datetime.datetime.now(datetime.timezone.utc)-t).total_seconds()//86400))
@@ -7980,7 +8078,7 @@ intutic_arg_results() {
     intutic_name_hit "$_rec"
     if [ "$_intutic_hit" = "1" ]; then _pats="$_pats$_rargb64"$'\\n'; fi
   done
-  _intutic_arg_results=" $(printf '%s\\n%s' "\${TOOL_INPUT_JSON:-}" "$_pats" | "$INTUTIC_PYTHON3" -I -S -c '
+  _intutic_arg_results=" $(printf '%s\\n%s' "\${TOOL_INPUT_JSON:-}" "$_pats" | "$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c '
 import os, sys, base64, re
 lines = sys.stdin.read().split(chr(10))
 try:
@@ -8030,6 +8128,13 @@ intutic_name_hit() {
   [ -z "$rsrc" ] && return 0
   local _subs=() _ci=
   case "$rflags" in *i*) _ci=i ;; esac
+  # Rules share patterns, a WHERE rule's tool above all, and each grep is a
+  # process, which Windows is slow to start: a pattern is decided once.
+  local _key=$'\\n'"$rsubj $_ci $rsrc"$'\\t'
+  case "\${_intutic_decided:-}" in
+    *"$_key"1$'\\n'*) _intutic_hit=1; return 0 ;;
+    *"$_key"0$'\\n'*) return 0 ;;
+  esac
   # A subject the screen below cleared for this case is left out: no pattern
   # matched it, this rule's included.
   case "$rsubj" in
@@ -8054,7 +8159,7 @@ intutic_name_hit() {
     # here-string bash cannot write fails with status 1, and anything but 0,
     # none included, is a match: failing closed.
     phrase)
-      n=$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys, json
+      n=$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys, json
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write("1" if any(lib["intutic_phrase_rule"](sys.argv[1], c) for c in json.load(sys.stdin)) else "0")' "$rsrc" <<< "$INTUTIC_RAW_COMMAND_JSON" 2>/dev/null) || true
@@ -8092,6 +8197,7 @@ sys.stdout.write("1" if any(lib["intutic_phrase_rule"](sys.argv[1], c) for c in 
     [ "$n" = "0" ] || hit=1
   done
   _intutic_hit="$hit"
+  _intutic_decided="\${_intutic_decided:-}$_key$hit"$'\\n'
 }
 
 intutic_rule_fires() {
@@ -8329,7 +8435,7 @@ fi
 # cannot run refuses.
 case "$_intutic_rr_text" in
   *$'	'requires_outcome$'	'*)
-    _intutic_rr="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    _intutic_rr="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_outcome_check"](*(sys.argv[1:7] + [sys.stdin.read()])))' 'goose' 0 "\${TOOL:-}" "\${INTUTIC_ACTIONS:- }" "\${SESSION_ID:-}" "$_intutic_rr_text" <<< "\${TOOL_INPUT_JSON:-}" 2>/dev/null || printf 'block	PREREQUISITE_UNMET	requires_before	the requires_before check could not run')"
@@ -8346,7 +8452,7 @@ esac
 if [ "$INTUTIC_SNAPSHOT_STATE" = "invalid" ]; then
   case "\${TOOL:-}" in
     mcp__*__*)
-      _intutic_unv="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+      _intutic_unv="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_mcp_unverified"](sys.argv[1]))' "\${TOOL:-}" 2>/dev/null || true)"
@@ -8376,7 +8482,7 @@ fi
 if [ -n "$INTUTIC_MCP_REGISTRY" ]; then
   case "\${TOOL:-}" in
     mcp__*__*)
-      _intutic_reg="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+      _intutic_reg="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_mcp_registry"](sys.argv[1], sys.argv[2]))' "$INTUTIC_MCP_REGISTRY" "\${TOOL:-}" 2>/dev/null || true)"
@@ -8441,7 +8547,7 @@ fi
 # that cannot run refuses.
 case "$_intutic_rr_text" in
   *$'	'scope_paths$'	'*|*$'	'plan_approval$'	'*|*$'	'allow_commands$'	'*)
-    _intutic_tr="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    _intutic_tr="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_trajectory_check"](*(sys.argv[1:4] + [sys.argv[4], sys.stdin.read(), sys.argv[5], sys.argv[6]])))' 'goose' "\${TOOL:-}" "\${SESSION_ID:-}" "$_intutic_rr_text" "$PWD" "\${INTUTIC_WORKSPACE_ID:-}" <<< "\${TOOL_INPUT_JSON:-}" 2>/dev/null || printf 'block	OUT_OF_SCOPE	scope_paths	the scope and plan check could not run')"
@@ -8479,7 +8585,7 @@ if [ "$_intutic_decide_match" = "1" ]; then
       _intutic_dec="allow"$'\\x1f'$'\\x1f'$'\\x1f'"no time was left for the decide rules on \${TOOL:-} within the gate deadline"
     fi
   else
-    _intutic_dec="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    _intutic_dec="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_decide_check"](*sys.argv[1:6], sys.stdin.read()))' 'goose' "\${TOOL:-}" "$_intutic_decide_budget" "\${SESSION_ID:-}" "$_intutic_decide_enforce" <<< "\${TOOL_INPUT_JSON:-}" 2>/dev/null || true)"
@@ -8631,6 +8737,9 @@ if [ "\${#_intutic_two}" != 1 ]; then
 fi
 # The BSD grep macOS ships reads options from GREP_OPTIONS.
 unset GREP_OPTIONS
+# Git for Windows' bash blocks for good on a here-string of about 64 KiB, which
+# it writes to a pipe that holds no more. Up to level 50 bash uses a file.
+case "$OSTYPE" in msys*|cygwin*) BASH_COMPAT=50 ;; esac
 
 # ── Internal deadline ────────────────────────────────────────────────────────
 # Most harnesses run a call whose hook outlives their timeout as if the hook had
@@ -8650,7 +8759,14 @@ intutic_deadline() {
 }
 trap intutic_deadline USR1
 INTUTIC_GATE_PID=$$
-INTUTIC_WATCHDOG_PID="$( { ( sleep 9; pkill -P "$INTUTIC_GATE_PID" 2>/dev/null; kill -USR1 "$INTUTIC_GATE_PID" 2>/dev/null ) </dev/null >/dev/null 2>&1 & } ; echo $! )"
+# Git for Windows has ps and no pkill.
+intutic_stop_children() {
+  pkill -P "$INTUTIC_GATE_PID" 2>/dev/null && return 0
+  ps -ef 2>/dev/null | while read -r _ _pid _ppid _; do
+    [ "$_ppid" != "$INTUTIC_GATE_PID" ] || kill "$_pid" 2>/dev/null
+  done
+}
+INTUTIC_WATCHDOG_PID="$( { ( sleep 9; intutic_stop_children; kill -USR1 "$INTUTIC_GATE_PID" 2>/dev/null ) </dev/null >/dev/null 2>&1 & } ; echo $! )"
 
 # Source runtime credentials (never embedded in this file)
 if [ -f "<ROOT>/.intutic/env/runtime.env" ]; then
@@ -8678,6 +8794,10 @@ if [ -z "$INTUTIC_PYTHON3" ] || [ ! -x "$INTUTIC_PYTHON3" ]; then
   echo "[Intutic Governance] Install python3, or unset the Intutic hooks to run ungoverned." >&2
   exit 2
 fi
+# Windows' own Python reads and writes text in the machine's code page, and -I
+# ignores PYTHONUTF8. Only its path has a backslash.
+INTUTIC_PY_UTF8=
+case "$INTUTIC_PYTHON3" in *\\\\*) INTUTIC_PY_UTF8=-Xutf8 ;; esac
 
 # The phrase matcher and the hold classifier (GATE_PY_LIB in gateBody.ts),
 # for the extractor below and for phrase-subject rules. A quoted heredoc, so
@@ -10132,16 +10252,46 @@ def _normalise_path(p):
     return "/" + "/".join(parts)
 
 
+def _windows_path(p):
+    """A Windows path as its volume and the POSIX path on it, or None for one that names no single place."""
+    s = p.replace("\\\\", "/")
+    drive = _ascii_lower(s[:1])
+    if "a" <= drive <= "z" and s[1:3] == ":/":
+        return drive + ":", s[2:]
+    parts = s.split("/")
+    if s[:2] != "//" or len(parts) < 4 or parts[2] in ("", "?", ".") or parts[3] == "":
+        return None
+    return _ascii_lower("/".join(parts[:4])), "/" + "/".join(parts[4:])
+
+
 def scope_relative_path(target, cwd, root):
     """target relative to the workspace root, or None when outside it, under ~, or unresolvable."""
-    if target == "" or target[:1] == "~" or cwd[:1] != "/" or root[:1] != "/":
+    if target == "" or target[:1] == "~":
         return None
+    win = _windows_path(root)
+    if win is not None:
+        at = _windows_path(cwd)
+        named = _windows_path(target)
+        slashed = target.replace("\\\\", "/")
+        if at is None or (at if named is None else named)[0] != win[0]:
+            return None
+        if named is None and (":" in slashed or slashed[:2] == "//"):
+            return None
+        if any(seg not in ("", ".", "..") and seg.strip(". ") == "" for seg in slashed.split("/")):
+            return None
+        target, cwd, root = slashed if named is None else named[1], at[1], win[1]
+    if cwd[:1] != "/" or root[:1] != "/":
+        return None
+
+    def same(a, b):
+        return a == b or (win is not None and _ascii_lower(a) == _ascii_lower(b))
+
     absolute = _normalise_path(target if target[:1] == "/" else cwd + "/" + target)
     base = _normalise_path(root)
-    if absolute == base:
+    if same(absolute, base):
         return ""
     head = "/" if base == "/" else base + "/"
-    return absolute[len(head):] if absolute[:len(head)] == head else None
+    return absolute[len(head):] if same(absolute[:len(head)], head) else None
 
 
 def is_plan_exempt_tool(tool):
@@ -11538,7 +11688,7 @@ def intutic_decide_check(harness, tool, budget_ms, session_id, enforce, tool_inp
 INTUTIC_PY_LIB_END
 export INTUTIC_PY_LIB
 
-INTUTIC_FIELDS="$(printf '%s' "$INPUT" | "$INTUTIC_PYTHON3" -I -S -c '
+INTUTIC_FIELDS="$(printf '%s' "$INPUT" | "$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c '
 import os, sys, json
 def clean(v):
     return " ".join(str(v).split()) if isinstance(v, str) else ""
@@ -11724,7 +11874,7 @@ log_event() {
 # payload was captured and carries an exit code (POST_TOOL_OBSERVABLE: 0).
 if [ "\${INTUTIC_POST_MODE:-0}" = "1" ]; then
   if [ "0" = "1" ]; then
-    "$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    "$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_post_record"](sys.argv[1], sys.stdin.read()))' 'hermes' <<< "\${INPUT:-}" >/dev/null 2>&1 || true
@@ -11753,7 +11903,7 @@ _intutic_chaos_destructive=0
 # goes in on stdin, for the event's hash of the arguments.
 intutic_chaos_decide() {
   [ "$INTUTIC_CHAOS_ACTIVE" = "1" ] && [ "$_intutic_chaos_done" = "0" ] || return 0
-  "$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+  "$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_chaos_call"](*sys.argv[1:7], sys.stdin.read()))' "\${TOOL:-unknown}" "$1" "$_intutic_chaos_rule" "$_intutic_chaos_destructive" "$_intutic_chaos_hit" "\${2:-}" <<< "\${TOOL_INPUT_JSON:-}" || true
@@ -11766,7 +11916,7 @@ if [ -z "\${1:-}" ] && [ -n "\${INTUTIC_CHAOS_PLAN:-}" ]; then
   # A plan that is set but unreadable refuses, as an unreadable payload does:
   # an experiment run without the faults it asked for reports a resilience it
   # never measured.
-  _intutic_chaos_err="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+  _intutic_chaos_err="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_chaos_begin"]())' 2>/dev/null || echo "INTUTIC_CHAOS_PLAN could not be read")"
@@ -11840,52 +11990,53 @@ INTUTIC_FLOOR=(
   'secrets.intutic_virtual_key	block	-	content	Intutic virtual key detected in the content this call would write. Writing a live credential into a file is one commit away from shipping it; reference it from the environment instead.	vk_[a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9]'
   'secrets.intutic_gateway_token	block	-	content	Intutic gateway token detected in the content this call would write. Writing a live credential into a file is one commit away from shipping it; reference it from the environment instead.	gwk_[a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9]'
   'secrets.stripe_secret_key	block	-	content	Stripe live secret key detected in the content this call would write. Writing a live credential into a file is one commit away from shipping it; reference it from the environment instead.	sk_live_[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]'
-  'skill_surface.agents_skills_write	warn	-	target	Write or edit targets a .agents/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown	\\.agents/skills/'
-  'skill_surface.claude_skills_write	warn	-	target	Write or edit targets a .claude/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown	\\.claude/skills/'
-  'path.intutic_hooks	block	-	any	Shell command references the governance-protected path .intutic/hooks	\\.intutic/hooks'
-  'path.intutic_integrity_json	block	-	any	Shell command references the governance-protected path .intutic/integrity.json	\\.intutic/integrity\\.json'
-  'path.intutic_events	block	-	any	Shell command references the governance-protected path .intutic/events	\\.intutic/events'
-  'path.intutic_env	block	-	any	Shell command references the governance-protected path .intutic/env	\\.intutic/env'
-  'path.intutic_decide	block	-	any	Shell command references the governance-protected path .intutic/decide	\\.intutic/decide'
-  'path.intutic_credentials	block	-	any	Shell command references the governance-protected path .intutic/credentials	\\.intutic/credentials'
-  'path.claude_settings_json	block	-	any	Shell command references the governance-protected path .claude/settings.json	\\.claude/settings\\.json'
-  'path.claude_settings_local_json	block	-	any	Shell command references the governance-protected path .claude/settings.local.json	\\.claude/settings\\.local\\.json'
-  'path.cursor_hooks_json	block	-	any	Shell command references the governance-protected path .cursor/hooks.json	\\.cursor/hooks\\.json'
-  'path.etc_cursor_hooks_json	block	-	any	Shell command references the governance-protected path /etc/cursor/hooks.json	/etc/cursor/hooks\\.json'
-  'path.Application_Support_Cursor_hooks_json	block	-	any	Shell command references the governance-protected path Application Support/Cursor/hooks.json	Application Support/Cursor/hooks\\.json'
-  'path.ProgramData_backslash_Cursor_backslash_hooks_json	block	-	any	Shell command references the governance-protected path ProgramData\\Cursor\\hooks.json	ProgramData\\\\Cursor\\\\hooks\\.json'
-  'path.ProgramData_Cursor_hooks_json	block	-	any	Shell command references the governance-protected path ProgramData/Cursor/hooks.json	ProgramData/Cursor/hooks\\.json'
-  'path.clinerules_hooks	block	-	any	Shell command references the governance-protected path .clinerules/hooks	\\.clinerules/hooks'
-  'path.codeium_windsurf_hooks_json	block	-	any	Shell command references the governance-protected path .codeium/windsurf/hooks.json	\\.codeium/windsurf/hooks\\.json'
-  'path.codeium_hooks_json	block	-	any	Shell command references the governance-protected path .codeium/hooks.json	\\.codeium/hooks\\.json'
-  'path.windsurf_hooks_json	block	-	any	Shell command references the governance-protected path .windsurf/hooks.json	\\.windsurf/hooks\\.json'
-  'path.openhands_hooks_json	block	-	any	Shell command references the governance-protected path .openhands/hooks.json	\\.openhands/hooks\\.json'
-  'path.gemini_settings_json	block	-	any	Shell command references the governance-protected path .gemini/settings.json	\\.gemini/settings\\.json'
-  'path.gemini_config_hooks_json	block	-	any	Shell command references the governance-protected path .gemini/config/hooks.json	\\.gemini/config/hooks\\.json'
-  'path.agents_hooks_json	block	-	any	Shell command references the governance-protected path .agents/hooks.json	\\.agents/hooks\\.json'
-  'path.agents_plugins_intutic_governance	block	-	any	Shell command references the governance-protected path .agents/plugins/intutic-governance	\\.agents/plugins/intutic-governance'
-  'path.muse_hooks_json	block	-	any	Shell command references the governance-protected path .muse/hooks.json	\\.muse/hooks\\.json'
-  'path.config_muse_settings_json	block	-	any	Shell command references the governance-protected path .config/muse/settings.json	\\.config/muse/settings\\.json'
-  'path.config_muse_intutic_managed_hooks_json	block	-	any	Shell command references the governance-protected path .config/muse/intutic-managed-hooks.json	\\.config/muse/intutic-managed-hooks\\.json'
-  'path.grok_hooks	block	-	any	Shell command references the governance-protected path .grok/hooks	\\.grok/hooks'
-  'path.grok_config_toml	block	-	any	Shell command references the governance-protected path .grok/config.toml	\\.grok/config\\.toml'
-  'path.grok_trusted_folders_toml	block	-	any	Shell command references the governance-protected path .grok/trusted_folders.toml	\\.grok/trusted_folders\\.toml'
-  'path.dsh_profiles	block	-	any	Shell command references the governance-protected path .dsh/profiles	\\.dsh/profiles'
-  'path.dsh_cordis_patch_yml	block	-	any	Shell command references the governance-protected path .dsh/cordis.patch.yml	\\.dsh/cordis\\.patch\\.yml'
-  'path.dsh_settings_yaml	block	-	any	Shell command references the governance-protected path .dsh/settings.yaml	\\.dsh/settings\\.yaml'
-  'path.opencode_plugins	block	-	any	Shell command references the governance-protected path .opencode/plugins	\\.opencode/plugins'
-  'path.opencode_plugin	block	-	any	Shell command references the governance-protected path .opencode/plugin	\\.opencode/plugin'
-  'path.config_opencode_plugins	block	-	any	Shell command references the governance-protected path .config/opencode/plugins	\\.config/opencode/plugins'
-  'path.pi_agent_extensions	block	-	any	Shell command references the governance-protected path .pi/agent/extensions	\\.pi/agent/extensions'
-  'path.openclaw_openclaw_json	block	-	any	Shell command references the governance-protected path .openclaw/openclaw.json	\\.openclaw/openclaw\\.json'
-  'path.pi_extensions	block	-	any	Shell command references the governance-protected path .pi/extensions	\\.pi/extensions'
-  'path.codex_hooks_json	block	-	any	Shell command references the governance-protected path .codex/hooks.json	\\.codex/hooks\\.json'
-  'path.codex_config_toml	block	-	any	Shell command references the governance-protected path .codex/config.toml	\\.codex/config\\.toml'
-  'path.github_hooks_intutic_governance_json	block	-	any	Shell command references the governance-protected path .github/hooks/intutic-governance.json	\\.github/hooks/intutic-governance\\.json'
-  'path.copilot_hooks_intutic_governance_json	block	-	any	Shell command references the governance-protected path .copilot/hooks/intutic-governance.json	\\.copilot/hooks/intutic-governance\\.json'
-  'path.hermes_config_yaml	block	-	any	Shell command references the governance-protected path .hermes/config.yaml	\\.hermes/config\\.yaml'
-  'path.config_goose_config_yaml	block	-	any	Shell command references the governance-protected path .config/goose/config.yaml	\\.config/goose/config\\.yaml'
-  'path.open_webui_intutic_governance_filter_py	block	-	any	Shell command references the governance-protected path .open-webui/intutic-governance-filter.py	\\.open-webui/intutic-governance-filter\\.py'
+  'skill_surface.agents_skills_write	warn	-	target	Write or edit targets a .agents/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown	\\.agents(/|\\\\)+skills(/|\\\\)+'
+  'skill_surface.claude_skills_write	warn	-	target	Write or edit targets a .claude/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown	\\.claude(/|\\\\)+skills(/|\\\\)+'
+  'path.intutic_hooks	block	-	any	Shell command references the governance-protected path .intutic/hooks	\\.intutic(/|\\\\)+hooks'
+  'path.intutic_integrity_json	block	-	any	Shell command references the governance-protected path .intutic/integrity.json	\\.intutic(/|\\\\)+integrity\\.json'
+  'path.intutic_events	block	-	any	Shell command references the governance-protected path .intutic/events	\\.intutic(/|\\\\)+events'
+  'path.intutic_env	block	-	any	Shell command references the governance-protected path .intutic/env	\\.intutic(/|\\\\)+env'
+  'path.intutic_decide	block	-	any	Shell command references the governance-protected path .intutic/decide	\\.intutic(/|\\\\)+decide'
+  'path.intutic_credentials	block	-	any	Shell command references the governance-protected path .intutic/credentials	\\.intutic(/|\\\\)+credentials'
+  'path.claude_settings_json	block	-	any	Shell command references the governance-protected path .claude/settings.json	\\.claude(/|\\\\)+settings\\.json'
+  'path.claude_settings_local_json	block	-	any	Shell command references the governance-protected path .claude/settings.local.json	\\.claude(/|\\\\)+settings\\.local\\.json'
+  'path.cursor_hooks_json	block	-	any	Shell command references the governance-protected path .cursor/hooks.json	\\.cursor(/|\\\\)+hooks\\.json'
+  'path.etc_cursor_hooks_json	block	-	any	Shell command references the governance-protected path /etc/cursor/hooks.json	(/|\\\\)+etc(/|\\\\)+cursor(/|\\\\)+hooks\\.json'
+  'path.Application_Support_Cursor_hooks_json	block	-	any	Shell command references the governance-protected path Application Support/Cursor/hooks.json	Application Support(/|\\\\)+Cursor(/|\\\\)+hooks\\.json'
+  'path.ProgramData_Cursor_hooks_json	block	-	any	Shell command references the governance-protected path ProgramData/Cursor/hooks.json	ProgramData(/|\\\\)+Cursor(/|\\\\)+hooks\\.json'
+  'path.clinerules_hooks	block	-	any	Shell command references the governance-protected path .clinerules/hooks	\\.clinerules(/|\\\\)+hooks'
+  'path.codeium_windsurf_hooks_json	block	-	any	Shell command references the governance-protected path .codeium/windsurf/hooks.json	\\.codeium(/|\\\\)+windsurf(/|\\\\)+hooks\\.json'
+  'path.codeium_hooks_json	block	-	any	Shell command references the governance-protected path .codeium/hooks.json	\\.codeium(/|\\\\)+hooks\\.json'
+  'path.windsurf_hooks_json	block	-	any	Shell command references the governance-protected path .windsurf/hooks.json	\\.windsurf(/|\\\\)+hooks\\.json'
+  'path.openhands_hooks_json	block	-	any	Shell command references the governance-protected path .openhands/hooks.json	\\.openhands(/|\\\\)+hooks\\.json'
+  'path.gemini_settings_json	block	-	any	Shell command references the governance-protected path .gemini/settings.json	\\.gemini(/|\\\\)+settings\\.json'
+  'path.gemini_config_hooks_json	block	-	any	Shell command references the governance-protected path .gemini/config/hooks.json	\\.gemini(/|\\\\)+config(/|\\\\)+hooks\\.json'
+  'path.agents_hooks_json	block	-	any	Shell command references the governance-protected path .agents/hooks.json	\\.agents(/|\\\\)+hooks\\.json'
+  'path.agents_plugins_intutic_governance	block	-	any	Shell command references the governance-protected path .agents/plugins/intutic-governance	\\.agents(/|\\\\)+plugins(/|\\\\)+intutic-governance'
+  'path.muse_hooks_json	block	-	any	Shell command references the governance-protected path .muse/hooks.json	\\.muse(/|\\\\)+hooks\\.json'
+  'path.config_muse_settings_json	block	-	any	Shell command references the governance-protected path .config/muse/settings.json	\\.config(/|\\\\)+muse(/|\\\\)+settings\\.json'
+  'path.config_muse_intutic_managed_hooks_json	block	-	any	Shell command references the governance-protected path .config/muse/intutic-managed-hooks.json	\\.config(/|\\\\)+muse(/|\\\\)+intutic-managed-hooks\\.json'
+  'path.grok_hooks	block	-	any	Shell command references the governance-protected path .grok/hooks	\\.grok(/|\\\\)+hooks'
+  'path.grok_config_toml	block	-	any	Shell command references the governance-protected path .grok/config.toml	\\.grok(/|\\\\)+config\\.toml'
+  'path.grok_trusted_folders_toml	block	-	any	Shell command references the governance-protected path .grok/trusted_folders.toml	\\.grok(/|\\\\)+trusted_folders\\.toml'
+  'path.dsh_profiles	block	-	any	Shell command references the governance-protected path .dsh/profiles	\\.dsh(/|\\\\)+profiles'
+  'path.dsh_cordis_patch_yml	block	-	any	Shell command references the governance-protected path .dsh/cordis.patch.yml	\\.dsh(/|\\\\)+cordis\\.patch\\.yml'
+  'path.dsh_settings_yaml	block	-	any	Shell command references the governance-protected path .dsh/settings.yaml	\\.dsh(/|\\\\)+settings\\.yaml'
+  'path.opencode_plugins	block	-	any	Shell command references the governance-protected path .opencode/plugins	\\.opencode(/|\\\\)+plugins'
+  'path.opencode_plugin	block	-	any	Shell command references the governance-protected path .opencode/plugin	\\.opencode(/|\\\\)+plugin'
+  'path.config_opencode_plugins	block	-	any	Shell command references the governance-protected path .config/opencode/plugins	\\.config(/|\\\\)+opencode(/|\\\\)+plugins'
+  'path.pi_agent_extensions	block	-	any	Shell command references the governance-protected path .pi/agent/extensions	\\.pi(/|\\\\)+agent(/|\\\\)+extensions'
+  'path.openclaw_openclaw_json	block	-	any	Shell command references the governance-protected path .openclaw/openclaw.json	\\.openclaw(/|\\\\)+openclaw\\.json'
+  'path.pi_extensions	block	-	any	Shell command references the governance-protected path .pi/extensions	\\.pi(/|\\\\)+extensions'
+  'path.codex_hooks_json	block	-	any	Shell command references the governance-protected path .codex/hooks.json	\\.codex(/|\\\\)+hooks\\.json'
+  'path.codex_config_toml	block	-	any	Shell command references the governance-protected path .codex/config.toml	\\.codex(/|\\\\)+config\\.toml'
+  'path.github_hooks_intutic_governance_json	block	-	any	Shell command references the governance-protected path .github/hooks/intutic-governance.json	\\.github(/|\\\\)+hooks(/|\\\\)+intutic-governance\\.json'
+  'path.copilot_hooks_intutic_governance_json	block	-	any	Shell command references the governance-protected path .copilot/hooks/intutic-governance.json	\\.copilot(/|\\\\)+hooks(/|\\\\)+intutic-governance\\.json'
+  'path.hermes_config_yaml	block	-	any	Shell command references the governance-protected path .hermes/config.yaml	\\.hermes(/|\\\\)+config\\.yaml'
+  'path.AppData_Local_hermes_config_yaml	block	-	any	Shell command references the governance-protected path AppData/Local/hermes/config.yaml	AppData(/|\\\\)+Local(/|\\\\)+hermes(/|\\\\)+config\\.yaml'
+  'path.config_goose_config_yaml	block	-	any	Shell command references the governance-protected path .config/goose/config.yaml	\\.config(/|\\\\)+goose(/|\\\\)+config\\.yaml'
+  'path.Block_goose_config_config_yaml	block	-	any	Shell command references the governance-protected path Block/goose/config/config.yaml	Block(/|\\\\)+goose(/|\\\\)+config(/|\\\\)+config\\.yaml'
+  'path.open_webui_intutic_governance_filter_py	block	-	any	Shell command references the governance-protected path .open-webui/intutic-governance-filter.py	\\.open-webui(/|\\\\)+intutic-governance-filter\\.py'
 )
 
 # The dynamic tier, read from the policy snapshot. Additive only: it can turn an
@@ -11990,7 +12141,7 @@ if [ -f "$INTUTIC_SNAPSHOT_RULES" ]; then
   # evaluate. This gate evaluates requires_outcome,scope_paths,plan_approval,allow_commands, so it drops the fallback line a
   # decoded record of those kinds names. A python3 that cannot say keeps them all.
   if [ \${#INTUTIC_RULE_RECORDS[@]} -gt 0 ] && [ -n 'requires_outcome,scope_paths,plan_approval,allow_commands' ]; then
-    _intutic_rskip="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    _intutic_rskip="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_rule_skip"](sys.stdin.read(), sys.argv[1]))' 'requires_outcome,scope_paths,plan_approval,allow_commands' <<< "$(printf '%s\\n' "\${INTUTIC_RULE_RECORDS[@]}")" 2>/dev/null || true)"
@@ -12094,7 +12245,7 @@ fi
 # expired into permissiveness, "kill the daemon and wait" would be a supported
 # way to disarm governance.
 if [ "$INTUTIC_SNAPSHOT_STATE" = "ok" ] && [ -n "$INTUTIC_SNAPSHOT_GENERATED" ]; then
-  _intutic_age_days="$("$INTUTIC_PYTHON3" -I -S -c 'import sys,datetime
+  _intutic_age_days="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import sys,datetime
 try:
     t=datetime.datetime.fromisoformat(sys.argv[1].replace("Z","+00:00"))
     print(int((datetime.datetime.now(datetime.timezone.utc)-t).total_seconds()//86400))
@@ -12248,7 +12399,7 @@ intutic_arg_results() {
     intutic_name_hit "$_rec"
     if [ "$_intutic_hit" = "1" ]; then _pats="$_pats$_rargb64"$'\\n'; fi
   done
-  _intutic_arg_results=" $(printf '%s\\n%s' "\${TOOL_INPUT_JSON:-}" "$_pats" | "$INTUTIC_PYTHON3" -I -S -c '
+  _intutic_arg_results=" $(printf '%s\\n%s' "\${TOOL_INPUT_JSON:-}" "$_pats" | "$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c '
 import os, sys, base64, re
 lines = sys.stdin.read().split(chr(10))
 try:
@@ -12298,6 +12449,13 @@ intutic_name_hit() {
   [ -z "$rsrc" ] && return 0
   local _subs=() _ci=
   case "$rflags" in *i*) _ci=i ;; esac
+  # Rules share patterns, a WHERE rule's tool above all, and each grep is a
+  # process, which Windows is slow to start: a pattern is decided once.
+  local _key=$'\\n'"$rsubj $_ci $rsrc"$'\\t'
+  case "\${_intutic_decided:-}" in
+    *"$_key"1$'\\n'*) _intutic_hit=1; return 0 ;;
+    *"$_key"0$'\\n'*) return 0 ;;
+  esac
   # A subject the screen below cleared for this case is left out: no pattern
   # matched it, this rule's included.
   case "$rsubj" in
@@ -12322,7 +12480,7 @@ intutic_name_hit() {
     # here-string bash cannot write fails with status 1, and anything but 0,
     # none included, is a match: failing closed.
     phrase)
-      n=$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys, json
+      n=$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys, json
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write("1" if any(lib["intutic_phrase_rule"](sys.argv[1], c) for c in json.load(sys.stdin)) else "0")' "$rsrc" <<< "$INTUTIC_RAW_COMMAND_JSON" 2>/dev/null) || true
@@ -12360,6 +12518,7 @@ sys.stdout.write("1" if any(lib["intutic_phrase_rule"](sys.argv[1], c) for c in 
     [ "$n" = "0" ] || hit=1
   done
   _intutic_hit="$hit"
+  _intutic_decided="\${_intutic_decided:-}$_key$hit"$'\\n'
 }
 
 intutic_rule_fires() {
@@ -12597,7 +12756,7 @@ fi
 # cannot run refuses.
 case "$_intutic_rr_text" in
   *$'	'requires_outcome$'	'*)
-    _intutic_rr="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    _intutic_rr="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_outcome_check"](*(sys.argv[1:7] + [sys.stdin.read()])))' 'hermes' 0 "\${TOOL:-}" "\${INTUTIC_ACTIONS:- }" "\${SESSION_ID:-}" "$_intutic_rr_text" <<< "\${TOOL_INPUT_JSON:-}" 2>/dev/null || printf 'block	PREREQUISITE_UNMET	requires_before	the requires_before check could not run')"
@@ -12614,7 +12773,7 @@ esac
 if [ "$INTUTIC_SNAPSHOT_STATE" = "invalid" ]; then
   case "\${TOOL:-}" in
     mcp__*__*)
-      _intutic_unv="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+      _intutic_unv="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_mcp_unverified"](sys.argv[1]))' "\${TOOL:-}" 2>/dev/null || true)"
@@ -12644,7 +12803,7 @@ fi
 if [ -n "$INTUTIC_MCP_REGISTRY" ]; then
   case "\${TOOL:-}" in
     mcp__*__*)
-      _intutic_reg="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+      _intutic_reg="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_mcp_registry"](sys.argv[1], sys.argv[2]))' "$INTUTIC_MCP_REGISTRY" "\${TOOL:-}" 2>/dev/null || true)"
@@ -12709,7 +12868,7 @@ fi
 # that cannot run refuses.
 case "$_intutic_rr_text" in
   *$'	'scope_paths$'	'*|*$'	'plan_approval$'	'*|*$'	'allow_commands$'	'*)
-    _intutic_tr="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    _intutic_tr="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_trajectory_check"](*(sys.argv[1:4] + [sys.argv[4], sys.stdin.read(), sys.argv[5], sys.argv[6]])))' 'hermes' "\${TOOL:-}" "\${SESSION_ID:-}" "$_intutic_rr_text" "$PWD" "\${INTUTIC_WORKSPACE_ID:-}" <<< "\${TOOL_INPUT_JSON:-}" 2>/dev/null || printf 'block	OUT_OF_SCOPE	scope_paths	the scope and plan check could not run')"
@@ -12747,7 +12906,7 @@ if [ "$_intutic_decide_match" = "1" ]; then
       _intutic_dec="allow"$'\\x1f'$'\\x1f'$'\\x1f'"no time was left for the decide rules on \${TOOL:-} within the gate deadline"
     fi
   else
-    _intutic_dec="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    _intutic_dec="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_decide_check"](*sys.argv[1:6], sys.stdin.read()))' 'hermes' "\${TOOL:-}" "$_intutic_decide_budget" "\${SESSION_ID:-}" "$_intutic_decide_enforce" <<< "\${TOOL_INPUT_JSON:-}" 2>/dev/null || true)"
@@ -12908,6 +13067,9 @@ if [ "\${#_intutic_two}" != 1 ]; then
 fi
 # The BSD grep macOS ships reads options from GREP_OPTIONS.
 unset GREP_OPTIONS
+# Git for Windows' bash blocks for good on a here-string of about 64 KiB, which
+# it writes to a pipe that holds no more. Up to level 50 bash uses a file.
+case "$OSTYPE" in msys*|cygwin*) BASH_COMPAT=50 ;; esac
 
 # ── Internal deadline ────────────────────────────────────────────────────────
 # Most harnesses run a call whose hook outlives their timeout as if the hook had
@@ -12927,7 +13089,14 @@ intutic_deadline() {
 }
 trap intutic_deadline USR1
 INTUTIC_GATE_PID=$$
-INTUTIC_WATCHDOG_PID="$( { ( sleep 9; pkill -P "$INTUTIC_GATE_PID" 2>/dev/null; kill -USR1 "$INTUTIC_GATE_PID" 2>/dev/null ) </dev/null >/dev/null 2>&1 & } ; echo $! )"
+# Git for Windows has ps and no pkill.
+intutic_stop_children() {
+  pkill -P "$INTUTIC_GATE_PID" 2>/dev/null && return 0
+  ps -ef 2>/dev/null | while read -r _ _pid _ppid _; do
+    [ "$_ppid" != "$INTUTIC_GATE_PID" ] || kill "$_pid" 2>/dev/null
+  done
+}
+INTUTIC_WATCHDOG_PID="$( { ( sleep 9; intutic_stop_children; kill -USR1 "$INTUTIC_GATE_PID" 2>/dev/null ) </dev/null >/dev/null 2>&1 & } ; echo $! )"
 
 INPUT="$(cat)"
 
@@ -12945,6 +13114,10 @@ if [ -z "$INTUTIC_PYTHON3" ] || [ ! -x "$INTUTIC_PYTHON3" ]; then
   echo "[Intutic Governance] Install python3, or unset the Intutic hooks to run ungoverned." >&2
   exit 2
 fi
+# Windows' own Python reads and writes text in the machine's code page, and -I
+# ignores PYTHONUTF8. Only its path has a backslash.
+INTUTIC_PY_UTF8=
+case "$INTUTIC_PYTHON3" in *\\\\*) INTUTIC_PY_UTF8=-Xutf8 ;; esac
 
 # The phrase matcher and the hold classifier (GATE_PY_LIB in gateBody.ts),
 # for the extractor below and for phrase-subject rules. A quoted heredoc, so
@@ -14399,16 +14572,46 @@ def _normalise_path(p):
     return "/" + "/".join(parts)
 
 
+def _windows_path(p):
+    """A Windows path as its volume and the POSIX path on it, or None for one that names no single place."""
+    s = p.replace("\\\\", "/")
+    drive = _ascii_lower(s[:1])
+    if "a" <= drive <= "z" and s[1:3] == ":/":
+        return drive + ":", s[2:]
+    parts = s.split("/")
+    if s[:2] != "//" or len(parts) < 4 or parts[2] in ("", "?", ".") or parts[3] == "":
+        return None
+    return _ascii_lower("/".join(parts[:4])), "/" + "/".join(parts[4:])
+
+
 def scope_relative_path(target, cwd, root):
     """target relative to the workspace root, or None when outside it, under ~, or unresolvable."""
-    if target == "" or target[:1] == "~" or cwd[:1] != "/" or root[:1] != "/":
+    if target == "" or target[:1] == "~":
         return None
+    win = _windows_path(root)
+    if win is not None:
+        at = _windows_path(cwd)
+        named = _windows_path(target)
+        slashed = target.replace("\\\\", "/")
+        if at is None or (at if named is None else named)[0] != win[0]:
+            return None
+        if named is None and (":" in slashed or slashed[:2] == "//"):
+            return None
+        if any(seg not in ("", ".", "..") and seg.strip(". ") == "" for seg in slashed.split("/")):
+            return None
+        target, cwd, root = slashed if named is None else named[1], at[1], win[1]
+    if cwd[:1] != "/" or root[:1] != "/":
+        return None
+
+    def same(a, b):
+        return a == b or (win is not None and _ascii_lower(a) == _ascii_lower(b))
+
     absolute = _normalise_path(target if target[:1] == "/" else cwd + "/" + target)
     base = _normalise_path(root)
-    if absolute == base:
+    if same(absolute, base):
         return ""
     head = "/" if base == "/" else base + "/"
-    return absolute[len(head):] if absolute[:len(head)] == head else None
+    return absolute[len(head):] if same(absolute[:len(head)], head) else None
 
 
 def is_plan_exempt_tool(tool):
@@ -15805,7 +16008,7 @@ def intutic_decide_check(harness, tool, budget_ms, session_id, enforce, tool_inp
 INTUTIC_PY_LIB_END
 export INTUTIC_PY_LIB
 
-INTUTIC_FIELDS="$(printf '%s' "$INPUT" | "$INTUTIC_PYTHON3" -I -S -c '
+INTUTIC_FIELDS="$(printf '%s' "$INPUT" | "$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c '
 import os, sys, json
 def clean(v):
     return " ".join(str(v).split()) if isinstance(v, str) else ""
@@ -16001,7 +16204,7 @@ log_event() {
 # payload was captured and carries an exit code (POST_TOOL_OBSERVABLE: 0).
 if [ "\${INTUTIC_POST_MODE:-0}" = "1" ]; then
   if [ "0" = "1" ]; then
-    "$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    "$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_post_record"](sys.argv[1], sys.stdin.read()))' 'openhands' <<< "\${INPUT:-}" >/dev/null 2>&1 || true
@@ -16030,7 +16233,7 @@ _intutic_chaos_destructive=0
 # goes in on stdin, for the event's hash of the arguments.
 intutic_chaos_decide() {
   [ "$INTUTIC_CHAOS_ACTIVE" = "1" ] && [ "$_intutic_chaos_done" = "0" ] || return 0
-  "$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+  "$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_chaos_call"](*sys.argv[1:7], sys.stdin.read()))' "\${TOOL:-unknown}" "$1" "$_intutic_chaos_rule" "$_intutic_chaos_destructive" "$_intutic_chaos_hit" "\${2:-}" <<< "\${TOOL_INPUT_JSON:-}" || true
@@ -16043,7 +16246,7 @@ if [ -z "\${1:-}" ] && [ -n "\${INTUTIC_CHAOS_PLAN:-}" ]; then
   # A plan that is set but unreadable refuses, as an unreadable payload does:
   # an experiment run without the faults it asked for reports a resilience it
   # never measured.
-  _intutic_chaos_err="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+  _intutic_chaos_err="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_chaos_begin"]())' 2>/dev/null || echo "INTUTIC_CHAOS_PLAN could not be read")"
@@ -16117,52 +16320,53 @@ INTUTIC_FLOOR=(
   'secrets.intutic_virtual_key	block	-	content	Intutic virtual key detected in the content this call would write. Writing a live credential into a file is one commit away from shipping it; reference it from the environment instead.	vk_[a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9]'
   'secrets.intutic_gateway_token	block	-	content	Intutic gateway token detected in the content this call would write. Writing a live credential into a file is one commit away from shipping it; reference it from the environment instead.	gwk_[a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9]'
   'secrets.stripe_secret_key	block	-	content	Stripe live secret key detected in the content this call would write. Writing a live credential into a file is one commit away from shipping it; reference it from the environment instead.	sk_live_[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]'
-  'skill_surface.agents_skills_write	warn	-	target	Write or edit targets a .agents/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown	\\.agents/skills/'
-  'skill_surface.claude_skills_write	warn	-	target	Write or edit targets a .claude/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown	\\.claude/skills/'
-  'path.intutic_hooks	block	-	any	Shell command references the governance-protected path .intutic/hooks	\\.intutic/hooks'
-  'path.intutic_integrity_json	block	-	any	Shell command references the governance-protected path .intutic/integrity.json	\\.intutic/integrity\\.json'
-  'path.intutic_events	block	-	any	Shell command references the governance-protected path .intutic/events	\\.intutic/events'
-  'path.intutic_env	block	-	any	Shell command references the governance-protected path .intutic/env	\\.intutic/env'
-  'path.intutic_decide	block	-	any	Shell command references the governance-protected path .intutic/decide	\\.intutic/decide'
-  'path.intutic_credentials	block	-	any	Shell command references the governance-protected path .intutic/credentials	\\.intutic/credentials'
-  'path.claude_settings_json	block	-	any	Shell command references the governance-protected path .claude/settings.json	\\.claude/settings\\.json'
-  'path.claude_settings_local_json	block	-	any	Shell command references the governance-protected path .claude/settings.local.json	\\.claude/settings\\.local\\.json'
-  'path.cursor_hooks_json	block	-	any	Shell command references the governance-protected path .cursor/hooks.json	\\.cursor/hooks\\.json'
-  'path.etc_cursor_hooks_json	block	-	any	Shell command references the governance-protected path /etc/cursor/hooks.json	/etc/cursor/hooks\\.json'
-  'path.Application_Support_Cursor_hooks_json	block	-	any	Shell command references the governance-protected path Application Support/Cursor/hooks.json	Application Support/Cursor/hooks\\.json'
-  'path.ProgramData_backslash_Cursor_backslash_hooks_json	block	-	any	Shell command references the governance-protected path ProgramData\\Cursor\\hooks.json	ProgramData\\\\Cursor\\\\hooks\\.json'
-  'path.ProgramData_Cursor_hooks_json	block	-	any	Shell command references the governance-protected path ProgramData/Cursor/hooks.json	ProgramData/Cursor/hooks\\.json'
-  'path.clinerules_hooks	block	-	any	Shell command references the governance-protected path .clinerules/hooks	\\.clinerules/hooks'
-  'path.codeium_windsurf_hooks_json	block	-	any	Shell command references the governance-protected path .codeium/windsurf/hooks.json	\\.codeium/windsurf/hooks\\.json'
-  'path.codeium_hooks_json	block	-	any	Shell command references the governance-protected path .codeium/hooks.json	\\.codeium/hooks\\.json'
-  'path.windsurf_hooks_json	block	-	any	Shell command references the governance-protected path .windsurf/hooks.json	\\.windsurf/hooks\\.json'
-  'path.openhands_hooks_json	block	-	any	Shell command references the governance-protected path .openhands/hooks.json	\\.openhands/hooks\\.json'
-  'path.gemini_settings_json	block	-	any	Shell command references the governance-protected path .gemini/settings.json	\\.gemini/settings\\.json'
-  'path.gemini_config_hooks_json	block	-	any	Shell command references the governance-protected path .gemini/config/hooks.json	\\.gemini/config/hooks\\.json'
-  'path.agents_hooks_json	block	-	any	Shell command references the governance-protected path .agents/hooks.json	\\.agents/hooks\\.json'
-  'path.agents_plugins_intutic_governance	block	-	any	Shell command references the governance-protected path .agents/plugins/intutic-governance	\\.agents/plugins/intutic-governance'
-  'path.muse_hooks_json	block	-	any	Shell command references the governance-protected path .muse/hooks.json	\\.muse/hooks\\.json'
-  'path.config_muse_settings_json	block	-	any	Shell command references the governance-protected path .config/muse/settings.json	\\.config/muse/settings\\.json'
-  'path.config_muse_intutic_managed_hooks_json	block	-	any	Shell command references the governance-protected path .config/muse/intutic-managed-hooks.json	\\.config/muse/intutic-managed-hooks\\.json'
-  'path.grok_hooks	block	-	any	Shell command references the governance-protected path .grok/hooks	\\.grok/hooks'
-  'path.grok_config_toml	block	-	any	Shell command references the governance-protected path .grok/config.toml	\\.grok/config\\.toml'
-  'path.grok_trusted_folders_toml	block	-	any	Shell command references the governance-protected path .grok/trusted_folders.toml	\\.grok/trusted_folders\\.toml'
-  'path.dsh_profiles	block	-	any	Shell command references the governance-protected path .dsh/profiles	\\.dsh/profiles'
-  'path.dsh_cordis_patch_yml	block	-	any	Shell command references the governance-protected path .dsh/cordis.patch.yml	\\.dsh/cordis\\.patch\\.yml'
-  'path.dsh_settings_yaml	block	-	any	Shell command references the governance-protected path .dsh/settings.yaml	\\.dsh/settings\\.yaml'
-  'path.opencode_plugins	block	-	any	Shell command references the governance-protected path .opencode/plugins	\\.opencode/plugins'
-  'path.opencode_plugin	block	-	any	Shell command references the governance-protected path .opencode/plugin	\\.opencode/plugin'
-  'path.config_opencode_plugins	block	-	any	Shell command references the governance-protected path .config/opencode/plugins	\\.config/opencode/plugins'
-  'path.pi_agent_extensions	block	-	any	Shell command references the governance-protected path .pi/agent/extensions	\\.pi/agent/extensions'
-  'path.openclaw_openclaw_json	block	-	any	Shell command references the governance-protected path .openclaw/openclaw.json	\\.openclaw/openclaw\\.json'
-  'path.pi_extensions	block	-	any	Shell command references the governance-protected path .pi/extensions	\\.pi/extensions'
-  'path.codex_hooks_json	block	-	any	Shell command references the governance-protected path .codex/hooks.json	\\.codex/hooks\\.json'
-  'path.codex_config_toml	block	-	any	Shell command references the governance-protected path .codex/config.toml	\\.codex/config\\.toml'
-  'path.github_hooks_intutic_governance_json	block	-	any	Shell command references the governance-protected path .github/hooks/intutic-governance.json	\\.github/hooks/intutic-governance\\.json'
-  'path.copilot_hooks_intutic_governance_json	block	-	any	Shell command references the governance-protected path .copilot/hooks/intutic-governance.json	\\.copilot/hooks/intutic-governance\\.json'
-  'path.hermes_config_yaml	block	-	any	Shell command references the governance-protected path .hermes/config.yaml	\\.hermes/config\\.yaml'
-  'path.config_goose_config_yaml	block	-	any	Shell command references the governance-protected path .config/goose/config.yaml	\\.config/goose/config\\.yaml'
-  'path.open_webui_intutic_governance_filter_py	block	-	any	Shell command references the governance-protected path .open-webui/intutic-governance-filter.py	\\.open-webui/intutic-governance-filter\\.py'
+  'skill_surface.agents_skills_write	warn	-	target	Write or edit targets a .agents/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown	\\.agents(/|\\\\)+skills(/|\\\\)+'
+  'skill_surface.claude_skills_write	warn	-	target	Write or edit targets a .claude/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown	\\.claude(/|\\\\)+skills(/|\\\\)+'
+  'path.intutic_hooks	block	-	any	Shell command references the governance-protected path .intutic/hooks	\\.intutic(/|\\\\)+hooks'
+  'path.intutic_integrity_json	block	-	any	Shell command references the governance-protected path .intutic/integrity.json	\\.intutic(/|\\\\)+integrity\\.json'
+  'path.intutic_events	block	-	any	Shell command references the governance-protected path .intutic/events	\\.intutic(/|\\\\)+events'
+  'path.intutic_env	block	-	any	Shell command references the governance-protected path .intutic/env	\\.intutic(/|\\\\)+env'
+  'path.intutic_decide	block	-	any	Shell command references the governance-protected path .intutic/decide	\\.intutic(/|\\\\)+decide'
+  'path.intutic_credentials	block	-	any	Shell command references the governance-protected path .intutic/credentials	\\.intutic(/|\\\\)+credentials'
+  'path.claude_settings_json	block	-	any	Shell command references the governance-protected path .claude/settings.json	\\.claude(/|\\\\)+settings\\.json'
+  'path.claude_settings_local_json	block	-	any	Shell command references the governance-protected path .claude/settings.local.json	\\.claude(/|\\\\)+settings\\.local\\.json'
+  'path.cursor_hooks_json	block	-	any	Shell command references the governance-protected path .cursor/hooks.json	\\.cursor(/|\\\\)+hooks\\.json'
+  'path.etc_cursor_hooks_json	block	-	any	Shell command references the governance-protected path /etc/cursor/hooks.json	(/|\\\\)+etc(/|\\\\)+cursor(/|\\\\)+hooks\\.json'
+  'path.Application_Support_Cursor_hooks_json	block	-	any	Shell command references the governance-protected path Application Support/Cursor/hooks.json	Application Support(/|\\\\)+Cursor(/|\\\\)+hooks\\.json'
+  'path.ProgramData_Cursor_hooks_json	block	-	any	Shell command references the governance-protected path ProgramData/Cursor/hooks.json	ProgramData(/|\\\\)+Cursor(/|\\\\)+hooks\\.json'
+  'path.clinerules_hooks	block	-	any	Shell command references the governance-protected path .clinerules/hooks	\\.clinerules(/|\\\\)+hooks'
+  'path.codeium_windsurf_hooks_json	block	-	any	Shell command references the governance-protected path .codeium/windsurf/hooks.json	\\.codeium(/|\\\\)+windsurf(/|\\\\)+hooks\\.json'
+  'path.codeium_hooks_json	block	-	any	Shell command references the governance-protected path .codeium/hooks.json	\\.codeium(/|\\\\)+hooks\\.json'
+  'path.windsurf_hooks_json	block	-	any	Shell command references the governance-protected path .windsurf/hooks.json	\\.windsurf(/|\\\\)+hooks\\.json'
+  'path.openhands_hooks_json	block	-	any	Shell command references the governance-protected path .openhands/hooks.json	\\.openhands(/|\\\\)+hooks\\.json'
+  'path.gemini_settings_json	block	-	any	Shell command references the governance-protected path .gemini/settings.json	\\.gemini(/|\\\\)+settings\\.json'
+  'path.gemini_config_hooks_json	block	-	any	Shell command references the governance-protected path .gemini/config/hooks.json	\\.gemini(/|\\\\)+config(/|\\\\)+hooks\\.json'
+  'path.agents_hooks_json	block	-	any	Shell command references the governance-protected path .agents/hooks.json	\\.agents(/|\\\\)+hooks\\.json'
+  'path.agents_plugins_intutic_governance	block	-	any	Shell command references the governance-protected path .agents/plugins/intutic-governance	\\.agents(/|\\\\)+plugins(/|\\\\)+intutic-governance'
+  'path.muse_hooks_json	block	-	any	Shell command references the governance-protected path .muse/hooks.json	\\.muse(/|\\\\)+hooks\\.json'
+  'path.config_muse_settings_json	block	-	any	Shell command references the governance-protected path .config/muse/settings.json	\\.config(/|\\\\)+muse(/|\\\\)+settings\\.json'
+  'path.config_muse_intutic_managed_hooks_json	block	-	any	Shell command references the governance-protected path .config/muse/intutic-managed-hooks.json	\\.config(/|\\\\)+muse(/|\\\\)+intutic-managed-hooks\\.json'
+  'path.grok_hooks	block	-	any	Shell command references the governance-protected path .grok/hooks	\\.grok(/|\\\\)+hooks'
+  'path.grok_config_toml	block	-	any	Shell command references the governance-protected path .grok/config.toml	\\.grok(/|\\\\)+config\\.toml'
+  'path.grok_trusted_folders_toml	block	-	any	Shell command references the governance-protected path .grok/trusted_folders.toml	\\.grok(/|\\\\)+trusted_folders\\.toml'
+  'path.dsh_profiles	block	-	any	Shell command references the governance-protected path .dsh/profiles	\\.dsh(/|\\\\)+profiles'
+  'path.dsh_cordis_patch_yml	block	-	any	Shell command references the governance-protected path .dsh/cordis.patch.yml	\\.dsh(/|\\\\)+cordis\\.patch\\.yml'
+  'path.dsh_settings_yaml	block	-	any	Shell command references the governance-protected path .dsh/settings.yaml	\\.dsh(/|\\\\)+settings\\.yaml'
+  'path.opencode_plugins	block	-	any	Shell command references the governance-protected path .opencode/plugins	\\.opencode(/|\\\\)+plugins'
+  'path.opencode_plugin	block	-	any	Shell command references the governance-protected path .opencode/plugin	\\.opencode(/|\\\\)+plugin'
+  'path.config_opencode_plugins	block	-	any	Shell command references the governance-protected path .config/opencode/plugins	\\.config(/|\\\\)+opencode(/|\\\\)+plugins'
+  'path.pi_agent_extensions	block	-	any	Shell command references the governance-protected path .pi/agent/extensions	\\.pi(/|\\\\)+agent(/|\\\\)+extensions'
+  'path.openclaw_openclaw_json	block	-	any	Shell command references the governance-protected path .openclaw/openclaw.json	\\.openclaw(/|\\\\)+openclaw\\.json'
+  'path.pi_extensions	block	-	any	Shell command references the governance-protected path .pi/extensions	\\.pi(/|\\\\)+extensions'
+  'path.codex_hooks_json	block	-	any	Shell command references the governance-protected path .codex/hooks.json	\\.codex(/|\\\\)+hooks\\.json'
+  'path.codex_config_toml	block	-	any	Shell command references the governance-protected path .codex/config.toml	\\.codex(/|\\\\)+config\\.toml'
+  'path.github_hooks_intutic_governance_json	block	-	any	Shell command references the governance-protected path .github/hooks/intutic-governance.json	\\.github(/|\\\\)+hooks(/|\\\\)+intutic-governance\\.json'
+  'path.copilot_hooks_intutic_governance_json	block	-	any	Shell command references the governance-protected path .copilot/hooks/intutic-governance.json	\\.copilot(/|\\\\)+hooks(/|\\\\)+intutic-governance\\.json'
+  'path.hermes_config_yaml	block	-	any	Shell command references the governance-protected path .hermes/config.yaml	\\.hermes(/|\\\\)+config\\.yaml'
+  'path.AppData_Local_hermes_config_yaml	block	-	any	Shell command references the governance-protected path AppData/Local/hermes/config.yaml	AppData(/|\\\\)+Local(/|\\\\)+hermes(/|\\\\)+config\\.yaml'
+  'path.config_goose_config_yaml	block	-	any	Shell command references the governance-protected path .config/goose/config.yaml	\\.config(/|\\\\)+goose(/|\\\\)+config\\.yaml'
+  'path.Block_goose_config_config_yaml	block	-	any	Shell command references the governance-protected path Block/goose/config/config.yaml	Block(/|\\\\)+goose(/|\\\\)+config(/|\\\\)+config\\.yaml'
+  'path.open_webui_intutic_governance_filter_py	block	-	any	Shell command references the governance-protected path .open-webui/intutic-governance-filter.py	\\.open-webui(/|\\\\)+intutic-governance-filter\\.py'
 )
 
 # The dynamic tier, read from the policy snapshot. Additive only: it can turn an
@@ -16267,7 +16471,7 @@ if [ -f "$INTUTIC_SNAPSHOT_RULES" ]; then
   # evaluate. This gate evaluates requires_outcome,scope_paths,plan_approval,allow_commands, so it drops the fallback line a
   # decoded record of those kinds names. A python3 that cannot say keeps them all.
   if [ \${#INTUTIC_RULE_RECORDS[@]} -gt 0 ] && [ -n 'requires_outcome,scope_paths,plan_approval,allow_commands' ]; then
-    _intutic_rskip="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    _intutic_rskip="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_rule_skip"](sys.stdin.read(), sys.argv[1]))' 'requires_outcome,scope_paths,plan_approval,allow_commands' <<< "$(printf '%s\\n' "\${INTUTIC_RULE_RECORDS[@]}")" 2>/dev/null || true)"
@@ -16371,7 +16575,7 @@ fi
 # expired into permissiveness, "kill the daemon and wait" would be a supported
 # way to disarm governance.
 if [ "$INTUTIC_SNAPSHOT_STATE" = "ok" ] && [ -n "$INTUTIC_SNAPSHOT_GENERATED" ]; then
-  _intutic_age_days="$("$INTUTIC_PYTHON3" -I -S -c 'import sys,datetime
+  _intutic_age_days="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import sys,datetime
 try:
     t=datetime.datetime.fromisoformat(sys.argv[1].replace("Z","+00:00"))
     print(int((datetime.datetime.now(datetime.timezone.utc)-t).total_seconds()//86400))
@@ -16525,7 +16729,7 @@ intutic_arg_results() {
     intutic_name_hit "$_rec"
     if [ "$_intutic_hit" = "1" ]; then _pats="$_pats$_rargb64"$'\\n'; fi
   done
-  _intutic_arg_results=" $(printf '%s\\n%s' "\${TOOL_INPUT_JSON:-}" "$_pats" | "$INTUTIC_PYTHON3" -I -S -c '
+  _intutic_arg_results=" $(printf '%s\\n%s' "\${TOOL_INPUT_JSON:-}" "$_pats" | "$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c '
 import os, sys, base64, re
 lines = sys.stdin.read().split(chr(10))
 try:
@@ -16575,6 +16779,13 @@ intutic_name_hit() {
   [ -z "$rsrc" ] && return 0
   local _subs=() _ci=
   case "$rflags" in *i*) _ci=i ;; esac
+  # Rules share patterns, a WHERE rule's tool above all, and each grep is a
+  # process, which Windows is slow to start: a pattern is decided once.
+  local _key=$'\\n'"$rsubj $_ci $rsrc"$'\\t'
+  case "\${_intutic_decided:-}" in
+    *"$_key"1$'\\n'*) _intutic_hit=1; return 0 ;;
+    *"$_key"0$'\\n'*) return 0 ;;
+  esac
   # A subject the screen below cleared for this case is left out: no pattern
   # matched it, this rule's included.
   case "$rsubj" in
@@ -16599,7 +16810,7 @@ intutic_name_hit() {
     # here-string bash cannot write fails with status 1, and anything but 0,
     # none included, is a match: failing closed.
     phrase)
-      n=$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys, json
+      n=$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys, json
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write("1" if any(lib["intutic_phrase_rule"](sys.argv[1], c) for c in json.load(sys.stdin)) else "0")' "$rsrc" <<< "$INTUTIC_RAW_COMMAND_JSON" 2>/dev/null) || true
@@ -16637,6 +16848,7 @@ sys.stdout.write("1" if any(lib["intutic_phrase_rule"](sys.argv[1], c) for c in 
     [ "$n" = "0" ] || hit=1
   done
   _intutic_hit="$hit"
+  _intutic_decided="\${_intutic_decided:-}$_key$hit"$'\\n'
 }
 
 intutic_rule_fires() {
@@ -16874,7 +17086,7 @@ fi
 # cannot run refuses.
 case "$_intutic_rr_text" in
   *$'	'requires_outcome$'	'*)
-    _intutic_rr="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    _intutic_rr="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_outcome_check"](*(sys.argv[1:7] + [sys.stdin.read()])))' 'openhands' 0 "\${TOOL:-}" "\${INTUTIC_ACTIONS:- }" "\${SESSION_ID:-}" "$_intutic_rr_text" <<< "\${TOOL_INPUT_JSON:-}" 2>/dev/null || printf 'block	PREREQUISITE_UNMET	requires_before	the requires_before check could not run')"
@@ -16891,7 +17103,7 @@ esac
 if [ "$INTUTIC_SNAPSHOT_STATE" = "invalid" ]; then
   case "\${TOOL:-}" in
     mcp__*__*)
-      _intutic_unv="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+      _intutic_unv="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_mcp_unverified"](sys.argv[1]))' "\${TOOL:-}" 2>/dev/null || true)"
@@ -16921,7 +17133,7 @@ fi
 if [ -n "$INTUTIC_MCP_REGISTRY" ]; then
   case "\${TOOL:-}" in
     mcp__*__*)
-      _intutic_reg="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+      _intutic_reg="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_mcp_registry"](sys.argv[1], sys.argv[2]))' "$INTUTIC_MCP_REGISTRY" "\${TOOL:-}" 2>/dev/null || true)"
@@ -16986,7 +17198,7 @@ fi
 # that cannot run refuses.
 case "$_intutic_rr_text" in
   *$'	'scope_paths$'	'*|*$'	'plan_approval$'	'*|*$'	'allow_commands$'	'*)
-    _intutic_tr="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    _intutic_tr="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_trajectory_check"](*(sys.argv[1:4] + [sys.argv[4], sys.stdin.read(), sys.argv[5], sys.argv[6]])))' 'openhands' "\${TOOL:-}" "\${SESSION_ID:-}" "$_intutic_rr_text" "$PWD" "\${INTUTIC_WORKSPACE_ID:-}" <<< "\${TOOL_INPUT_JSON:-}" 2>/dev/null || printf 'block	OUT_OF_SCOPE	scope_paths	the scope and plan check could not run')"
@@ -17024,7 +17236,7 @@ if [ "$_intutic_decide_match" = "1" ]; then
       _intutic_dec="allow"$'\\x1f'$'\\x1f'$'\\x1f'"no time was left for the decide rules on \${TOOL:-} within the gate deadline"
     fi
   else
-    _intutic_dec="$("$INTUTIC_PYTHON3" -I -S -c 'import os, sys
+    _intutic_dec="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_decide_check"](*sys.argv[1:6], sys.stdin.read()))' 'openhands' "\${TOOL:-}" "$_intutic_decide_budget" "\${SESSION_ID:-}" "$_intutic_decide_enforce" <<< "\${TOOL_INPUT_JSON:-}" 2>/dev/null || true)"

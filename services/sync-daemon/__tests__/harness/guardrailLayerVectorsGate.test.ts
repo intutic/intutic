@@ -22,7 +22,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -291,7 +291,9 @@ describe('guardrail layer vectors with a decide rule beside them', () => {
           `printf '%s\\n' '${JSON.stringify({ v: 1, outcome: 'refuse', code: 'DECIDE_REFUSED', ruleId: 'decide.local:layer.md#layer-check', reason: 'Decide rule layer-check (Layer check) refused this call' })}'\n`,
         { mode: 0o755 },
       )
-      const env = { INTUTIC_DECIDE_ENGINE_URL: engine.url, INTUTIC_DECIDE_MODEL: 'm', INTUTIC_DECIDE_MODEL_DIGEST: DIGEST, PATH: `${cli}:${process.env.PATH ?? ''}` }
+      // As npm installs it: Windows finds a command by its extension.
+      if (process.platform === 'win32') writeFileSync(join(cli, 'intutic.cmd'), '@sh "%~dp0intutic" %*\r\n')
+      const env = { INTUTIC_DECIDE_ENGINE_URL: engine.url, INTUTIC_DECIDE_MODEL: 'm', INTUTIC_DECIDE_MODEL_DIGEST: DIGEST, PATH: `${cli}${delimiter}${process.env.PATH ?? ''}` }
       const asked = () => (g.runner === 'node' ? engine.requests.length : existsSync(join(cli, 'asked.jsonl')) ? readFileSync(join(cli, 'asked.jsonl'), 'utf8').split('\n').filter((l) => l.trim()).length : 0)
       try {
         for (const [i, v] of vectors.entries()) {

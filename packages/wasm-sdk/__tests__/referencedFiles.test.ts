@@ -38,7 +38,7 @@ let outDir: string
 /** Async, never `spawnSync`: see dropInRules.test.ts for why. */
 function asc(args: string[]): Promise<{ status: number; output: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn('npx', ['--no-install', 'asc', ...args], { cwd: sdkRoot, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn('npx', ['--no-install', 'asc', ...args], { cwd: sdkRoot, stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' })
     let output = ''
     child.stdout.on('data', (d: Buffer) => { output += d.toString() })
     child.stderr.on('data', (d: Buffer) => { output += d.toString() })

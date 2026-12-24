@@ -49,7 +49,7 @@ function runProcess(
   cwd: string,
 ): Promise<{ status: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' })
     let stdout = ''
     let stderr = ''
     child.stdout.setEncoding('utf8')

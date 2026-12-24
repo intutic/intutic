@@ -64,7 +64,7 @@ function paidTierPages(): string[] {
         // site does not publish.
         const head = fs.readFileSync(full, 'utf8').slice(0, 512)
         if (/<Badge[^>]*text="(Cloud|Self-serve\+|Biz Org\+|Enterprise|Self-host)"/.test(head) || entry.name === 'plans.md') {
-          found.push(path.relative(root, full))
+          found.push(path.relative(root, full).split(path.sep).join('/')) // srcExclude takes globs
         }
       }
     }
@@ -131,7 +131,7 @@ function docsPageKey(href: string, fromPage: string): string | null {
 
 /** The pages this build leaves out, keyed as docsPageKey() returns them. */
 const EXCLUDED_PAGE_KEYS = new Set(
-  PAID_TIER_PAGES.map((p) => p.split(path.sep).join('/').replace(/\.md$/, '')),
+  PAID_TIER_PAGES.map((p) => p.replace(/\.md$/, '')),
 )
 
 /**

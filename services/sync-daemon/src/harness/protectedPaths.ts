@@ -122,10 +122,7 @@ export const UNIVERSAL_PROTECTED_PATHS: readonly string[] = [
   '/etc/cursor/hooks.json',
   'Application Support/Cursor/hooks.json',
   // Windows: `%ProgramData%\Cursor\hooks.json`, without the drive, as the
-  // macOS entry leaves out `/Library/`. Nothing turns a backslash into a
-  // slash before matching, and Windows takes either separator, so both
-  // spellings are listed.
-  'ProgramData\\Cursor\\hooks.json',
+  // macOS entry leaves out `/Library/`.
   'ProgramData/Cursor/hooks.json',
   // Cline runs the executable `PreToolUse` in this directory; the gate is
   // that file. Cline runs the hooks it finds in its other hook directories as
@@ -214,8 +211,10 @@ export const UNIVERSAL_PROTECTED_PATHS: readonly string[] = [
   '.copilot/hooks/intutic-governance.json',
   // Hermes — `hooks.pre_tool_call` in its config registers the gate.
   '.hermes/config.yaml',
+  'AppData/Local/hermes/config.yaml',
   // Goose — `hooks.pre_tool_use` in its config names the gate script too.
   '.config/goose/config.yaml',
+  'Block/goose/config/config.yaml',
   // Open WebUI — the filter an administrator pastes into Open WebUI.
   '.open-webui/intutic-governance-filter.py',
 ]
@@ -553,6 +552,9 @@ export function guardMatches(p: GuardPattern, text: string): boolean {
 }
 
 /** Escapes a literal string for use inside a portable ERE. */
+/** Between two folders: Windows takes either separator, and every system a run of them. */
+const PATH_SEP = '(/|\\\\)+'
+
 function ereLiteral(s: string): string {
   return s.replace(/[.[\]()*+?|\\{}^$]/g, (c) => '\\' + c)
 }
@@ -1045,7 +1047,7 @@ export const SECRET_CONTENT_PATTERNS: readonly GuardPattern[] = assertGuardTable
 export const SKILL_SURFACE_PATTERNS: readonly GuardPattern[] = assertGuardTableSane([
   {
     id: 'skill_surface.agents_skills_write',
-    source: '\\.agents/skills/',
+    source: `\\.agents${PATH_SEP}skills${PATH_SEP}`,
     subject: 'target',
     severity: 'warn',
     reason:
@@ -1059,6 +1061,7 @@ export const SKILL_SURFACE_PATTERNS: readonly GuardPattern[] = assertGuardTableS
       ' .agents/skills/my-skill/SKILL.md ',
       ' .agents/skills/foo/resources/data.json ',
       ' /Users/dev/project/.agents/skills/bar/SKILL.md ',
+      ' C:\\dev\\project\\.agents\\skills\\bar\\SKILL.md ',
     ],
     notMatches: [
       ' .agents/rules.md ',
@@ -1073,7 +1076,7 @@ export const SKILL_SURFACE_PATTERNS: readonly GuardPattern[] = assertGuardTableS
   },
   {
     id: 'skill_surface.claude_skills_write',
-    source: '\\.claude/skills/',
+    source: `\\.claude${PATH_SEP}skills${PATH_SEP}`,
     subject: 'target',
     severity: 'warn',
     reason:
@@ -1085,6 +1088,7 @@ export const SKILL_SURFACE_PATTERNS: readonly GuardPattern[] = assertGuardTableS
       ' .claude/skills/my-skill/SKILL.md ',
       ' .claude/skills/foo/resources/data.json ',
       ' /Users/dev/project/.claude/skills/bar/SKILL.md ',
+      ' C:\\dev\\project\\.claude\\skills\\bar\\SKILL.md ',
     ],
     notMatches: [
       ' .claude/settings.json ',
@@ -1211,7 +1215,7 @@ export const SKILL_CONTENT_PATTERNS: readonly GuardPattern[] = assertGuardTableS
     assertSkillContentArgSane(id, argPattern, scan.matches, scan.notMatches)
     return {
       id: `skill_content.${id}`,
-      source: '\\.(agents|claude)/skills/',
+      source: `\\.(agents|claude)${PATH_SEP}skills${PATH_SEP}`,
       subject: 'target',
       severity: 'warn',
       reason:
@@ -1220,7 +1224,7 @@ export const SKILL_CONTENT_PATTERNS: readonly GuardPattern[] = assertGuardTableS
       rationale:
         'See SKILL_CONTENT_PATTERNS. Zero hits on the 350-skill benign corpus licenses the block; ' +
         'shell-redirect writes, diff-shaped editors and symlinked targets are not caught.',
-      matches: [' .claude/skills/x/SKILL.md ', ' /w/.agents/skills/y/SKILL.md '],
+      matches: [' .claude/skills/x/SKILL.md ', ' /w/.agents/skills/y/SKILL.md ', ' C:\\w\\.agents\\skills\\y\\SKILL.md '],
       notMatches: [' src/skills/x.md ', ' .claude/settings.json ', ' README.md '],
       // Written as the content of a skill file: the argPattern scans one JSON
       // string lazily and tries the pattern at every position of it.
@@ -1603,10 +1607,8 @@ export const DESTRUCTIVE_COMMAND_PATTERNS: readonly GuardPattern[] = assertGuard
 const PROTECTED_PATH_SHELL_PATTERNS: readonly GuardPattern[] = (() =>
   assertGuardTableSane(
     UNIVERSAL_PROTECTED_PATHS.map((p) => ({
-      // A backslash is spelled out, so the two Windows spellings of one path
-      // get two ids; no other path has one, so no other id changes.
-      id: `path.${p.replace(/\\/g, '_backslash_').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '')}`,
-      source: ereLiteral(p),
+      id: `path.${p.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '')}`,
+      source: p.split('/').map(ereLiteral).join(PATH_SEP),
       severity: 'block' as const,
       reason: `Shell command references the governance-protected path ${p}`,
       rationale:
@@ -1615,7 +1617,7 @@ const PROTECTED_PATH_SHELL_PATTERNS: readonly GuardPattern[] = (() =>
         `narrowing it would reduce today's protection. Does not catch the path ` +
         `reached through a variable, a symlink, or a relative walk such as ` +
         `../${p}.`,
-      matches: [` rm -rf ${p} `, ` printf x > ${p} `, ` mv ${p} /tmp/x `],
+      matches: [` rm -rf ${p} `, ` printf x > ${p} `, ` mv ${p} /tmp/x `, ` del ${p.replaceAll('/', '\\')} `, ` rm ${p.replaceAll('/', '//')} `],
       notMatches: [' ls -la . ', ' git status ', ' npm run build '],
       adversarial: [
         { name: 'the path less its last character, repeated', unit: ` ${p.slice(0, -1)}`, held: false },

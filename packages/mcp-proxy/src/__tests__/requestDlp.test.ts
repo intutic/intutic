@@ -61,9 +61,12 @@ async function sendLine(line: string, policy = new Policy(), failOpen = true) {
     return true
   })
   try {
-    handleHarnessLine(line, pending, new ToolCallInterceptor(policy, emitter, failOpen, 'db'), (l) => forwarded.push(l))
-    // A tools/call is decided asynchronously; nothing else is.
-    await new Promise((r) => setTimeout(r, 30))
+    const interceptor = new ToolCallInterceptor(policy, emitter, failOpen, 'db')
+    const decide = vi.spyOn(interceptor, 'decide')
+    handleHarnessLine(line, pending, interceptor, (l) => forwarded.push(l))
+    // A tools/call is decided asynchronously, and answered once it is; nothing else is.
+    await Promise.allSettled(decide.mock.results.map((r) => r.value))
+    await new Promise((r) => setTimeout(r, 0))
   } finally {
     spy.mockRestore()
   }

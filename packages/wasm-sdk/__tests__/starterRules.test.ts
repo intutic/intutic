@@ -105,7 +105,7 @@ describe('starter rule library', () => {
     const res = spawnSync(
       'npx',
       ['--no-install', 'asc', 'assembly/index.ts', '-o', wasmPath, '--optimize', '--exportRuntime'],
-      { cwd: sdkRoot, encoding: 'utf8' },
+      { cwd: sdkRoot, encoding: 'utf8', shell: process.platform === 'win32' },
     )
     if (res.status !== 0) throw new Error(`asc failed:\n${res.stderr}`)
   }, 180_000)

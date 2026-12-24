@@ -35,6 +35,25 @@ export function resolveProxyBinary(): string {
 }
 
 /**
+ * How to spawn the proxy with no arguments. npm's shim on Windows is `intutic-proxy.cmd`, which
+ * spawn() starts only through a shell, so that one is found here and passed by its quoted path. The
+ * shell does not quote arguments: a caller that has some uses {@link resolveProxyBinary}.
+ */
+export function proxyCommand(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): { command: string; shell: boolean } {
+  const command = resolveProxyBinary()
+  if (platform === 'win32' && command === 'intutic-proxy') {
+    const dir = (env.PATH ?? '')
+      .split(node_path.delimiter)
+      .find((d) => d && node_fs.existsSync(node_path.join(d, 'intutic-proxy.cmd')))
+    if (dir) return { command: `"${node_path.join(dir, 'intutic-proxy.cmd')}"`, shell: true }
+  }
+  return { command, shell: false }
+}
+
+/**
  * What to add to a spawned proxy's environment so an `intutic exec --sandbox`
  * container can reach it. The proxy listens on loopback unless
  * `INTUTIC_PROXY_BIND` says otherwise. A container reaches it as

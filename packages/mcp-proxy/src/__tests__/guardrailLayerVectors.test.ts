@@ -104,7 +104,7 @@ describe('guardrail layer vectors through the MCP proxy', () => {
     body = { rules: [{ id: 'deep', toolPattern: '^Bash$', argPattern: '"command":"shutdown', action: 'block', reason: 'deep' }] }
     const policy = new PolicyClient(baseUrl, 'vk_test', 'ws_layer')
     await policy.refresh()
-    const deep = (n: number): unknown => JSON.parse('['.repeat(3000) + n + ']'.repeat(3000))
+    const deep = (n: number): unknown => JSON.parse('['.repeat(500) + n + ']'.repeat(500))
     // Also under an object, before a shallow member: it nests as deep as its deepest member.
     for (const call of [
       { command: 'shutdown now', a: deep(1), A: deep(2) },

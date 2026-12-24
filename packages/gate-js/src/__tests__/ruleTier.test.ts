@@ -108,7 +108,7 @@ describe('the shared modules this package carries', () => {
   it('decides test outcomes in linear time', () => {
     const V = JSON.parse(readFileSync(join(SHARED, 'fixtures/test-outcome-vectors.json'), 'utf-8'))
     for (const [name, , unit, times] of V.adversarial as Array<[string, string, string, number]>) {
-      const outputs = { 1: unit.repeat(Math.ceil(times / 4)), 4: unit.repeat(Math.ceil(times / 4) * 4) }
+      const outputs = { 1: unit.repeat(Math.ceil(times / 16)), 16: unit.repeat(Math.ceil(times / 16) * 16) }
       expectLinearTime(name, (scale) => {
         decideTestOutcome({ output: outputs[scale] })
         extractExitCode(outputs[scale])
@@ -143,9 +143,9 @@ describe('the classifier and the lanes', () => {
 
   it('classifies an rm -rf outside the tree in linear time', () => {
     const unit = 'rm -rf a '
-    const commands = { 1: unit.repeat(5000), 4: unit.repeat(20000) }
+    const commands = { 1: unit.repeat(1250), 16: unit.repeat(20000) }
     expectLinearTime('rm -rf words', (scale) => classify('bash', { command: commands[scale] }))
-    const quotes = { 1: 'rm -rf "' + '"'.repeat(20000) + 'x', 4: 'rm -rf "' + '"'.repeat(80000) + 'x' }
+    const quotes = { 1: 'rm -rf "' + '"'.repeat(5000) + 'x', 16: 'rm -rf "' + '"'.repeat(80000) + 'x' }
     expectLinearTime('rm -rf quotes', (scale) => classify('bash', { command: quotes[scale] }))
   })
 })

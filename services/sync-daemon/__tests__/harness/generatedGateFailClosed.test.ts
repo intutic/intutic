@@ -129,7 +129,7 @@ function gateEnv(g: GateEntry, snapshot?: string): NodeJS.ProcessEnv {
   const root = roots.get(g.name)!
   return {
     ...process.env,
-    HOME: root,
+    HOME: root, USERPROFILE: root,
     USERPROFILE: root,
     INTUTIC_SNAPSHOT_RULES: snapshot ?? join(home, 'no-such.rules'),
   }

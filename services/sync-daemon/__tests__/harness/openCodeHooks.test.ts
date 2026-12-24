@@ -57,7 +57,7 @@ describe('writeOpenCodeHooks', () => {
   it('embeds the workspace id and the events log path, and installs no process-level handlers', () => {
     const body = buildPluginScript(PROXY_URL, '/ws/root', 'ws_abc')
     expect(body).toContain('_intuticWsId = "ws_abc"')
-    expect(body).toContain('/ws/root/.intutic/events/hook-events.jsonl')
+    expect(body).toContain(JSON.stringify(join('/ws/root', '.intutic', 'events', 'hook-events.jsonl')))
     expect(body).not.toContain("process.on('uncaughtException'")
     expect(body).not.toContain('process.exit(')
   })

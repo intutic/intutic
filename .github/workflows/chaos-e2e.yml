@@ -10,7 +10,8 @@
 # plan_loaded per component, probe outcomes.
 #
 # Runs when the code that injects, records or scores a fault changes, or the
-# sandbox it runs in, or the suite itself.
+# sandbox it runs in, or the suite itself. The second job is the same suite on
+# Windows, where paths, line endings and stopping a process all differ.
 # ─────────────────────────────────────────────────────────────
 
 name: Chaos e2e
@@ -111,6 +112,83 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: chaos-e2e-reports
+          path: |
+            ${{ runner.temp }}/chaos-e2e/reports
+            ${{ runner.temp }}/chaos-e2e/*.log
+          retention-days: 14
+
+  chaos-e2e-windows:
+    name: Chaos e2e on Windows
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      # The engine below, for the docker command Windows runners have. It has no BuildKit.
+      DOCKER_HOST: npipe:////./pipe/podman-machine-default
+      DOCKER_BUILDKIT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+
+      - name: Install pnpm
+        run: npm install -g pnpm@11.6.0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          toolchain: 1.98.0
+
+      - name: Cache cargo registry and the proxy build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-chaos-e2e-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-chaos-e2e-
+
+      # The runner's own Docker runs Windows containers only. This is the setup
+      # apps/docs/guide/sandboxed-execution.md gives for Podman on Windows:
+      # 192.168.127.254 is the address that leads to Windows' loopback.
+      - name: Start an engine for Linux containers
+        shell: pwsh
+        run: |
+          choco install podman-cli -y --no-progress | Select-Object -Last 3
+          $env:PATH = [Environment]::GetEnvironmentVariable('PATH','Machine') + ';' + $env:PATH
+          podman machine init --user-mode-networking --rootful
+          podman machine start
+          podman machine ssh "sudo mkdir -p /etc/containers/containers.conf.d && printf '[containers]\nhost_containers_internal_ip=\""192.168.127.254\""\n' | sudo tee /etc/containers/containers.conf.d/99-host.conf && sudo systemctl restart podman.socket podman.service"
+
+      - name: Pull the sandbox base image
+        run: |
+          docker pull -q mirror.gcr.io/library/alpine:3.20
+          docker tag mirror.gcr.io/library/alpine:3.20 alpine:3.20
+
+      - name: Run the chaos e2e suite
+        env:
+          CHAOS_E2E_WORK: ${{ runner.temp }}/chaos-e2e
+        run: tools/scripts/chaos-e2e.sh
+
+      - name: Keep the reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: chaos-e2e-reports-windows
           path: |
             ${{ runner.temp }}/chaos-e2e/reports
             ${{ runner.temp }}/chaos-e2e/*.log

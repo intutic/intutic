@@ -199,7 +199,7 @@ async fn send(
 async fn recorded_decision_calls_are_governed_end_to_end() {
     let home: PathBuf = std::env::temp_dir().join(format!("dt-e2e-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&home).unwrap();
-    std::env::set_var("HOME", &home);
+    std::env::set_var(intutic_proxy::paths::HOME_VAR, &home);
     for var in [
         "UPSTREAM_URL",
         "CONTROL_PLANE_URL",

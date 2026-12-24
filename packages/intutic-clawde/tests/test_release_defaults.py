@@ -29,6 +29,7 @@ def _clean_env(monkeypatch, tmp_path):
     monkeypatch.delenv("INTUTIC_SESSION_ID", raising=False)
     # No real ~/.intutic/credentials.json.
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
 
 
 def test_the_flags_are_off_and_there_is_no_default():

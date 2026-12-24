@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 
 import pytest
@@ -60,6 +61,7 @@ def _replay(answer):
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     for k in ("INTUTIC_DECIDE_ENGINE_URL", "INTUTIC_DECIDE_MODEL", "INTUTIC_DECIDE_MODEL_DIGEST", "INTUTIC_DECIDE_BUDGET_MS"):
         monkeypatch.delenv(k, raising=False)
     servers = []
@@ -265,7 +267,8 @@ def test_writes_one_decision_record_per_decision_as_the_cli_does(tmp_path, monke
     assert (rule["ref"], rule["ruleHash"], rule["effective"], rule["when"], rule["outcome"]) == (
         "local:data.md#prod-data-export", RULE_HASH, "enforce", "T", "refuse")
     log_file = next((tmp_path / ".intutic" / "logs").glob("decide-*.jsonl"))
-    assert log_file.stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":
+        assert log_file.stat().st_mode & 0o777 == 0o600
     stats = json.loads((tmp_path / ".intutic" / "decide" / "stats" / f"{RULE_HASH}.json").read_text(encoding="utf-8"))
     assert [d["outcome"] for d in stats["decisions"]] == ["refuse", "allow"]
 

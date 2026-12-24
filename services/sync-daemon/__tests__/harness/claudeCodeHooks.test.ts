@@ -139,6 +139,24 @@ describe('Claude Code PreToolUse Hooks Compiler', () => {
     }
   })
 
+  it('replaces the entries an earlier sync wrote on Windows, where the path has backslashes', async () => {
+    const tempRoot = await node_fs.mkdtemp(node_path.join(node_os.tmpdir(), 'intutic-hooks-win-'))
+    try {
+      const settingsPath = node_path.join(tempRoot, '.claude', 'settings.json')
+      await node_fs.mkdir(node_path.dirname(settingsPath), { recursive: true })
+      const command = `node ${JSON.stringify('C:\\Users\\me\\proj\\.intutic\\hooks\\claude-code-check.js')}`
+      await node_fs.writeFile(settingsPath, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command }] }] } }))
+
+      await updatePreToolUseHooks(tempRoot, mockSops)
+
+      const settings = JSON.parse(await node_fs.readFile(settingsPath, 'utf-8'))
+      expect(settings.hooks.PreToolUse).toHaveLength(5)
+      expect(JSON.stringify(settings)).not.toContain('proj')
+    } finally {
+      await node_fs.rm(tempRoot, { recursive: true, force: true })
+    }
+  })
+
   it("keeps the project's own deny rules, and drops Intutic's when the SOP that made them goes", async () => {
     const tempRoot = await node_fs.mkdtemp(node_path.join(node_os.tmpdir(), 'intutic-hooks-deny-'))
     try {

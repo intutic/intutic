@@ -102,10 +102,8 @@ export interface PolicySnapshotHealth {
 /**
  * The path the gates read.
  *
- * `homedir()`, not `getIntuticDir()`: the daemon writes to
- * `homedir()/.intutic/hooks` on every platform and the emitted gates hardcode
- * the same, so resolving through the Windows `%APPDATA%` branch would have
- * doctor inspect a directory nothing writes to and report every snapshot absent.
+ * The daemon writes to `homedir()/.intutic/hooks` and the emitted gates
+ * hardcode the same.
  */
 export function resolveSnapshotRulesPath(): string {
   const override = process.env.INTUTIC_SNAPSHOT_RULES

@@ -51,15 +51,15 @@ export function resolveAssetName(platform = process.platform, arch = process.arc
 }
 
 /**
- * Absolute path to the shared `~/.intutic/bin` cache.
+ * Absolute path to the shared `~/.intutic/bin` cache, where `intutic start` looks
+ * (`getIntuticDirFor` in tools/cli/src/config/paths.ts).
  *
  * `os.homedir()` can return an empty string when HOME is unset or blank (some
  * CI images, `env -i`, certain daemon contexts). `path.join('', …)` yields a
  * RELATIVE path, which would silently write a ~39MB binary into whatever
  * directory the process happened to start in. Refuse that outright.
  */
-function cacheDir() {
-  const home = os.homedir();
+export function cacheDir(home = os.homedir()) {
   if (!home || !path.isAbsolute(home)) return null;
   return path.join(home, '.intutic', 'bin');
 }

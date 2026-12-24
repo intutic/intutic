@@ -170,7 +170,7 @@ async fn connect_tunnels_intercepted_and_blind() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&home).unwrap();
-    std::env::set_var("HOME", &home);
+    std::env::set_var(intutic_proxy::paths::HOME_VAR, &home);
     std::env::remove_var("INTUTIC_SOPS_DIR");
 
     let config: intutic_proxy::config::ProxyConfig =

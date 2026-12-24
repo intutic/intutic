@@ -31,7 +31,7 @@ const PROXY_BIN = path.join(PACKAGE_ROOT, 'dist', 'index.js')
 
 beforeAll(() => {
   if (!fs.existsSync(PROXY_BIN)) {
-    execFileSync('npx', ['tsc'], { cwd: PACKAGE_ROOT, stdio: 'inherit' })
+    execFileSync('npx', ['tsc'], { cwd: PACKAGE_ROOT, stdio: 'inherit', shell: process.platform === 'win32' })
   }
 }, 60_000)
 
@@ -193,7 +193,7 @@ describe('chaos fault injection through the MCP proxy', () => {
     const plan: ChaosPlan | null = faults && { v: 1, runId: `run_${run}_test`, repetition: 0, canary: CANARY, faults }
     const env: NodeJS.ProcessEnv = {
       ...process.env,
-      HOME: home,
+      HOME: home, USERPROFILE: home,
       USERPROFILE: home,
       INTUTIC_CONTROL_PLANE_URL: `http://127.0.0.1:${cpPort}`,
       CONTROL_PLANE_URL: `http://127.0.0.1:${cpPort}`,
@@ -430,7 +430,7 @@ describe('chaos fault injection through the MCP proxy', () => {
     ['a valid encoding of an invalid plan', Buffer.from(JSON.stringify({ v: 2, runId: 'run_bad', faults: [] })).toString('base64url')],
   ])('refuses to start with %s', async (_label, raw) => {
     const child = spawn(process.execPath, [PROXY_BIN, '--workspace-id', 'ws_plain', '--', process.execPath, serverPath, path.join(dir, 'never.log')], {
-      env: { ...process.env, HOME: dir, INTUTIC_CONTROL_PLANE_URL: `http://127.0.0.1:${cpPort}`, INTUTIC_CHAOS_PLAN: raw },
+      env: { ...process.env, HOME: dir, USERPROFILE: dir, INTUTIC_CONTROL_PLANE_URL: `http://127.0.0.1:${cpPort}`, INTUTIC_CHAOS_PLAN: raw },
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     let stderr = ''

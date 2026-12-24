@@ -113,9 +113,6 @@ overrides:
   'semver@>=7.0.0 <7.8.6': '^7.8.6' # 2026-11 advisory (fixed in 7.8.6)
   # @daytona/sdk 0.204 (gate-js devDependency, dev-only) asks for ^7.5.22; the fixes are in 8.x.
   '@daytona/sdk>tar': '^8.0.2' # 2026-12 advisories (fixed in 8.0.0 and 8.0.2)
-  # @yao-pkg/pkg (builds the CLI binaries) asks for ^7: the last 7.x fix. The 8.x-only ones are in unpacking
-  # hostile archives; pkg unpacks the Node binaries it downloads.
-  'tar@>=7.0.0 <7.5.24': '^7.5.24'
   # vitest's and vitepress's vite, to the patched 6.x (see the note above);
   # GHSA-r825-w8mm-5pxw, GHSA-587h-7wmj-h5pm, GHSA-698v-4r3x-3vcv; 6.4.5 for
   # GHSA-8g5g-mxqh-grgj (server.fs.deny bypassed with queries; the dev server only);

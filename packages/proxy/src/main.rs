@@ -166,6 +166,9 @@ async fn main() -> anyhow::Result<()> {
         return handle_enforce(argv.get(1..).unwrap_or(&[]));
     }
 
+    #[cfg(windows)]
+    intutic_proxy::paths::move_from_appdata();
+
     // Read OTEL endpoint
     let otel_endpoint = std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT")
         .unwrap_or_else(|_| "http://127.0.0.1:4317".to_string());

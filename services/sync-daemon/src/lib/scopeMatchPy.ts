@@ -616,16 +616,47 @@ def _normalise_path(p):
     return "/" + "/".join(parts)
 
 
+def _windows_path(p):
+    """A Windows path as its volume and the POSIX path on it, or None for one that names no single place."""
+    s = p.replace("\\", "/")
+    drive = _ascii_lower(s[:1])
+    if "a" <= drive <= "z" and s[1:3] == ":/":
+        return drive + ":", s[2:]
+    parts = s.split("/")
+    if s[:2] != "//" or len(parts) < 4 or parts[2] in ("", "?", ".") or parts[3] == "":
+        return None
+    return _ascii_lower("/".join(parts[:4])), "/" + "/".join(parts[4:])
+
+
 def scope_relative_path(target, cwd, root):
     """target relative to the workspace root, or None when outside it, under ~, or unresolvable."""
-    if target == "" or target[:1] == "~" or cwd[:1] != "/" or root[:1] != "/":
+    if target == "" or target[:1] == "~":
         return None
+    win = _windows_path(root)
+    if win is not None:
+        at = _windows_path(cwd)
+        named = _windows_path(target)
+        slashed = target.replace("\\", "/")
+        if at is None or (at if named is None else named)[0] != win[0]:
+            return None
+        if named is None and (":" in slashed or slashed[:2] == "//"):
+            return None
+        # Windows drops dots and spaces from the end of a name: it may be a parent.
+        if any(seg not in ("", ".", "..") and seg.strip(". ") == "" for seg in slashed.split("/")):
+            return None
+        target, cwd, root = slashed if named is None else named[1], at[1], win[1]
+    if cwd[:1] != "/" or root[:1] != "/":
+        return None
+
+    def same(a, b):
+        return a == b or (win is not None and _ascii_lower(a) == _ascii_lower(b))
+
     absolute = _normalise_path(target if target[:1] == "/" else cwd + "/" + target)
     base = _normalise_path(root)
-    if absolute == base:
+    if same(absolute, base):
         return ""
     head = "/" if base == "/" else base + "/"
-    return absolute[len(head):] if absolute[:len(head)] == head else None
+    return absolute[len(head):] if same(absolute[:len(head)], head) else None
 
 
 def is_plan_exempt_tool(tool):

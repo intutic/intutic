@@ -737,18 +737,51 @@ function scopeNormalisePath(p: string): string {
 }
 
 /**
+ * A Windows path as its volume and the POSIX path on it: `C:\a` is
+ * `['c:', '/a']`, `\\srv\share\a` is `['//srv/share', '/a']`. Null without a
+ * volume, and for the forms that do not name one place: `C:a` (relative to
+ * that drive's own working folder) and `\\?\`, `\\.\`.
+ */
+function scopeWindowsPath(p: string): [string, string] | null {
+  const s = p.split('\\').join('/')
+  const drive = scopeAsciiLower(s.charAt(0))
+  if (drive >= 'a' && drive <= 'z' && s.slice(1, 3) === ':/') return [drive + ':', s.slice(2)]
+  const parts = s.split('/')
+  if (s.slice(0, 2) !== '//' || parts.length < 4 || parts[2] === '' || parts[2] === '?' || parts[2] === '.' || parts[3] === '') return null
+  return [scopeAsciiLower(parts.slice(0, 4).join('/')), '/' + parts.slice(4).join('/')]
+}
+
+/**
  * `target` relative to the workspace `root` (both resolved against `cwd`
  * when relative), or null when it is outside the root, names a home
  * directory (`~`), or either path is not absolute after resolving. A gate
  * checks the result with {@link isWithinScope}; null is out of scope.
+ *
+ * With a Windows `root`, either slash separates, the root matches in any
+ * ASCII case, and the result has `/`. A name of only dots and spaces is null:
+ * Windows drops them from the end of a name, so it may be a parent.
  */
 export function scopeRelativePath(target: string, cwd: string, root: string): string | null {
-  if (target === '' || target.charAt(0) === '~' || cwd.charAt(0) !== '/' || root.charAt(0) !== '/') return null
+  if (target === '' || target.charAt(0) === '~') return null
+  const win = scopeWindowsPath(root)
+  if (win !== null) {
+    const at = scopeWindowsPath(cwd)
+    const named = scopeWindowsPath(target)
+    const slashed = target.split('\\').join('/')
+    if (at === null || (named === null ? at : named)[0] !== win[0]) return null
+    if (named === null && (slashed.indexOf(':') !== -1 || slashed.slice(0, 2) === '//')) return null
+    for (const seg of slashed.split('/')) if (seg !== '.' && seg !== '..' && /^[. ]+$/.test(seg)) return null
+    target = named === null ? slashed : named[1]
+    cwd = at[1]
+    root = win[1]
+  }
+  if (cwd.charAt(0) !== '/' || root.charAt(0) !== '/') return null
   const abs = scopeNormalisePath(target.charAt(0) === '/' ? target : cwd + '/' + target)
   const base = scopeNormalisePath(root)
-  if (abs === base) return ''
+  const same = (a: string, b: string): boolean => a === b || (win !== null && scopeAsciiLower(a) === scopeAsciiLower(b))
+  if (same(abs, base)) return ''
   const head = base === '/' ? '/' : base + '/'
-  return abs.slice(0, head.length) === head ? abs.slice(head.length) : null
+  return same(abs.slice(0, head.length), head) ? abs.slice(head.length) : null
 }
 
 /** Whether `plan_approval:` lets `tool` run before the plan is approved: one of {@link PLAN_EXEMPT_TOOLS}, ignoring case, bare or as an MCP tool (`mcp__<server>__grep`). */
@@ -809,6 +842,7 @@ export const SCOPE_MATCH_JS_SOURCE = [
   scopeDiffPath,
   diffChangedPaths,
   scopeNormalisePath,
+  scopeWindowsPath,
   scopeRelativePath,
   isPlanExemptTool,
   isFileWriteCall,

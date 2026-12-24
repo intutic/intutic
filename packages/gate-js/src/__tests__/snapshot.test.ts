@@ -257,7 +257,7 @@ describe('phrase rules', () => {
     ['\\ ', 100000],
   ] as const)('stays linear on %j repeated up to %i times', (unit, times) => {
     const s = load()
-    const commands = { 1: unit.repeat(times / 4), 4: unit.repeat(times) }
+    const commands = { 1: unit.repeat(Math.ceil(times / 16)), 16: unit.repeat(times) }
     expectLinearTime(JSON.stringify(unit), (scale) => evaluate('shell', '', commands[scale], s))
   })
 })

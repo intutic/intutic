@@ -263,7 +263,7 @@ const cliBuilt = fs.existsSync(CLI_ENTRY)
 
   /** Runs `git commit` in `repo` with the intutic shim on PATH and an isolated HOME. */
   function commit(binDir: string, message = 'x') {
-    const env = withIntuticShim(binDir, { ...process.env, HOME: home })
+    const env = withIntuticShim(binDir, { ...process.env, HOME: home, USERPROFILE: home })
     return spawnSync('git', ['commit', '-m', message], { cwd: repo, encoding: 'utf-8', env })
   }
 

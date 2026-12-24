@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.1] - 2026-12-24
+
+### Changed
+
+- **The `langchain` and `ag2` extras of `intutic-clawde` need Python 3.11 or later.** The versions without a known vulnerability require it. On 3.10, `pip install intutic-clawde[langchain]` now installs the SDK without LangChain. The SDK itself still supports 3.10.
+
+### Fixed
+
+- **Intutic keeps its files in one folder on Windows, `%USERPROFILE%\.intutic`.** The CLI and the proxy used `%APPDATA%\intutic`, while the hook gates, the sync daemon, the MCP proxy, the SDKs and the VS Code extension used `%USERPROFILE%\.intutic`. So the proxy never saw the egress policy or the decide settings of a workspace, its traces were never synced, and the SDKs did not find the login. The CLI and the proxy now use the second folder too, and each moves what it finds in the old one the next time it starts. A file that already exists in the new folder stays as it is. **If a setting of yours names a file in `%APPDATA%\intutic`,** such as `NODE_EXTRA_CA_CERTS` with `ca.crt`, change it to the new folder.
+- **`intutic start` finds the proxy on Windows.** It said the proxy was not installed even after `npm install -g @intutic/proxy`: the npm launcher and the CLI used two different folders, and the CLI could not start the launcher itself, which npm installs as a `.cmd` file. `intutic start` and `intutic chaos run` can now start it.
+- **`scope_paths:` works on Windows.** It refused every change to a file, because it took a path such as `C:\project\src\a.ts` for one outside the project. Paths are now read as Windows reads them: with either slash, in any letter case, on a drive or a network share. Run `intutic gates install` again to update a project's gates.
+- **The MCP daemon starts on Windows.** `intutic-mcp-daemon` tried to listen on a file, which Windows does not allow. It now listens on a named pipe with a random name, which it writes to the file `MCP_DAEMON_SOCKET` names.
+- **`intutic policy compile` works on Windows.** It could not start `npx`.
+- **`intutic doctor` and the skill scanner find installed programs on Windows** when there is no `sh` on the `PATH`.
+- **Decide rules are asked from the n8n gate on Windows.** The gate could not start the CLI as npm installs it, and refused every node such a rule names.
+- **`intutic exec` passes an agent its arguments as you typed them on Windows.** They went to `cmd.exe` without quotes, so a prompt or a path with a space reached the agent in pieces.
+- **`intutic disconnect` notices a running `intutic connect` on Windows.** It could not list the running programs there, so it went ahead, and the running one could write the files again.
+- **The Python SDK writes its decision log on Windows.** Every write failed, so decide rules asked from Python left no record and drift was not measured.
+- **The Goose, Hermes, OpenHands, Gemini CLI and Cline gates run on Windows.** Goose refused every tool call. The gates for Hermes, OpenHands, Gemini CLI and Cline's VS Code extension did not start, so their tool calls were not checked. Each is now registered where the harness looks on Windows, with a command it can start there. Run `intutic gates install` again in each project. The gates for the first four need [Git for Windows](https://gitforwindows.org); OpenHands and Gemini CLI refuse every call without it.
+- **The OpenHands gate runs in a project whose path has a space in it,** on every system. Its command was not quoted.
+- **The hook gates read text as UTF-8 on Windows.** Their Python read and wrote it in the machine's code page, so a rule or a command with characters outside ASCII could be misread, and reasons were printed with replacement characters. Run `intutic gates install` again to update a project's gates.
+- **The Goose, Hermes, OpenHands and Gemini CLI gates keep their deadline on Windows.** A gate refuses a call it has not decided in 9 seconds, but Git for Windows lacks the program it stopped a running check with, so the gate waited for the check instead. A call with about 64 KB in one value blocked the gate for good. A workspace with many `WHERE` rules on one tool also reaches its answer sooner, on every system.
+- **The proxy finds local WASM rules and expands `~/` in its settings on Windows,** and a WASM rule can read a project file that a tool call names by its full Windows path.
+- **The gates run in `intutic chaos run` on Windows.** A run rewrites the project's path to `/work` in each repetition's copy of the hook settings and gates. It did not recognise a Windows path, so the harness in the sandbox was pointed at a gate that is not there, and the run was scored without it. Run your experiments again if you ran them on Windows.
+- **`intutic chaos run` keeps the commit's line endings.** With `core.autocrlf` on, as Git for Windows sets it, a repetition's files got Windows line endings, and a shell script in the project did not start in the Linux sandbox.
+- **Claude Code's hooks are written once on Windows.** Each sync added another copy of Intutic's entries to `.claude/settings.json`, and `intutic disconnect` left them behind, because neither recognised a path with backslashes. The next sync removes the extra copies.
+- **`intutic disconnect` restores a committed rules file on Windows** when the project's path is given with a short name such as `RUNNER~1`. It took the file for one git does not track, and deleted it.
+- **Untouched files are no longer reported as tampered with on Windows:** a Cline or OpenClaw gate, and Claude Code's `settings.json`. The settings guard looked for an execute permission Windows does not have, and for paths without the doubled backslashes JSON gives them, so it rewrote the file and reported tampering at every check.
+
+### Security
+
+- **The hook gates recognise the files they protect on Windows.** A rule for a path such as `.claude/settings.json` now matches it with backslashes, and with repeated slashes on any system. Run `intutic gates install` again to update a project's gates.
+- **The MCP proxy refuses a tool call whose arguments are nested too deep for it to check,** also when it is set to fail open.
+- **Dependencies with known vulnerabilities updated.** `tar` 8.1.12 (used to build the standalone CLI binaries), and in the Python SDK's lock `mcp` 2.3.0, `ag2` 1.4.4 and `filelock` 4.7.0. `orjson` has no fixed release and is gone: LangSmith now uses `meteorjson`.
+
 ## [3.3.0] - 2026-12-23
 
 ### Added

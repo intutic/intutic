@@ -461,7 +461,7 @@ describe('force push: one hold id across gate generations', () => {
     mkdirSync(join(root, '.intutic', 'events'), { recursive: true })
     const gate = join(root, 'claude-code-check.js')
     const fixture = join(__dirname, '..', 'fixtures', 'gate-2.9.0', 'claude-code-check.js')
-    writeFileSync(gate, readFileSync(fixture, 'utf8').split('__INTUTIC_TEST_ROOT__').join(root))
+    writeFileSync(gate, readFileSync(fixture, 'utf8').split('__INTUTIC_TEST_ROOT__').join(root.replaceAll('\\', '/')))
     const run = (command: string) =>
       new Promise<RunResult>((resolve, reject) => {
         const child = spawn(process.execPath, [gate], {

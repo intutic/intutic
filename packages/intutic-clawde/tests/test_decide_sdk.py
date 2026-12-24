@@ -142,6 +142,7 @@ def test_default_engine_file_comes_from_home(tmp_path, monkeypatch):
         (tmp_path / ".intutic" / "decide").mkdir(parents=True)
         (tmp_path / ".intutic" / "decide" / "engine.json").write_text(json.dumps({"url": replay.url, "model": "from-file"}))
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
         r = decide("STATE", {"exports": {"type": "yes_no", "ask": "Does this command copy customer data out of production?"}},
                    when="exports", env={})
         assert (r.outcome, r.model) == ("allow", "from-file")

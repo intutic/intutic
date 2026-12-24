@@ -104,7 +104,7 @@ function runGate(name: string, stdin: string, env: Record<string, string | undef
     const child = spawn(g.runner, [join(root, g.artifact)], {
       env: {
         ...process.env,
-        HOME: root,
+        HOME: root, USERPROFILE: root,
         USERPROFILE: root,
         INTUTIC_SNAPSHOT_RULES: join(home, 'absent.rules'),
         INTUTIC_REVIEW_REQUESTS: join(root, 'holds.jsonl'),

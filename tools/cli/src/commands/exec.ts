@@ -243,15 +243,36 @@ export async function runExec(
   )
   console.log('')
 
-  // Spawn the child process with inherited stdio (full interactivity)
-  const child = spawn(exe, args, {
-    stdio: 'inherit',
-    env: childEnv,
-    shell: process.platform === 'win32', // Use shell on Windows for PATH resolution
-  })
+  launch(exe, args, childEnv)
+}
+
+/**
+ * The line that has cmd.exe run `exe` with `args` as they are: each argument is
+ * quoted for the program, then every character cmd reads itself is escaped.
+ */
+export function cmdLine(exe: string, args: string[]): string {
+  const forCmd = (s: string) => s.replace(/[()\][%!^"`<>&|;, *?]/g, '^$&')
+  const quoted = args.map((a) => `"${a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`)
+  return [path.win32.normalize(exe), ...quoted].map(forCmd).join(' ')
+}
+
+/**
+ * Runs the agent on this terminal and exits as it does. On Windows a program
+ * npm installed is a `.cmd` file, which only a shell starts.
+ */
+function launch(
+  exe: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  viaCmd = process.platform === 'win32' && /\.(cmd|bat)$/i.test(exe),
+): void {
+  const child = viaCmd
+    ? spawn(cmdLine(exe, args), { stdio: 'inherit', env, shell: true })
+    : spawn(exe, args, { stdio: 'inherit', env })
 
   child.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'ENOENT') {
+      if (process.platform === 'win32' && !viaCmd) return launch(exe, args, env, true)
       log.error(`Command not found: ${exe}`)
       log.dim('Make sure the command is installed and in your PATH.')
     } else {

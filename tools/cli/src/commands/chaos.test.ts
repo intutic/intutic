@@ -7,15 +7,16 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const fake = vi.hoisted(() => {
-  const base = `${process.env.TMPDIR || '/tmp'}/intutic-chaos-command-test-${process.pid}-${Date.now()}`.replace(/\/+/g, '/')
-  process.env.HOME = `${base}/home`
-  process.env.USERPROFILE = `${base}/home`
+  const { join } = process.getBuiltinModule('node:path')
+  const base = join(process.env.TMPDIR || '/tmp', `intutic-chaos-command-test-${process.pid}-${Date.now()}`)
+  process.env.HOME = join(base, 'home')
+  process.env.USERPROFILE = join(base, 'home')
   for (const k of ['INTUTIC_CHAOS_UPLOAD', 'INTUTIC_CHAOS_PROJECT', 'CI']) delete process.env[k]
-  return { base, home: `${base}/home` }
+  return { base, home: join(base, 'home') }
 })
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -152,11 +153,11 @@ describe('the default report folder', () => {
     const root = mkdtempSync(join(tmpdir(), 'chaos-report-dir-'))
     const dir = join(root, 'intutic-chaos')
     expect(await ownReportDir(dir)).toBe(dir)
-    expect(statSync(dir).mode & 0o777).toBe(0o700)
+    if (process.platform !== 'win32') expect(statSync(dir).mode & 0o777).toBe(0o700)
     const other = join(root, 'other')
     mkdirSync(other)
     const link = join(root, 'linked')
-    execFileSync('ln', ['-s', other, link])
+    symlinkSync(other, link, 'junction')
     await expect(ownReportDir(link)).rejects.toThrow(/not a directory of yours/)
     rmSync(root, { recursive: true, force: true })
   })
@@ -812,7 +813,7 @@ describe('intutic chaos draft', () => {
     expect(text.indexOf('`agent:`')).toBeLessThan(text.indexOf('name:'))
   })
 
-  it.skipIf(process.getuid?.() === 0)('says the file could not be created, and why, when the folder cannot be written', async () => {
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('says the file could not be created, and why, when the folder cannot be written', async () => {
     await connected(200, draft)
     const dir = mkdtempSync(join(tmpdir(), 'chaos-draft-'))
     execFileSync('chmod', ['555', dir])

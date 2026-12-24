@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import * as os from 'node:os'
 import * as fs from 'node:fs/promises'
 import { createSocketServer } from '../../daemon/socketServer.js'
+import { socketToConnectTo, socketToListenOn } from '../../daemonSocket.js'
 import type { ResolvedPolicy } from '../../daemon/policyCache.js'
 import type { McpServerHealth } from '../../daemon/healthMonitor.js'
 
@@ -75,7 +76,7 @@ describe('socketServer Unit Tests', () => {
    */
   function callSocket<TResult>(request: JsonRpcRequest): Promise<JsonRpcResponse<TResult>> {
     return new Promise((resolve, reject) => {
-      const client = net.createConnection(socketPath)
+      const client = net.createConnection(socketToConnectTo())
       client.setEncoding('utf8')
 
       let buffer = ''
@@ -112,7 +113,7 @@ describe('socketServer Unit Tests', () => {
     process.env['MCP_DAEMON_SOCKET'] = socketPath
     await fs.rm(socketPath, { force: true })
     server = createSocketServer()
-    await new Promise<void>((resolve) => server.listen(socketPath, () => resolve()))
+    await new Promise<void>((resolve) => server.listen(socketToListenOn(), () => resolve()))
   })
 
   afterAll(async () => {

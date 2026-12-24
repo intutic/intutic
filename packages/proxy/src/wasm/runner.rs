@@ -428,16 +428,16 @@ mod deadline_tests {
     use super::*;
     use std::time::{Duration, Instant};
 
-    /// Loops forever while spending little fuel: each iteration fills a
-    /// megabyte of memory for one instruction's worth of fuel, so the 1,000,000
-    /// fuel budget alone would let it run for about a minute. This is the stall
+    /// Loops forever while spending little fuel: each iteration fills twelve
+    /// megabytes of memory for one instruction's worth of fuel, so the 1,000,000
+    /// fuel budget alone would let it run for minutes. This is the stall
     /// the deadline is the backstop for.
     const SLOW_LOOP: &str = r#"(module
-         (memory (export "memory") 17)
+         (memory (export "memory") 200)
          (func (export "allocate") (param i32) (result i32) i32.const 0)
          (func (export "evaluate") (param i32 i32) (result i32)
            (loop $l
-             (memory.fill (i32.const 65536) (i32.const 7) (i32.const 1048576))
+             (memory.fill (i32.const 65536) (i32.const 7) (i32.const 12582912))
              (br $l))
            i32.const 1))"#;
 

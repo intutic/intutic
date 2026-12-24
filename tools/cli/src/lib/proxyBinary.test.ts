@@ -1,7 +1,11 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import type { NetworkInterfaceInfo } from 'node:os'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir, type NetworkInterfaceInfo } from 'node:os'
+import { createRequire } from 'node:module'
+import { delimiter, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { bridgeAddressFrom, dockerBridgeAddress, sandboxBindEnv, sandboxListenEnv, sandboxListenIps } from './proxyBinary.js'
+import { getIntuticDir } from '../config/paths.js'
+import { bridgeAddressFrom, dockerBridgeAddress, localProxyBinary, proxyCommand, sandboxBindEnv, sandboxListenEnv, sandboxListenIps } from './proxyBinary.js'
 
 // `ip -4 -o addr show dev docker0`, as it answers on a Linux host whose bridge
 // has no container attached. Faked so the tests say the same on every OS.
@@ -136,5 +140,46 @@ describe('bridgeAddressFrom', () => {
     expect(bridgeAddressFrom('')).toBeUndefined()
     expect(bridgeAddressFrom('Device "docker0" does not exist.\n')).toBeUndefined()
     expect(bridgeAddressFrom('17: docker0    inet6 fe80::42:acff:fe11:1/64 scope link\n')).toBeUndefined()
+  })
+})
+
+describe('proxyCommand', () => {
+  const { version } = createRequire(import.meta.url)('../../package.json') as { version: string }
+  let dir: string
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'intutic-proxy-command-'))
+    vi.stubEnv('HOME', join(dir, 'home'))
+    vi.stubEnv('USERPROFILE', join(dir, 'home'))
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  // npm installs the launcher on Windows as intutic-proxy.cmd, which spawn() neither finds nor
+  // starts without a shell: `intutic start` said the proxy was not installed when it was.
+  it('starts npm\'s .cmd launcher on Windows through a shell, by its quoted path', () => {
+    const npm = join(dir, 'with space')
+    mkdirSync(npm)
+    writeFileSync(join(npm, 'intutic-proxy.cmd'), '')
+    const env = { PATH: ['', join(dir, 'empty'), npm].join(delimiter) }
+    expect(proxyCommand('win32', env)).toEqual({ command: `"${join(npm, 'intutic-proxy.cmd')}"`, shell: true })
+    expect(proxyCommand('linux', env)).toEqual({ command: 'intutic-proxy', shell: false })
+  })
+
+  it('leaves the lookup to spawn() when there is no .cmd launcher, so a missing proxy is still ENOENT', () => {
+    expect(proxyCommand('win32', { PATH: dir })).toEqual({ command: 'intutic-proxy', shell: false })
+    expect(proxyCommand('win32', {})).toEqual({ command: 'intutic-proxy', shell: false })
+  })
+
+  it('prefers the pinned binary, without a shell', () => {
+    expect(localProxyBinary()).toBeNull()
+    const bin = join(getIntuticDir(), 'bin')
+    mkdirSync(bin, { recursive: true })
+    const ext = process.platform === 'win32' ? '.exe' : ''
+    writeFileSync(join(bin, `intutic-proxy-${version}${ext}`), '')
+    writeFileSync(join(dir, 'intutic-proxy.cmd'), '')
+    expect(proxyCommand('win32', { PATH: dir })).toEqual({ command: localProxyBinary(), shell: false })
+    expect(localProxyBinary()).toContain(version)
   })
 })

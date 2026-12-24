@@ -17,6 +17,7 @@ import {
   CONTROL_PLANE_PRODUCT_RELEASED,
   HOSTED_CONTROL_PLANE_URL,
 } from '@intutic/shared-types'
+import { moveFromAppData } from './config/paths.js'
 import { DEFAULT_SANDBOX_IMAGE } from './lib/sandbox/image.js'
 import { controlPlaneCommandIn, loadControlPlanePlugin, missingPluginMessage } from './lib/controlPlanePlugin.js'
 
@@ -789,6 +790,8 @@ skillCmd
     const { runSkillScanStaged } = await import('./commands/skill.js')
     await runSkillScanStaged()
   })
+
+moveFromAppData()
 
 // The control-plane commands (login, connect, guardrails, ...) come from the
 // optional plugin. Without it a command the plugin would have provided says so,

@@ -18,11 +18,12 @@ import * as os from 'node:os'
 import { createLogger } from '@intutic/logger'
 import { keepOriginal, noteWritten } from '../disconnect/originals.js'
 import { newIso } from '@intutic/id'
-import { emitShellGate, SHELL_EXTRACT, emitShellFailClosed } from './gateBody.js'
+import { emitShellGate, SHELL_EXTRACT, emitShellFailClosed, shellQuote } from './gateBody.js'
 import { parse as parseToml } from 'smol-toml'
 import { anthropicBaseUrl, openaiBaseUrl, HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
 import { hookHostFallback } from '../lib/hookHost.js'
+import { cmdGate } from '../lib/gateBash.js'
 
 const log = createLogger('sync-openhands-hooks')
 
@@ -34,14 +35,16 @@ const log = createLogger('sync-openhands-hooks')
  * drops with a warning; the marker that tells disconnect the file is ours is
  * now each hook's \`name\`. OpenHands runs a call whose hook times out, and
  * has no setting to refuse instead, so the gate refuses at its own deadline,
- * inside the \`timeout\` set here (default 60 s).
+ * inside the \`timeout\` set here (default 60 s). OpenHands runs the command
+ * through \`cmd\` on Windows and \`sh\` elsewhere.
  */
 export function openHandsHooksConfig(hookScriptPath: string): Record<string, unknown> {
+  const gate = (args = '') => (process.platform === 'win32' ? cmdGate(hookScriptPath, args) : `${shellQuote(hookScriptPath)}${args}`)
   const hook = (command: string) => ({ type: 'command', name: 'Intutic governance hook', command, timeout: HOOK_TIMEOUT_SECONDS })
   return {
     hooks: {
-      PreToolUse: [{ matcher: '*', hooks: [hook(hookScriptPath)] }],
-      Stop: [{ matcher: '*', hooks: [hook(`${hookScriptPath} --event stop`)] }],
+      PreToolUse: [{ matcher: '*', hooks: [hook(gate())] }],
+      Stop: [{ matcher: '*', hooks: [hook(gate(' --event stop'))] }],
     },
   }
 }

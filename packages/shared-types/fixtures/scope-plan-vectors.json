@@ -1077,6 +1077,111 @@
    "cwd": "/repo",
    "root": "/repo",
    "path": null
+  },
+  {
+   "name": "Windows: relative to cwd",
+   "target": "src\\a.ts",
+   "cwd": "C:\\repo",
+   "root": "C:\\repo",
+   "path": "src/a.ts"
+  },
+  {
+   "name": "Windows: absolute inside, either slash",
+   "target": "C:/repo/infra\\k8s/x.yaml",
+   "cwd": "C:\\repo\\src",
+   "root": "C:\\repo",
+   "path": "infra/k8s/x.yaml"
+  },
+  {
+   "name": "Windows: the root in another case",
+   "target": "c:\\Repo\\src\\a.ts",
+   "cwd": "C:\\repo",
+   "root": "C:\\repo",
+   "path": "src/a.ts"
+  },
+  {
+   "name": "Windows: absolute outside",
+   "target": "C:\\Windows\\win.ini",
+   "cwd": "C:\\repo",
+   "root": "C:\\repo",
+   "path": null
+  },
+  {
+   "name": "Windows: another drive",
+   "target": "D:\\repo\\src\\a.ts",
+   "cwd": "C:\\repo",
+   "root": "C:\\repo",
+   "path": null
+  },
+  {
+   "name": "Windows: dot-dot climbs out",
+   "target": "..\\other\\x",
+   "cwd": "C:\\repo",
+   "root": "C:\\repo",
+   "path": null
+  },
+  {
+   "name": "Windows: a sibling with the root as prefix",
+   "target": "C:\\repo-other\\x",
+   "cwd": "C:\\repo",
+   "root": "C:\\repo",
+   "path": null
+  },
+  {
+   "name": "Windows: a leading slash is the root of the drive",
+   "target": "\\repo\\src\\a.ts",
+   "cwd": "C:\\repo\\src",
+   "root": "C:\\repo",
+   "path": "src/a.ts"
+  },
+  {
+   "name": "Windows: relative to the drive's own folder",
+   "target": "C:src\\a.ts",
+   "cwd": "C:\\repo",
+   "root": "C:\\repo",
+   "path": null
+  },
+  {
+   "name": "Windows: a device path",
+   "target": "\\\\?\\C:\\repo\\src\\a.ts",
+   "cwd": "C:\\repo",
+   "root": "C:\\repo",
+   "path": null
+  },
+  {
+   "name": "Windows: dots and spaces Windows drops",
+   "target": "src\\.. \\..\\x",
+   "cwd": "C:\\repo",
+   "root": "C:\\repo",
+   "path": null
+  },
+  {
+   "name": "Windows: a share",
+   "target": "\\\\srv\\Work\\repo\\src\\a.ts",
+   "cwd": "\\\\SRV\\work\\repo",
+   "root": "\\\\srv\\work\\repo",
+   "path": "src/a.ts"
+  },
+  {
+   "name": "Windows: another share",
+   "target": "\\\\srv\\other\\repo\\src\\a.ts",
+   "cwd": "\\\\srv\\work\\repo",
+   "root": "\\\\srv\\work\\repo",
+   "path": null
+  },
+  {
+   "name": "Windows: a POSIX cwd is no answer",
+   "target": "a",
+   "cwd": "/repo",
+   "root": "C:\\repo",
+   "path": null
+  },
+  {
+   "name": "a backslash is part of a POSIX name",
+   "target": "src\\a.ts",
+   "cwd": "/repo",
+   "root": "/repo",
+   "path": "src\\a.ts"
   }
  ],
  "planExemptTools": {

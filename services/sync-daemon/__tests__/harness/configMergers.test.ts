@@ -378,13 +378,14 @@ describe('Pi ~/.pi/agent/models.json', () => {
 })
 
 describe('Hermes ~/.hermes/config.yaml', () => {
+  const win32 = process.platform === 'win32'
   it('registers a fail-closed pre_tool_call hook in place of the preToolUse key Hermes never read, keeping comments', () => {
     const config = '# mine\nmcp_servers:\n  fs:\n    command: mcp-fs\nhooks:\n  preToolUse:\n    command: /old/hermes-check.sh\n'
     const merged = mergeHermesYaml(config, '/home/u/.intutic/hooks/hermes-check.sh')!
     expect(merged).toContain('# mine')
     expect(parseYaml(merged)).toEqual({
       mcp_servers: { fs: { command: 'mcp-fs' } },
-      hooks: { pre_tool_call: [{ command: '/home/u/.intutic/hooks/hermes-check.sh', timeout: 10, fail_closed: true }] },
+      hooks: { pre_tool_call: [{ command: win32 ? '"/home/u/.intutic/hooks/hermes-check.sh"' : '/home/u/.intutic/hooks/hermes-check.sh', timeout: 10, fail_closed: true }] },
     })
     expect(mergeHermesYaml(merged, '/home/u/.intutic/hooks/hermes-check.sh')).toBe(merged)
   })
@@ -394,7 +395,7 @@ describe('Hermes ~/.hermes/config.yaml', () => {
     const merged = parseYaml(mergeHermesYaml(config, '/home/my u/.intutic/hooks/hermes-check.sh')!)
     expect(merged.hooks.pre_tool_call).toEqual([
       { command: '~/.hermes/agent-hooks/scan.sh', fail_closed: true },
-      { command: "'/home/my u/.intutic/hooks/hermes-check.sh'", timeout: 10, fail_closed: true },
+      { command: win32 ? '"/home/my u/.intutic/hooks/hermes-check.sh"' : "'/home/my u/.intutic/hooks/hermes-check.sh'", timeout: 10, fail_closed: true },
     ])
   })
 

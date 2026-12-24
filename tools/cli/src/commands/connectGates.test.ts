@@ -17,16 +17,17 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 
 const fake = vi.hoisted(() => {
-  const base = `${process.env.TMPDIR || '/tmp'}/intutic-connect-gates-${process.pid}-${Date.now()}`.replace(/\/+/g, '/')
-  process.env.HOME = `${base}/home`
-  process.env.USERPROFILE = `${base}/home`
+  const { join } = process.getBuiltinModule('node:path')
+  const base = join(process.env.TMPDIR || '/tmp', `intutic-connect-gates-${process.pid}-${Date.now()}`)
+  process.env.HOME = join(base, 'home')
+  process.env.USERPROFILE = join(base, 'home')
   delete process.env.XDG_CONFIG_HOME
   delete process.env.CODEX_HOME
   delete process.env.DSH_HOME
   delete process.env.PORT
   // Nothing listens on the discard port: the n8n adapter's API calls fail fast.
   process.env.N8N_URL = 'http://127.0.0.1:9'
-  return { base, home: `${base}/home`, ws: `${base}/home/code/project` }
+  return { base, home: join(base, 'home'), ws: join(base, 'home', 'code', 'project') }
 })
 
 import * as fs from 'node:fs/promises'
@@ -34,7 +35,7 @@ import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { HarnessType } from '@intutic/shared-types'
-import { gateKindForHarness } from '@intutic/sync-daemon'
+import { gateKindForHarness, hermesHome } from '@intutic/sync-daemon'
 import { writeHarnessConfigs } from '../harness/writeHarnessConfigs.js'
 
 const { base, home, ws } = fake
@@ -50,7 +51,7 @@ const GATE_REGISTRATION: Record<string, [file: string, marker: string]> = {
   'github-copilot': [join(ws, '.github', 'hooks', 'intutic-governance.json'), 'github-copilot-check.js'],
   goose: [join(home, '.agents', 'plugins', 'intutic-governance', 'hooks', 'hooks.json'), 'intutic-check.sh'],
   grok: [join(home, '.grok', 'hooks', 'intutic-governance.json'), 'grok-check.js'],
-  hermes: [join(home, '.hermes', 'config.yaml'), 'hermes-check.sh'],
+  hermes: [join(hermesHome(), 'config.yaml'), 'hermes-check.sh'],
   'muse-code': [join(ws, '.muse', 'hooks.json'), 'muse-check.js'],
   n8n: [join(home, '.intutic', 'hooks', 'n8n-governance-hook.js'), 'Intutic'],
   'open-webui': [join(home, '.open-webui', 'intutic-governance-filter.py'), 'Intutic'],
@@ -99,7 +100,8 @@ describe('connect installs gates with zero rule sets', () => {
   })
 
   it.each(Object.entries(GATE_REGISTRATION))('%s: the gate is registered', async (_harness, [file, marker]) => {
-    expect(await fs.readFile(file, 'utf-8')).toContain(marker)
+    // JSON writes a Windows path's backslash twice.
+    expect((await fs.readFile(file, 'utf-8')).replaceAll('\\\\', '\\')).toContain(marker)
   })
 
   it('writes no rules file when no rule set targets the harness', async () => {

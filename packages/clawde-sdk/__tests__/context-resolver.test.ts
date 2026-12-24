@@ -8,6 +8,7 @@ import { resolveContext } from '../src/context-resolver'
 // ~/.intutic/config.json is never read, written or deleted by these tests.
 const ENV_KEYS = [
   'HOME',
+  'USERPROFILE',
   'INTUTIC_WORKSPACE_ID',
   'INTUTIC_SESSION_ID',
   'GIT_BRANCH',
@@ -40,7 +41,7 @@ describe('context-resolver', () => {
       delete process.env[k]
     }
     home = mkdtempSync(join(tmpdir(), 'clawde-context-'))
-    process.env.HOME = home
+    process.env.HOME = process.env.USERPROFILE = home
   })
 
   afterEach(() => {

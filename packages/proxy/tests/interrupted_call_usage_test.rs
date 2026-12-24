@@ -33,7 +33,7 @@ fn home() -> &'static PathBuf {
     HOME.get_or_init(|| {
         let home = std::env::temp_dir().join(format!("client-gone-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&home).unwrap();
-        std::env::set_var("HOME", &home);
+        std::env::set_var(intutic_proxy::paths::HOME_VAR, &home);
         std::env::set_var("ANTHROPIC_API_KEY", ["test", "-operator-", "key"].concat());
         std::env::remove_var("CONTROL_PLANE_URL");
         std::env::set_var("INTUTIC_STANDALONE", "1");
@@ -45,6 +45,7 @@ fn home() -> &'static PathBuf {
 /// A provider that sends `head`, waits to be released, sends `tail` and then
 /// `end`, and says whether the proxy was still on the line after that.
 struct Provider {
+    asked: Arc<Notify>,
     release: Arc<Notify>,
     still_connected: oneshot::Receiver<bool>,
 }
@@ -75,6 +76,8 @@ async fn provider_that_breaks(head: String) {
 
 async fn provider(head: String, tail: String, end: String) -> Provider {
     let listener = upstream().await;
+    let asked = Arc::new(Notify::new());
+    let was_asked = Arc::clone(&asked);
     let release = Arc::new(Notify::new());
     let released = Arc::clone(&release);
     let (report, still_connected) = oneshot::channel();
@@ -82,6 +85,7 @@ async fn provider(head: String, tail: String, end: String) -> Provider {
         let (mut sock, _) = listener.accept().await.unwrap();
         let mut buf = vec![0u8; 64 * 1024];
         let _ = sock.read(&mut buf).await;
+        was_asked.notify_one();
         let mut connected = sock.write_all(head.as_bytes()).await.is_ok();
         released.notified().await;
         connected &= sock.write_all(tail.as_bytes()).await.is_ok();
@@ -100,6 +104,7 @@ async fn provider(head: String, tail: String, end: String) -> Provider {
         let _ = report.send(connected);
     });
     Provider {
+        asked,
         release,
         still_connected,
     }
@@ -235,6 +240,15 @@ fn call(addr: std::net::SocketAddr, session: &str, stream: bool) -> reqwest::Req
             "stream": stream,
             "messages": [{"role": "user", "content": "Write something long."}]
         }))
+}
+
+/// Sends a call and hangs up once the provider has it, before any answer. A
+/// fixed wait would hang up on a busy machine before the proxy had sent it.
+async fn hang_up_once_asked(call: reqwest::RequestBuilder, asked: &Notify) {
+    tokio::select! {
+        answer = call.send() => panic!("nothing was to answer this call: {answer:?}"),
+        _ = asked.notified() => {}
+    }
 }
 
 fn traces_now(session: &str) -> Vec<Value> {
@@ -403,11 +417,7 @@ async fn a_call_whose_client_leaves_before_the_answer_is_recorded_as_an_estimate
     let provider = provider(String::new(), whole_answer(), String::new()).await;
     let addr = proxy().await;
 
-    let gave_up = call(addr, "ses_left_before_answer", false)
-        .timeout(Duration::from_millis(300))
-        .send()
-        .await;
-    assert!(gave_up.is_err(), "the client stops waiting");
+    hang_up_once_asked(call(addr, "ses_left_before_answer", false), &provider.asked).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     provider.release.notify_one();
 
@@ -492,14 +502,17 @@ async fn a_call_whose_provider_fails_as_its_answer_is_read_is_recorded_with_a_co
 
 /// A proxy whose System One calls go to a model that sends `reply` and then
 /// hangs on, saying nothing more, until the proxy lets go.
-async fn decision_proxy(reply: &'static str) -> std::net::SocketAddr {
+async fn decision_proxy(reply: &'static str) -> (std::net::SocketAddr, Arc<Notify>) {
     home();
+    let asked = Arc::new(Notify::new());
+    let was_asked = Arc::clone(&asked);
     let model = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let model_addr = model.local_addr().unwrap();
     tokio::spawn(async move {
         let (mut sock, _) = model.accept().await.unwrap();
         let mut buf = vec![0u8; 64 * 1024];
         let _ = sock.read(&mut buf).await;
+        was_asked.notify_one();
         let _ = sock.write_all(reply.as_bytes()).await;
         if !reply.is_empty() {
             // Time for the proxy to read the reply before the line drops.
@@ -508,11 +521,12 @@ async fn decision_proxy(reply: &'static str) -> std::net::SocketAddr {
         }
         let _ = sock.read(&mut buf).await;
     });
-    proxy_with(&format!(
+    let addr = proxy_with(&format!(
         "model_list: []\nintutic_settings:\n  routing:\n    enabled: false\n  \
          decision_traffic:\n    systemone_upstream: http://{model_addr}\n"
     ))
-    .await
+    .await;
+    (addr, asked)
 }
 
 fn decision_call(addr: std::net::SocketAddr, session: &str) -> reqwest::RequestBuilder {
@@ -552,13 +566,9 @@ fn decision_records(trace_id: &Value) -> Vec<Value> {
 #[tokio::test]
 async fn a_decision_call_whose_client_leaves_before_the_answer_is_recorded_as_an_estimate() {
     let _turn = SERIAL.lock().await;
-    let addr = decision_proxy("").await;
+    let (addr, asked) = decision_proxy("").await;
 
-    let gave_up = decision_call(addr, "ses_decision_left")
-        .timeout(Duration::from_millis(300))
-        .send()
-        .await;
-    assert!(gave_up.is_err(), "the client stops waiting");
+    hang_up_once_asked(decision_call(addr, "ses_decision_left"), &asked).await;
 
     let traces = traces_for("ses_decision_left").await;
     assert_eq!(
@@ -583,7 +593,7 @@ async fn a_decision_call_whose_client_leaves_before_the_answer_is_recorded_as_an
 async fn a_decision_call_whose_reply_breaks_is_recorded_as_an_estimate() {
     let _turn = SERIAL.lock().await;
     // The reply stops short of its declared length.
-    let addr = decision_proxy(
+    let (addr, _) = decision_proxy(
         "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 4096\r\n\r\n{\"model\": ",
     )
     .await;
@@ -676,11 +686,7 @@ async fn with_a_valkey_store_an_interrupted_call_publishes_its_cost() {
     // The client gives up before the answer.
     let provider = provider(String::new(), whole_answer(), String::new()).await;
     let addr = proxy_on(config, store()).await;
-    let gave_up = call(addr, "ses_valkey_left", false)
-        .timeout(Duration::from_millis(300))
-        .send()
-        .await;
-    assert!(gave_up.is_err(), "the client stops waiting");
+    hang_up_once_asked(call(addr, "ses_valkey_left", false), &provider.asked).await;
     let trace = published_for(&mut published, "ses_valkey_left")
         .await
         .expect("a trace is published");

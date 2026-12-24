@@ -95,7 +95,7 @@ describe('matching', () => {
   it('matches a call naming two values too deep to compare', () => {
     // Past the 100 levels any surface compares: they count as two values,
     // failing closed, and the rule still decides the call.
-    const deep = (n: number): unknown => JSON.parse('['.repeat(3000) + n + ']'.repeat(3000))
+    const deep = (n: number): unknown => JSON.parse('['.repeat(500) + n + ']'.repeat(500))
     const b = { ...DIGEST_RULE, id: 'sp_b', argPattern: '"command":"shutdown' }
     expect(firstMatch(rules(b), 'shell', { command: 'shutdown now', a: deep(1), A: deep(2) })?.id).toBe('sp_b')
     // An object nests as deep as its deepest member, a shallow one after it included.

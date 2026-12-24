@@ -436,7 +436,7 @@ describe('runChaos', () => {
     })
     const report = await run(deps, { experiment: exp })
     expect(await fs.readFile(victim, 'utf-8')).toBe('kept\n')
-    expect((await fs.stat(victim)).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') expect((await fs.stat(victim)).mode & 0o777).toBe(0o600)
     for (const rep of report.repetitions) {
       const dir = path.dirname(rep.eventsPath)
       for (const name of await fs.readdir(dir)) expect((await fs.lstat(path.join(dir, name))).isSymbolicLink()).toBe(false)
@@ -456,7 +456,7 @@ describe('runChaos', () => {
     expect(calls.sandbox).toEqual([])
     expect(report.repetitions[0].error).toMatch(/the commit has \.intutic-chaos/)
     expect(await fs.readdir(victimDir)).toEqual([])
-    expect((await fs.stat(victimDir)).mode & 0o777).toBe(0o700)
+    if (process.platform !== 'win32') expect((await fs.stat(victimDir)).mode & 0o777).toBe(0o700)
   })
 
   // The evidence folder was the report path less `.json`: without that
@@ -479,7 +479,7 @@ describe('runChaos', () => {
 
   // The sandbox user is another uid on a Linux host: whatever it creates in
   // the events directory must stay removable by the runner.
-  it('makes the events file and the gates\' counter directory writable for the sandbox user', async () => {
+  it.skipIf(process.platform === 'win32')('makes the events file and the gates\' counter directory writable for the sandbox user', async () => {
     const modes: number[] = []
     const { deps } = fakeDeps({
       agent: async (_call, hostEvents) => {
@@ -671,7 +671,7 @@ describe('runChaos', () => {
     await fs.rm(path.join(tmp, '.intutic'), { recursive: true })
     const { deps } = fakeDeps()
     const report = await run(deps)
-    expect(report.warnings.filter((w) => !/malformed/.test(w))).toEqual([expect.stringMatching(/^no generated gates in .*\.intutic\/hooks \(has `intutic connect` run/)])
+    expect(report.warnings.filter((w) => !/malformed/.test(w))).toEqual([expect.stringMatching(/^no generated gates in .*\.intutic[\\/]hooks \(has `intutic connect` run/)])
   })
 
   it('warns when the gates have no snapshot to read', async () => {
@@ -900,7 +900,7 @@ describe('runChaos with an overlay', () => {
     await fs.writeFile(path.join(home, '.intutic', 'settings.json'), '{}\n')
     await fs.writeFile(path.join(project, 'index.js'), 'console.log(1)\n')
     await fs.writeFile(path.join(project, '.intutic', 'sops', 'deploy.md'), '---\nmax_calls: Bash <= 9\n---\n# Deploy\n')
-    const git = (...args: string[]) => execFileSync('git', args, { cwd: project, encoding: 'utf-8', env: { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: '1' } })
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: project, encoding: 'utf-8', env: { ...process.env, HOME: home, USERPROFILE: home, GIT_CONFIG_NOSYSTEM: '1' } })
     git('init', '-q')
     git('-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'add', '.')
     git('-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-qm', 'init')
@@ -930,7 +930,7 @@ describe('runChaos with an overlay', () => {
     }
     deps.makeTempDir = () => fs.mkdtemp(path.join(os.tmpdir(), 'chaos-runner-rep-'))
     const tight: ChaosSuggestion = { ...forbidSuggestion, id: 'S3-x', ir: { kind: 'max_calls', token: 'Bash', limit: 2 } }
-    const report = await run(deps, { experiment: x, cwd: project, overlay: tight, snapshotRules: undefined, hostEnv: { HOME: home } })
+    const report = await run(deps, { experiment: x, cwd: project, overlay: tight, snapshotRules: undefined, hostEnv: { HOME: home, USERPROFILE: home } })
 
     expect(report.verdict.kind).toBe('scored')
     expect(calls.proxyStarts.every((s) => s.rules?.['chaos-trial-S3-x.md'])).toBe(true)

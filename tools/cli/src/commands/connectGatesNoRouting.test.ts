@@ -12,15 +12,16 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 
 const fake = vi.hoisted(() => {
-  const base = `${process.env.TMPDIR || '/tmp'}/intutic-gates-norouting-${process.pid}-${Date.now()}`.replace(/\/+/g, '/')
-  process.env.HOME = `${base}/home`
-  process.env.USERPROFILE = `${base}/home`
+  const { join } = process.getBuiltinModule('node:path')
+  const base = join(process.env.TMPDIR || '/tmp', `intutic-gates-norouting-${process.pid}-${Date.now()}`)
+  process.env.HOME = join(base, 'home')
+  process.env.USERPROFILE = join(base, 'home')
   delete process.env.XDG_CONFIG_HOME
   delete process.env.CODEX_HOME
   delete process.env.DSH_HOME
   delete process.env.PORT
   process.env.N8N_URL = 'http://127.0.0.1:9'
-  return { base, home: `${base}/home`, ws: `${base}/home/code/project` }
+  return { base, home: join(base, 'home'), ws: join(base, 'home', 'code', 'project') }
 })
 
 import * as fs from 'node:fs/promises'
@@ -30,7 +31,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { HarnessType } from '@intutic/shared-types'
 import type { SyncSopEntry } from '@intutic/shared-types'
-import { findGateFile, gateKindForHarness } from '@intutic/sync-daemon'
+import { findGateFile, gateKindForHarness, gooseConfigPath, hermesHome } from '@intutic/sync-daemon'
 import { windsurfSettingsPath } from '@intutic/sync-daemon/harness/windsurfHooks'
 import { writeHarnessConfigs } from '../harness/writeHarnessConfigs.js'
 
@@ -46,7 +47,7 @@ const SEEDED: Record<string, string> = {
   [join(home, '.pi', 'agent', 'models.json')]: '{}\n',
   [windsurfSettingsPath()]: '{\n  "editor.fontSize": 13\n}\n',
 }
-const GOOSE_CONFIG = join(home, '.config', 'goose', 'config.yaml')
+const GOOSE_CONFIG = gooseConfigPath()
 const AIDER_CONFIG = join(ws, '.aider.conf.yml')
 const DSH_PATCH = join(home, '.dsh', 'profiles', 'default', 'cordis.patch.yml')
 
@@ -119,7 +120,7 @@ describe('writeHarnessConfigs without routing', () => {
   })
 
   it("does not tell Hermes its traffic goes through the proxy", async () => {
-    const skill = await fs.readFile(join(home, '.hermes', 'skills', 'intutic-governance', 'SKILL.md'), 'utf-8')
+    const skill = await fs.readFile(join(hermesHome(), 'skills', 'intutic-governance', 'SKILL.md'), 'utf-8')
     expect(skill).not.toContain(PROXY)
   })
 

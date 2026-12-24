@@ -58,7 +58,7 @@ Faults, in the faulted repetitions only:
   egress.dns_fail: the host cannot be resolved. On registry.npmjs.org, every time.
 Repetitions: 3 baseline, then 3 faulted. Each runs the agent for real.
 Worst-case spend: about $3.00 (the $0.50 ceiling applies to each of the 6 repetitions).
-Sandbox image: intutic/sandbox:3.3.0-node
+Sandbox image: intutic/sandbox:3.3.1-node
 Gates: 2 gate scripts and .claude/settings.json found in this project, and carried into each repetition.
 Run it? [Y/n]:
 ```

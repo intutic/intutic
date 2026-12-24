@@ -963,7 +963,7 @@ intutic traces list [options]
 The mode depends only on whether `intutic login` has stored credentials, not on whether `intutic connect` is running:
 
 - **Connected mode** (logged in) queries the control plane and shows Trace ID, Timestamp, Model, Action, Score, and Cost. `--verdict` is ignored. If the request fails, the command exits with status `1`.
-- **Local mode** (not logged in) reads the proxy's daily trace files, `~/.intutic/logs/traces-YYYY-MM-DD.jsonl` (`%APPDATA%\intutic\logs\` on Windows), newest first, and shows Trace ID, Timestamp, Model, Verdict, and Cost. There is no compliance score locally. `--model` must match the requested model exactly. It warns when a day's file reached the proxy's 64 MB daily limit (later traces that day were dropped, so the count is a minimum) and when lines could not be parsed. Passing `--action`, or a `--verdict` value not in the list, exits with status `1`.
+- **Local mode** (not logged in) reads the proxy's daily trace files, `~/.intutic/logs/traces-YYYY-MM-DD.jsonl`, newest first, and shows Trace ID, Timestamp, Model, Verdict, and Cost. There is no compliance score locally. `--model` must match the requested model exactly. It warns when a day's file reached the proxy's 64 MB daily limit (later traces that day were dropped, so the count is a minimum) and when lines could not be parsed. Passing `--action`, or a `--verdict` value not in the list, exits with status `1`.
 
 **Examples:**
 

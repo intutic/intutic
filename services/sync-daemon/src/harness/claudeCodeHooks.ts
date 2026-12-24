@@ -26,6 +26,7 @@ import { emitJsGate, emitJsFailClosedPrelude,
 import { emitRedactor } from './holdRedaction.js'
 import { readJsonObjectForMerge } from './jsonMergeTarget.js'
 import { keepOriginal, noteWritten, readOriginal } from '../disconnect/originals.js'
+import { runsGate } from '../disconnect/recognise.js'
 import { recordGateSightings } from './gateSightings.js'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
 import { hookHostFallback } from '../lib/hookHost.js'
@@ -667,8 +668,7 @@ function mergePreToolUse(existing: unknown, intutic: unknown[]): unknown[] {
     const inner = (entry as Record<string, unknown>)['hooks']
     return Array.isArray(inner) && inner.length > 0 && inner.every((h) => {
       const command = typeof h === 'object' && h !== null ? (h as Record<string, unknown>)['command'] : undefined
-      return typeof command === 'string' &&
-        (command.includes('.intutic/hooks/claude-code-check.js') || command.includes('.intutic/hooks/pre-tool-check.js'))
+      return runsGate(command, 'claude-code-check.js') || runsGate(command, 'pre-tool-check.js')
     })
   }
   const kept = Array.isArray(existing) ? existing.filter((e) => !isOurs(e)) : []

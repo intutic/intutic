@@ -14,6 +14,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { PolicyClient } from '../../policy.js'
+import { socketToListenOn } from '../../daemonSocket.js'
 
 const FULL = {
   workspaceId: 'ws_snap',
@@ -60,9 +61,9 @@ describe('PolicyClient and the daemon snapshot answer', () => {
         socket.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: answer }) + '\n')
       })
     })
-    await new Promise<void>((r) => server.listen(socketPath, () => r()))
     previousSocket = process.env['MCP_DAEMON_SOCKET']
     process.env['MCP_DAEMON_SOCKET'] = socketPath
+    await new Promise<void>((r) => server.listen(socketToListenOn(), () => r()))
   })
 
   afterAll(async () => {

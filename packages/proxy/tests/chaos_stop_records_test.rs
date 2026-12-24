@@ -159,7 +159,12 @@ async fn stop_after_a_cut(how: Stop) {
     let mut proxy = std::process::Command::new(env!("CARGO_BIN_EXE_intutic-proxy"))
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("HOME", &home)
+        // Windows opens no socket without it.
+        .env(
+            "SystemRoot",
+            std::env::var("SystemRoot").unwrap_or_default(),
+        )
+        .env(intutic_proxy::paths::HOME_VAR, &home)
         .env("CONFIG_PATH", home.join("none.yaml"))
         .env("INTUTIC_STANDALONE", "1")
         .env("PORT", port.to_string())

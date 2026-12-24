@@ -44,14 +44,14 @@ pub fn resolve_local_dir(config_override: Option<&str>) -> PathBuf {
             return expand_home(dir);
         }
     }
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".intutic").join("wasm")
+    let home = crate::paths::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    home.join(".intutic").join("wasm")
 }
 
 fn expand_home(path: &str) -> PathBuf {
     if let Some(rest) = path.strip_prefix("~/") {
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-        return PathBuf::from(home).join(rest);
+        let home = crate::paths::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        return home.join(rest);
     }
     PathBuf::from(path)
 }

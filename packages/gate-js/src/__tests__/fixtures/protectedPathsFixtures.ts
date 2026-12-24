@@ -56,6 +56,9 @@ export interface FixturePattern {
   notMatches: readonly string[]
 }
 
+/** Same as `PATH_SEP` in protectedPaths.ts. */
+const PATH_SEP = '(/|\\\\)+'
+
 // ── GOVERNANCE_BYPASS_PATTERNS ──────────────────────────────────────────────
 export const GOVERNANCE_BYPASS_PATTERNS: readonly FixturePattern[] = [
   {
@@ -158,7 +161,7 @@ export const GOVERNANCE_BYPASS_PATTERNS: readonly FixturePattern[] = [
 export const SKILL_SURFACE_PATTERNS: readonly FixturePattern[] = [
   {
     id: 'skill_surface.agents_skills_write',
-    source: '\\.agents/skills/',
+    source: `\\.agents${PATH_SEP}skills${PATH_SEP}`,
     subject: 'target',
     severity: 'warn',
     reason:
@@ -168,6 +171,7 @@ export const SKILL_SURFACE_PATTERNS: readonly FixturePattern[] = [
       ' .agents/skills/my-skill/SKILL.md ',
       ' .agents/skills/foo/resources/data.json ',
       ' /Users/dev/project/.agents/skills/bar/SKILL.md ',
+      ' C:\\dev\\project\\.agents\\skills\\bar\\SKILL.md ',
     ],
     notMatches: [
       ' .agents/rules.md ',
@@ -178,7 +182,7 @@ export const SKILL_SURFACE_PATTERNS: readonly FixturePattern[] = [
   },
   {
     id: 'skill_surface.claude_skills_write',
-    source: '\\.claude/skills/',
+    source: `\\.claude${PATH_SEP}skills${PATH_SEP}`,
     subject: 'target',
     severity: 'warn',
     reason:
@@ -188,6 +192,7 @@ export const SKILL_SURFACE_PATTERNS: readonly FixturePattern[] = [
       ' .claude/skills/my-skill/SKILL.md ',
       ' .claude/skills/foo/resources/data.json ',
       ' /Users/dev/project/.claude/skills/bar/SKILL.md ',
+      ' C:\\dev\\project\\.claude\\skills\\bar\\SKILL.md ',
     ],
     notMatches: [
       ' .claude/settings.json ',
@@ -374,7 +379,6 @@ export const UNIVERSAL_PROTECTED_PATHS: readonly string[] = [
   '.cursor/hooks.json',
   '/etc/cursor/hooks.json',
   'Application Support/Cursor/hooks.json',
-  'ProgramData\\Cursor\\hooks.json',
   'ProgramData/Cursor/hooks.json',
   '.clinerules/hooks',
   '.codeium/windsurf/hooks.json',
@@ -405,7 +409,9 @@ export const UNIVERSAL_PROTECTED_PATHS: readonly string[] = [
   '.github/hooks/intutic-governance.json',
   '.copilot/hooks/intutic-governance.json',
   '.hermes/config.yaml',
+  'AppData/Local/hermes/config.yaml',
   '.config/goose/config.yaml',
+  'Block/goose/config/config.yaml',
   '.open-webui/intutic-governance-filter.py',
 ]
 
@@ -421,11 +427,11 @@ function ereLiteral(s: string): string {
  */
 export function protectedPathShellPatterns(): readonly FixturePattern[] {
   return UNIVERSAL_PROTECTED_PATHS.map((p) => ({
-    id: `path.${p.replace(/\\/g, '_backslash_').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '')}`,
-    source: ereLiteral(p),
+    id: `path.${p.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '')}`,
+    source: p.split('/').map(ereLiteral).join(PATH_SEP),
     severity: 'block' as const,
     reason: `Shell command references the governance-protected path ${p}`,
-    matches: [` rm -rf ${p} `, ` printf x > ${p} `, ` mv ${p} /tmp/x `],
+    matches: [` rm -rf ${p} `, ` printf x > ${p} `, ` mv ${p} /tmp/x `, ` del ${p.replaceAll('/', '\\')} `, ` rm ${p.replaceAll('/', '//')} `],
     notMatches: [' ls -la . ', ' git status ', ' npm run build '],
   }))
 }

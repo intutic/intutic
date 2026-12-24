@@ -179,15 +179,15 @@ function buildVectors(): { rules: VectorRule[] } & Record<string, unknown> {
 
 /**
  * The adversarial text: what every reader builds from the recipe, `length`
- * characters at most. At scale 1 a quarter of that: the linear-time check
+ * characters at most. At scale 1 a sixteenth of that: the linear-time check
  * compares the two.
  */
-function buildText(c: Adversarial, scale: 1 | 4 = 4): string {
-  const length = (c.length / 4) * scale
+function buildText(c: Adversarial, scale: 1 | 16 = 16): string {
+  const length = (c.length / 16) * scale
   return c.prefix + c.unit.repeat(Math.floor((length - c.prefix.length - c.suffix.length) / c.unit.length)) + c.suffix
 }
 
-function materialise(c: Adversarial, scale: 1 | 4 = 4): Call {
+function materialise(c: Adversarial, scale: 1 | 16 = 16): Call {
   return { tool: c.tool, input: { ...c.input, [c.fill]: buildText(c, scale) } }
 }
 
@@ -241,6 +241,8 @@ async function pythonDecide(
 ): Promise<Array<Array<[boolean, number]>>> {
   const program = String.raw`
 import json, os, re, sys, time
+# Windows counts CPU time in steps of 15.6 ms.
+clock = time.perf_counter if sys.platform == "win32" else time.process_time
 lib = {}
 exec(os.environ["SEQUENCE_PY"], lib)
 exec(os.environ["PHRASES_PY"], lib)
@@ -278,9 +280,9 @@ for rule in json.load(sys.stdin):
             return any(rx.search(s) for s in subjects)
         best = None
         for _ in range(3):
-            t = time.process_time()
+            t = clock()
             verdict = fires()
-            d = (time.process_time() - t) * 1000
+            d = (clock() - t) * 1000
             best = d if best is None else min(best, d)
         res.append([bool(verdict), best])
     out.append(res)
@@ -316,7 +318,8 @@ async function grepFires(p: GuardPattern, call: Call): Promise<boolean> {
           ? [NORMALISE_CONTRACT.js(call.input.file_path ?? '')]
           : [NORMALISE_CONTRACT.js(command), NORMALISE_CONTRACT.js(call.input.file_path ?? '')]
   for (const s of subjects) {
-    const r = await run('grep', [p.ignoreCase ? '-qiE' : '-qE', '--', p.source], s)
+    // Through sh, as the gates run it: Git's grep on Windows reads quotes and wildcards in the arguments of a program that is not a shell.
+    const r = await run('sh', ['-c', `grep ${p.ignoreCase ? '-qiE' : '-qE'} -- "$P"`], s, { ...process.env, P: p.source })
     if (r.code === 0) return true
     if (r.code !== 1) throw new Error(`grep exited ${r.code} on ${p.id}: ${r.err}`)
   }

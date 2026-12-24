@@ -666,7 +666,11 @@ export async function runPolicyCompile(opts: {
   }
 
   const exitCode = await new Promise<number>((resolve) => {
-    const child = spawn('npx', args, { stdio: 'inherit' })
+    // npx is npx.cmd on Windows, which only a shell starts: one quoted line for it.
+    const child =
+      process.platform === 'win32'
+        ? spawn(['npx', ...args].map((a) => `"${a}"`).join(' '), { stdio: 'inherit', shell: true })
+        : spawn('npx', args, { stdio: 'inherit' })
     child.on('error', () => resolve(-1))
     child.on('close', (code) => resolve(code ?? -1))
   })

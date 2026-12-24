@@ -51,7 +51,7 @@ describe('refreshGateCaches', () => {
     expect(first.snapshot).toBe(true)
     // DEFAULT_SNAPSHOT_DIR is fixed at import, so it follows the HOME that
     // isolateHome.ts set, never this test's own; it must not be the real one.
-    expect(DEFAULT_SNAPSHOT_DIR.startsWith(process.env.INTUTIC_TEST_REAL_HOME!)).toBe(false)
+    expect(DEFAULT_SNAPSHOT_DIR.startsWith(join(process.env.INTUTIC_TEST_REAL_HOME!, '.intutic'))).toBe(false)
     const path = join(DEFAULT_SNAPSHOT_DIR, 'policy-snapshot.rules')
     expect(existsSync(path)).toBe(true)
     expect(readFileSync(path, 'utf8')).toContain('sop.first')

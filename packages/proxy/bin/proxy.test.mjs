@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { sha256Hex, parseChecksums, verifyChecksum, resolveAssetName } from './proxy.js';
+import { sha256Hex, parseChecksums, verifyChecksum, resolveAssetName, cacheDir } from './proxy.js';
 
 function realSha256Hex(buffer) {
   return 'sha256:' + crypto.createHash('sha256').update(buffer).digest('hex');
@@ -39,6 +39,17 @@ for (const bad of ['[1,2,3]', 'null', '"just a string"', '42', 'not json at all'
     assert.throws(() => parseChecksums(bad));
   });
 }
+
+// `intutic start` and `intutic connect` look for the binary in the CLI's own directory
+// (tools/cli/src/config/paths.ts). Saved anywhere else, they never find it.
+test('caches the binary where the CLI looks for it', () => {
+  const home = path.resolve('/home/a');
+  assert.equal(cacheDir(home), path.join(home, '.intutic', 'bin'));
+});
+
+test('has no cache directory without an absolute home', () => {
+  assert.equal(cacheDir(''), null);
+});
 
 test('verifyChecksum passes when the digest matches', () => {
   const buf = Buffer.from('a real, unmodified release binary');
@@ -145,7 +156,7 @@ test('runs the binary when started through a symlink, as npm installs it', { ski
 
   const run = spawnSync(process.execPath, [link, 'ping'], {
     encoding: 'utf8',
-    env: { ...process.env, HOME: home },
+    env: { ...process.env, HOME: home, USERPROFILE: home },
     timeout: 20_000,
   });
 
@@ -176,7 +187,7 @@ test(
     const stoppedFile = path.join(tmp, 'binary.stopped');
 
     const launcher = spawn(process.execPath, [link], {
-      env: { ...process.env, HOME: home, PID_FILE: pidFile, STOPPED_FILE: stoppedFile },
+      env: { ...process.env, HOME: home, USERPROFILE: home, PID_FILE: pidFile, STOPPED_FILE: stoppedFile },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     const exited = new Promise((resolve) => launcher.once('exit', (code, signal) => resolve({ code, signal })));

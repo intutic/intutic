@@ -24,7 +24,8 @@ import { createLogger } from '@intutic/logger'
 import { startBatcher, stopBatcher } from './telemetryBatcher.js'
 import { startHealthMonitor, stopHealthMonitor } from './healthMonitor.js'
 import { startStatusReporter, stopStatusReporter } from './statusReporter.js'
-import { createSocketServer, getSocketPath } from './socketServer.js'
+import { getSocketPath, socketToListenOn } from '../daemonSocket.js'
+import { createSocketServer } from './socketServer.js'
 
 const logger = createLogger('intutic-mcp-daemon')
 const PID_FILE = path.join(os.homedir(), '.intutic', 'mcp-daemon.pid')
@@ -79,7 +80,7 @@ async function main(): Promise<void> {
   startStatusReporter()
 
   const server = createSocketServer()
-  server.listen(socketPath, () => {
+  server.listen(socketToListenOn(), () => {
     // Restrict socket to owner only
     try {
       fs.chmodSync(socketPath, 0o600)

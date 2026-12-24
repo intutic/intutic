@@ -78,7 +78,7 @@ describe('writeRulesSection', () => {
     await writeRulesSection(file(), root, BODY)
 
     expect(await fs.readFile(file(), 'utf-8')).toBe(`# Mine\n\n${SECTION}\n`)
-    expect((await fs.stat(file())).mode & 0o777).toBe(0o640)
+    if (process.platform !== 'win32') expect((await fs.stat(file())).mode & 0o777).toBe(0o640)
     expect((await readOriginal(file(), root))?.content?.toString('utf-8')).toBe('# Mine\n')
 
     const mtime = (await fs.stat(file())).mtimeMs

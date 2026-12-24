@@ -194,8 +194,10 @@ async fn a_connection_failure_still_resolves_to_a_prompt_502() {
         body.contains("upstream_error"),
         "the error code must say what failed: {body}"
     );
+    // Windows takes two seconds to report each refused connection.
+    let limit = if cfg!(windows) { 20 } else { 5 };
     assert!(
-        elapsed < std::time::Duration::from_secs(5),
+        elapsed < std::time::Duration::from_secs(limit),
         "the new trace publish is fire-and-forget and must not add latency; took {elapsed:?}"
     );
 }

@@ -7,8 +7,6 @@
  * @module
  */
 import net  from 'node:net'
-import path from 'node:path'
-import os   from 'node:os'
 import { createLogger } from '@intutic/logger'
 import { resolvePolicy, getCacheStats, invalidatePolicy } from './policyCache.js'
 import { enqueueEvent } from './telemetryBatcher.js'
@@ -16,11 +14,6 @@ import { getHealthSnapshot } from './healthMonitor.js'
 import type { HookEvent } from './telemetryBatcher.js'
 
 const logger = createLogger('mcp-proxy.socketServer')
-
-export function getSocketPath(): string {
-  return process.env['MCP_DAEMON_SOCKET'] ??
-    path.join(os.homedir(), '.intutic', 'mcp-proxy.sock')
-}
 
 interface JsonRpcRequest {
   jsonrpc: '2.0'

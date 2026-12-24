@@ -1455,7 +1455,7 @@ mod null_control_plane_cache_tests {
                 .as_nanos()
         ));
         let _ = std::fs::create_dir_all(&dir);
-        std::env::set_var("HOME", &dir);
+        std::env::set_var(crate::paths::HOME_VAR, &dir);
         crate::local_config::reset_cache_for_test();
 
         let cp = NullControlPlaneCache;
@@ -1491,7 +1491,7 @@ mod null_control_plane_cache_tests {
             r#"{"allowedModels": ["claude-3-5-sonnet"]}"#,
         )
         .unwrap();
-        std::env::set_var("HOME", &dir);
+        std::env::set_var(crate::paths::HOME_VAR, &dir);
         crate::local_config::reset_cache_for_test();
 
         let cp = NullControlPlaneCache;

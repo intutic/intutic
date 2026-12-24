@@ -27,6 +27,7 @@ import * as os from 'node:os'
 import * as readline from 'node:readline'
 import { spawn, execFileSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { socketToListenOn } from '../../daemonSocket.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PACKAGE_ROOT = path.resolve(__dirname, '..', '..', '..')
@@ -37,7 +38,7 @@ const PROXY_BIN = path.join(PACKAGE_ROOT, 'dist', 'index.js')
 // file in isolation (`vitest run` without the turbo `build` dependency).
 beforeAll(() => {
   if (!fs.existsSync(PROXY_BIN)) {
-    execFileSync('npx', ['tsc'], { cwd: PACKAGE_ROOT, stdio: 'inherit' })
+    execFileSync('npx', ['tsc'], { cwd: PACKAGE_ROOT, stdio: 'inherit', shell: process.platform === 'win32' })
   }
 }, 60_000)
 
@@ -389,7 +390,7 @@ async function makeTempHome(prefix: string): Promise<string> {
 function baseEnv(home: string, controlPlanePort: number, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return {
     ...process.env,
-    HOME: home,
+    HOME: home, USERPROFILE: home,
     USERPROFILE: home,
     INTUTIC_CONTROL_PLANE_URL: `http://127.0.0.1:${controlPlanePort}`,
     CONTROL_PLANE_URL: `http://127.0.0.1:${controlPlanePort}`,
@@ -870,7 +871,7 @@ describe('remote bridge — daemon proxy mode', () => {
     startBatcher = batcherModule.startBatcher
     stopBatcher = batcherModule.stopBatcher
     server = socketServerModule.createSocketServer()
-    await new Promise<void>((resolve) => server.listen(socketPath, () => resolve()))
+    await new Promise<void>((resolve) => server.listen(socketToListenOn(), () => resolve()))
     startBatcher()
   }, 30_000)
 

@@ -70,7 +70,7 @@ fn a_build_without_the_clients_refuses_to_start_when_a_control_plane_is_configur
     std::fs::create_dir_all(&home).unwrap();
     let out = std::process::Command::new(PROXY)
         .env("CONTROL_PLANE_URL", "http://127.0.0.1:9")
-        .env("HOME", &home)
+        .env(intutic_proxy::paths::HOME_VAR, &home)
         .env("CONFIG_PATH", home.join("none.yaml"))
         .env("PORT", "0")
         .current_dir(&home)

@@ -3283,6 +3283,7 @@ mod tests {
     /// on the same history until the session was blocked.
     #[test]
     fn a_single_tool_agent_is_not_corroborated_into_a_block() {
+        let _home = crate::plugins::anomaly::tests::quiet_budget_home();
         let reg = crate::plugins::anomaly::DetectorRegistry::with_defaults();
         let mut ctx = ctx_with_calls(&single_tool_work());
         assert!(reg.evaluate_all(&ctx).is_empty());

@@ -445,6 +445,18 @@ export class ToolCallInterceptor {
     const clearance = this.checkSsoGroupClearance(toolName, toolInput)
     if (clearance) return clearance
 
+    // Arguments nested too deep to write out are read by none of the checks
+    // below. The agent chose them, so this is no outage: refused whatever
+    // `failOpen` says.
+    try {
+      JSON.stringify(toolInput)
+    } catch {
+      const reason = `The arguments of this "${toolName}" call are nested too deep to check. Tool call blocked.`
+      log.warn({ action: 'input_too_deep_block', toolName }, reason)
+      this.emitter.emit('tool_blocked', toolName, undefined, reason)
+      return block('GOVERNANCE_UNAVAILABLE', 'toolInput', reason)
+    }
+
     // 1. DLP scan.
     // The workspace's PII detector actions, the baseline this machine's
     // INTUTIC_MCP_DLP_DETECTORS may only tighten. When the control plane

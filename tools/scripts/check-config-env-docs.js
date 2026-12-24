@@ -72,8 +72,8 @@ const PLUGIN_ONLY = new Set([
 /** Read by a scanned source but deliberately absent from the reference. */
 const INTERNAL = new Map([
   ['HOME', 'the operating system: where ~/.intutic lives'],
-  ['USERPROFILE', 'the operating system: the Windows home directory'],
   ['APPDATA', 'the operating system: the Windows data directory'],
+  ['LOCALAPPDATA', 'the operating system: the Windows data directory of one machine'],
   ['PATH', 'the operating system: where the CLI finds harness binaries'],
   ['SUDO_USER', 'the operating system: the invoking user under sudo'],
   ['SUDO_UID', "the operating system: the invoking user's uid under sudo"],

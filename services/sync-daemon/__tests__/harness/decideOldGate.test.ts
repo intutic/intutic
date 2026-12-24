@@ -20,7 +20,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -219,7 +219,7 @@ describe('a current gate, which evaluates decide rules, on the same snapshot', (
       }
       // No engine configured (JS) and no decide CLI on PATH (bash): the rule
       // cannot be evaluated, so its call is refused, never allowed.
-      const path = (process.env.PATH ?? '').split(':').filter((d) => d && !existsSync(join(d, 'intutic'))).join(':')
+      const path = (process.env.PATH ?? '').split(delimiter).filter((d) => d && !existsSync(join(d, 'intutic'))).join(delimiter)
       const env = { ...process.env, HOME: root, USERPROFILE: root, INTUTIC_SNAPSHOT_RULES: snapshot, PATH: path, INTUTIC_DECIDE_MODEL: '' }
       const call = (tool_name: string, tool_input: Record<string, string>) =>
         run(g.runner === 'node' ? process.execPath : g.runner, [join(root, g.artifact)], JSON.stringify({ tool_name, tool_input, session_id: 'sess_now_gate' }), env)

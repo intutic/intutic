@@ -30,14 +30,17 @@ function home(creds) {
 }
 
 async function withHome(dir, env, fn) {
-  const saved = { HOME: process.env.HOME, URL: process.env.INTUTIC_CONTROL_PLANE_URL }
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, URL: process.env.INTUTIC_CONTROL_PLANE_URL }
   process.env.HOME = dir
+  process.env.USERPROFILE = dir
   if (env === undefined) delete process.env.INTUTIC_CONTROL_PLANE_URL
   else process.env.INTUTIC_CONTROL_PLANE_URL = env
   try {
     return await fn()
   } finally {
     process.env.HOME = saved.HOME
+    if (saved.USERPROFILE === undefined) delete process.env.USERPROFILE
+    else process.env.USERPROFILE = saved.USERPROFILE
     if (saved.URL === undefined) delete process.env.INTUTIC_CONTROL_PLANE_URL
     else process.env.INTUTIC_CONTROL_PLANE_URL = saved.URL
   }

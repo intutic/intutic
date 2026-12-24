@@ -33,6 +33,7 @@ const savedHome = process.env.HOME
 
 const json = (rel: string) => JSON.parse(readFileSync(join(root, rel), 'utf8')) as Record<string, any>
 const yaml = (rel: string) => parseYaml(readFileSync(join(root, rel), 'utf8')) as Record<string, any>
+const hermesConfig = process.platform === 'win32' ? 'AppData/Local/hermes/config.yaml' : '.hermes/config.yaml'
 const commandHooks = (entries: Array<{ hooks: Array<Record<string, any>> }>) => entries.flatMap((e) => e.hooks)
 
 /** The contracts of gates that run per tool call, and so under a deadline. */
@@ -57,7 +58,7 @@ const WRITTEN_TIMEOUTS_MS: Record<string, () => number[]> = {
   antigravity: () => commandHooks(json('.gemini/settings.json').hooks.BeforeTool).map((h) => h.timeout),
   grok: () => commandHooks(json('.grok/hooks/intutic-governance.json').hooks.PreToolUse).map((h) => h.timeout * 1000),
   goose: () => commandHooks(json('.agents/plugins/intutic-governance/hooks/hooks.json').hooks.PreToolUse).map((h) => h.timeout * 1000),
-  hermes: () => (yaml('.hermes/config.yaml').hooks.pre_tool_call as Array<Record<string, any>>).map((h) => h.timeout * 1000),
+  hermes: () => (yaml(hermesConfig).hooks.pre_tool_call as Array<Record<string, any>>).map((h) => h.timeout * 1000),
   openhands: () => commandHooks(json('.openhands/hooks.json').hooks.PreToolUse).map((h) => h.timeout * 1000),
   cursor: () => (Object.values(json('.cursor/hooks.json').hooks) as Array<Array<Record<string, any>>>).flat().map((h) => h.timeout * 1000),
   openclaw: () => [...artifactText(GATES.find((g) => g.name === 'openclaw')!).matchAll(/timeoutMs: (\d+)/g)].map((m) => Number(m[1])),
@@ -73,7 +74,7 @@ const harnessOf = (g: GateEntry): HookGateHarness => emittedHarness(artifactText
 function emittedDeadlineMs(g: GateEntry): number {
   const text = artifactText(g)
   const values = g.runner === 'bash'
-    ? [...text.matchAll(/\( sleep ([\d.]+); pkill/g)].map((m) => Number(m[1]) * 1000)
+    ? [...text.matchAll(/\( sleep ([\d.]+); intutic_stop_children/g)].map((m) => Number(m[1]) * 1000)
     : [...text.matchAll(/var _deadlineMs = (?:Math\.max\(1, )?(\d+)/g)].map((m) => Number(m[1]))
   expect(values, `${g.name}: one deadline in the gate`).toHaveLength(1)
   return values[0]!
@@ -192,10 +193,10 @@ describe('hook entries', () => {
   })
 
   it('Hermes: a pre_tool_call shell hook that fails closed', () => {
-    const config = yaml('.hermes/config.yaml')
+    const config = yaml(hermesConfig)
     const entries = config.hooks.pre_tool_call as Array<Record<string, unknown>>
     expect(entries).toHaveLength(1)
-    expect(entries[0]!.command).toMatch(/hermes-check\.sh'?$/)
+    expect(entries[0]!.command).toMatch(/hermes-check\.sh['"]?$/)
     expect(entries[0]!.fail_closed).toBe(true)
     expect(entries[0]!.timeout).toBe(HOOK_TIMEOUT_SECONDS)
     expect(config.hooks).not.toHaveProperty('preToolUse')
@@ -216,6 +217,6 @@ describe('hook entries', () => {
         }
       }
     }
-    expect(file.hooks.PreToolUse[0].hooks[0].command).toMatch(/openhands-check\.sh$/)
+    expect(file.hooks.PreToolUse[0].hooks[0].command).toMatch(/openhands-check\.sh['"]( \|\| exit 2)?$/)
   })
 })

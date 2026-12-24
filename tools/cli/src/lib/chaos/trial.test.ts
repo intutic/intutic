@@ -207,7 +207,7 @@ describe('runTrial', () => {
       expect(f.asked).toEqual([])
     })
 
-    it.skipIf(process.getuid?.() === 0)('stops in one line with zero runs when a local rule file cannot be read', async () => {
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('stops in one line with zero runs when a local rule file cannot be read', async () => {
       const cwd = project()
       const file = join(cwd, '.intutic', 'sops', 'secret.md')
       writeFileSync(file, '# Mine\n')

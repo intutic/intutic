@@ -10,16 +10,17 @@
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
 
 const fake = vi.hoisted(() => {
-  const base = `${process.env.TMPDIR || '/tmp'}/intutic-gates-test-${process.pid}-${Date.now()}`.replace(/\/+/g, '/')
-  process.env.HOME = `${base}/home`
-  process.env.USERPROFILE = `${base}/home`
+  const { join } = process.getBuiltinModule('node:path')
+  const base = join(process.env.TMPDIR || '/tmp', `intutic-gates-test-${process.pid}-${Date.now()}`)
+  process.env.HOME = join(base, 'home')
+  process.env.USERPROFILE = join(base, 'home')
   delete process.env.XDG_CONFIG_HOME
   delete process.env.CODEX_HOME
   delete process.env.DSH_HOME
   delete process.env.PORT
   delete process.env.INTUTIC_PROXY_URL
   delete process.env.INTUTIC_SNAPSHOT_RULES
-  return { base, home: `${base}/home`, ws: `${base}/home/code/project` }
+  return { base, home: join(base, 'home'), ws: join(base, 'home', 'code', 'project') }
 })
 
 import * as fs from 'node:fs/promises'
@@ -96,7 +97,7 @@ describe('intutic gates install', () => {
     await saveConfig(['cursor', 'claude-code'])
     const { out, code } = await gates({ dryRun: true })
     expect(code).toBe(0)
-    expect(out).toContain('would write ~/.intutic/hooks/policy-snapshot.rules')
+    expect(out).toContain(`would write ${join('~', '.intutic', 'hooks', 'policy-snapshot.rules')}`)
     expect(out).toContain(`would write ${kitkatSkill.replace(home, '~')}`)
     expect(out).toContain('Nothing was written')
     expect(existsSync(kitkatSkill)).toBe(false)

@@ -20,7 +20,7 @@ const SYSTEMONE: &str = include_str!("fixtures/decision-traffic/systemone.json")
 async fn an_answered_decision_call_is_on_record_for_the_cost_ceiling() {
     let home = std::env::temp_dir().join(format!("chaos-dt-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&home).unwrap();
-    std::env::set_var("HOME", &home);
+    std::env::set_var(intutic_proxy::paths::HOME_VAR, &home);
     for var in [
         "UPSTREAM_URL",
         "CONTROL_PLANE_URL",

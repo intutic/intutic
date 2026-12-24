@@ -22,7 +22,9 @@ import { keepOriginal, noteWritten } from '../disconnect/originals.js'
 import { newIso } from '@intutic/id'
 import { hardenGoosePlugin, unharden } from './gooseHardener.js'
 import { HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
-import { emitShellGate, SHELL_EXTRACT, emitShellFailClosed, REVIEW_REQUESTS_BASENAME } from './gateBody.js'
+import { emitShellGate, SHELL_EXTRACT, emitShellFailClosed, REVIEW_REQUESTS_BASENAME, shellQuote } from './gateBody.js'
+import { gooseConfigPath } from './mcpAutoWrite.js'
+import { execGate } from '../lib/gateBash.js'
 import { parseDocument, isMap, isScalar } from 'yaml'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
 import { hookHostFallback } from '../lib/hookHost.js'
@@ -30,7 +32,7 @@ import { hookHostFallback } from '../lib/hookHost.js'
 const log = createLogger('sync-goose-hooks')
 
 const PLUGIN_DIR = path.join(os.homedir(), '.agents', 'plugins', 'intutic-governance')
-const GOOSE_CONFIG = path.join(os.homedir(), '.config', 'goose', 'config.yaml')
+const GOOSE_CONFIG = gooseConfigPath()
 
 /** The plugin manifest Goose identifies the plugin by. */
 export function gooseManifest(): Record<string, unknown> {
@@ -52,7 +54,8 @@ export function gooseManifest(): Record<string, unknown> {
  * failClosed}}\`) is not one Goose loads: it skipped the file with a warning.
  */
 export function gooseHooksConfig(scriptPath: string): Record<string, unknown> {
-  const command = shellQuote(scriptPath)
+  // Goose runs it through `sh`, on Windows too.
+  const command = process.platform === 'win32' ? execGate(scriptPath) : shellQuote(scriptPath)
   return {
     _comment: 'Intutic governance plugin — auto-generated. DO NOT EDIT.',
     _lastSync: newIso(),
@@ -61,11 +64,6 @@ export function gooseHooksConfig(scriptPath: string): Record<string, unknown> {
       PostToolUse: [{ hooks: [{ type: 'command', command: `${command} --event post`, timeout: HOOK_TIMEOUT_SECONDS }] }],
     },
   }
-}
-
-/** Single-quotes a path for the shell Goose runs a command through. */
-function shellQuote(s: string): string {
-  return `'${s.replace(/'/g, `'\\''`)}'`
 }
 
 /**

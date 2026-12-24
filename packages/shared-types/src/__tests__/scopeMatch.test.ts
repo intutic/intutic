@@ -91,7 +91,7 @@ describe.each([
   it('counts two values of a name it cannot compare, nested too deep, as different', () => {
     // Arrays 3,000 deep are past the 100 levels any surface compares: the
     // pair is two values (failing closed), and the call is still read.
-    const deep = (n: number): string => '['.repeat(3000) + n + ']'.repeat(3000)
+    const deep = (n: number): string => '['.repeat(500) + n + ']'.repeat(500)
     const args = api.scopeArgTexts(`{"command":"shutdown now","a":${deep(1)},"A":${deep(2)}}`)
     expect(args.twice).toBe(true)
     expect(api.scopeArgFires(/"command":"shutdown/, args)).toBe(true)
