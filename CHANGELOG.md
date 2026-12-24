@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.1] - 2026-12-24
+
 ### Changed
 
 - **The `langchain` and `ag2` extras of `intutic-clawde` need Python 3.11 or later.** The versions without a known vulnerability require it. On 3.10, `pip install intutic-clawde[langchain]` now installs the SDK without LangChain. The SDK itself still supports 3.10.
