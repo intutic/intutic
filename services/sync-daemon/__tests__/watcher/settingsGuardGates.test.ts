@@ -136,7 +136,7 @@ describe('settings guard: gate files', () => {
 describe('settings guard: Cline', () => {
   const gate = () => path.join(root, '.clinerules', 'hooks', 'PreToolUse')
 
-  it('makes the gate executable again: Cline skips a hook that is not', async () => {
+  it.skipIf(process.platform === 'win32')('makes the gate executable again: Cline skips a hook that is not', async () => {
     await install(GATES.find((g) => g.name === 'cline')!)
     await fs.chmod(gate(), 0o644)
     expect(await guardFile(gate())).toBe(true)
@@ -192,7 +192,7 @@ describe('settings guard: configs that name the gate', () => {
 
   it("puts the gate back in Hermes's config, keeping the rest", async () => {
     await install(GATES.find((g) => g.name === 'hermes')!)
-    const config = path.join(home, '.hermes', 'config.yaml')
+    const config = path.join((await import('../../src/harness/hermesHooks.js')).hermesHome(), 'config.yaml')
     await fs.writeFile(config, 'model: local\nhooks:\n  pre_tool_call: []\n')
     expect(await guardFile(config)).toBe(true)
     const restored = await fs.readFile(config, 'utf-8')
@@ -202,7 +202,7 @@ describe('settings guard: configs that name the gate', () => {
 
   it("puts the gate back in Goose's config", async () => {
     await install(GATES.find((g) => g.name === 'goose')!)
-    const config = path.join(home, '.config', 'goose', 'config.yaml')
+    const config = (await import('../../src/harness/mcpAutoWrite.js')).gooseConfigPath()
     await fs.writeFile(config, 'GOOSE_MODEL: local\n')
     expect(await guardFile(config)).toBe(true)
     const restored = await fs.readFile(config, 'utf-8')

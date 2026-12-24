@@ -58,7 +58,7 @@ describe('writeClineHooks', () => {
     const written = await writeClineHooks(root, 'http://127.0.0.1:4000', 'ws_test')
     const gate = path.join(root, '.clinerules', 'hooks', 'PreToolUse')
     expect(written).toBe(gate)
-    expect((await fs.stat(gate)).mode & 0o111).not.toBe(0)
+    if (process.platform !== 'win32') expect((await fs.stat(gate)).mode & 0o111).not.toBe(0)
   })
 
   it('cancels a write to a protected path in both payload shapes Cline sends, and allows a benign call', async () => {

@@ -50,6 +50,8 @@ import {
   parseJson5Like,
 } from '../harness/openclawHooks.js'
 import { PI_AGENT_DIR, PI_EXTENSION_FILE, PI_EXTENSION_MARKER } from '../harness/piHooks.js'
+import { hermesHome } from '../harness/hermesHooks.js'
+import { CLINE_WINDOWS_HOOK } from '../harness/clineHooks.js'
 import { unharden } from '../harness/gooseHardener.js'
 import { pruneLedger, readOriginal, sha256 } from './originals.js'
 import { ENV_INTUTIC_WRITERS } from '../configWriter.js'
@@ -521,7 +523,9 @@ const cline: HarnessReverser = async (plan, ctx) => {
   await forEachWorkspace(ctx, async (root) => {
     await rulesFile(plan, join(root, '.clinerules', 'intutic-governance.md'), root)
     await decisionsFile(plan, join(root, '.clinerules', 'intutic-decisions.md'), root)
-    await reverseOwnedFile(plan, join(root, '.clinerules', 'hooks', 'PreToolUse'), root, contains('Intutic Cline PreToolUse governance gate.'))
+    for (const hook of ['PreToolUse', CLINE_WINDOWS_HOOK]) {
+      await reverseOwnedFile(plan, join(root, '.clinerules', 'hooks', hook), root, contains('Intutic Cline PreToolUse governance gate.'))
+    }
     await json(plan, join(root, '.cline', 'mcp.json'), root, (doc, c) => unwrapServersAt(doc, ['mcpServers'], c.original), true)
   })
 }
@@ -816,14 +820,14 @@ async function envSnippet(plan: DisconnectPlan, ctx: DisconnectContext, name: st
 const hermes: HarnessReverser = async (plan, ctx) => {
   await agentsMd(plan, ctx)
   await gateScripts(plan, home(), ['hermes-check.sh'])
-  await reverseStructuredFile(plan, join(home(), '.hermes', 'config.yaml'), home(), yamlFormat, (doc, c) =>
+  await reverseStructuredFile(plan, join(hermesHome(), 'config.yaml'), home(), yamlFormat, (doc, c) =>
     allEdits(
       removeFromArray(doc, ['hooks', 'pre_tool_call'], (e) => isObject(e) && runsGate(e.command, 'hermes-check.sh'), c.original),
       // Where earlier versions put it.
       restoreKey(doc, ['hooks', 'preToolUse', 'command'], c, (v) => runsGate(v, 'hermes-check.sh')),
     ),
   )
-  const skill = join(home(), '.hermes', 'skills', 'intutic-governance')
+  const skill = join(hermesHome(), 'skills', 'intutic-governance')
   await reverseOwnedFile(plan, join(skill, 'SKILL.md'), home(), contains('name: intutic-governance'))
   plan.removeIfEmpty(skill)
   await envSnippet(plan, ctx, 'hermes.env')

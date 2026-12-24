@@ -208,7 +208,7 @@ describe('writing a call', () => {
     writeDecideCallLog(evaluation('escalate', 0.93), [entry], ctx(atMs), deps)
     writeDecideCallLog(evaluation('allow', 0.02), [entry], ctx(atMs + 1), deps)
     const file = join(logsDir, 'decide-2026-10-20.jsonl')
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600)
     const lines = fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
     expect(lines).toHaveLength(2)
     const r = lines[0]

@@ -45,7 +45,8 @@ import { writeAntigravityHooks } from '../harness/antigravityHooks.js'
 import { writeAntigravityCliHooks, antigravityHooksPath, ANTIGRAVITY_HOOK_NAME, ANTIGRAVITY_CLI_GATE } from '../harness/antigravityCliHooks.js'
 import { writeCodexHooks, codexUserDir } from '../harness/codexHooks.js'
 import { writeGithubCopilotHooks } from '../harness/githubCopilotHooks.js'
-import { writeHermesHooks } from '../harness/hermesHooks.js'
+import { writeHermesHooks, hermesHome } from '../harness/hermesHooks.js'
+import { gooseConfigPath } from '../harness/mcpAutoWrite.js'
 import { writeN8nHooks } from '../harness/n8nHooks.js'
 import { writeOpenWebuiHooks } from '../harness/openWebuiHooks.js'
 import { GATE_ARTIFACTS } from '../harness/gateArtifacts.js'
@@ -57,8 +58,8 @@ import { writeFileAtomic } from '../lib/atomicWrite.js'
 
 const log = createLogger('sync-settings-guard')
 
-/** Marker embedded in every Intutic-generated hook command. */
-const HOOK_MARKER = '.intutic/hooks/'
+/** Marker embedded in every Intutic-generated hook command, whose path has doubled backslashes on Windows. */
+const HOOK_MARKER = /\.intutic[\\/]+hooks[\\/]/
 
 /** Stamped into every gate gateBody.ts emits, whatever its language. */
 const GATE_BODY_MARKER = 'Intutic gate body'
@@ -125,7 +126,7 @@ export function buildProtectedPaths(workspaceRoot: string): string[] {
     // too, as `hooks.pre_tool_use`.
     path.join(GOOSE_PLUGIN_DIR, 'plugin.json'),
     path.join(GOOSE_PLUGIN_DIR, 'hooks', 'hooks.json'),
-    path.join(home, '.config', 'goose', 'config.yaml'),
+    gooseConfigPath(),
     // ── Codex: the gate's registration at both levels ───────────────
     path.join(workspaceRoot, '.codex', 'hooks.json'),
     path.join(codexUserDir(), 'hooks.json'),
@@ -133,7 +134,7 @@ export function buildProtectedPaths(workspaceRoot: string): string[] {
     path.join(workspaceRoot, '.github', 'hooks', 'intutic-governance.json'),
     path.join(home, '.copilot', 'hooks', 'intutic-governance.json'),
     // ── Hermes: `hooks.pre_tool_call` registers the gate ────────────
-    path.join(home, '.hermes', 'config.yaml'),
+    path.join(hermesHome(), 'config.yaml'),
     // ── VS Code settings (Cline, Roo Code, the GitHub Copilot hooks) ──
     ...vscodeSettingsFiles(workspaceRoot),
     // ── Claude Desktop ────────────────────────────────────────────────
@@ -613,11 +614,11 @@ function gateRegistrations(workspaceRoot: string): GateRegistration[] {
     },
     {
       harness: 'hermes',
-      file: path.join(home, '.hermes', 'config.yaml'),
+      file: path.join(hermesHome(), 'config.yaml'),
       gate: path.join(home, '.intutic', 'hooks', 'hermes-check.sh'),
       marker: 'hermes-check.sh',
     },
-    { harness: 'goose', file: path.join(home, '.config', 'goose', 'config.yaml'), gate: GOOSE_GATE_SCRIPT, marker: GOOSE_GATE_SCRIPT },
+    { harness: 'goose', file: gooseConfigPath(), gate: GOOSE_GATE_SCRIPT, marker: GOOSE_GATE_SCRIPT },
     // OpenClaw rewrites its own config; its marker is the listed plugin path, as JSON writes it.
     { harness: 'openclaw', file: path.join(home, '.openclaw', 'openclaw.json'), gate: openclawPlugin, marker: JSON.stringify(openclawPlugin).slice(1, -1) },
   ]
@@ -685,7 +686,7 @@ async function guardClaudeCodeSettings(
     if (typeof entry !== 'object' || entry === null) return false
     const h = (entry as Record<string, unknown[]>).hooks ?? []
     return h.some((hh) => typeof (hh as Record<string, unknown>).command === 'string'
-      && String((hh as Record<string, unknown>).command).includes(HOOK_MARKER))
+      && HOOK_MARKER.test(String((hh as Record<string, unknown>).command)))
   })
 
   if (!hasIntuticHook) {

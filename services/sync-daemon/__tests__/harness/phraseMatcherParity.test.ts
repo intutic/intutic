@@ -63,7 +63,7 @@ function pythonDescribe(inputs: string[]): Promise<unknown[]> {
     'print(json.dumps(out))',
   ].join('\n')
   return new Promise((resolve, reject) => {
-    const child = spawn('python3', ['-c', program], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PHRASES_PY: PHRASES_PY_SOURCE } })
+    const child = spawn('python3', ['-X', 'utf8', '-c', program], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PHRASES_PY: PHRASES_PY_SOURCE } })
     let out = ''
     let err = ''
     child.stdout.setEncoding('utf8')

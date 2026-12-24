@@ -32,7 +32,7 @@ describe('writeRuntimeEnv', () => {
     expect(text).toContain('INTUTIC_WORKSPACE_ID=ws_1\n')
     expect(text).toContain('INTUTIC_MCP_PROXY_MODE=per-session\n')
     expect(text).toContain('INTUTIC_VALKEY_URL=redis://127.0.0.1:6379\n')
-    expect((await stat(envPath)).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') expect((await stat(envPath)).mode & 0o777).toBe(0o600)
   })
 
   it('omits the line entirely when no Valkey URL is given', async () => {

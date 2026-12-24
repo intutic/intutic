@@ -92,7 +92,7 @@ describe('originals', () => {
     await fs.chmod(file, 0o600)
     await keepOriginal(file, ws)
     expect(existsSync(ledgerDir(home))).toBe(true)
-    expect((await readOriginal(file, ws))?.mode).toBe(0o600)
+    if (process.platform !== 'win32') expect((await readOriginal(file, ws))?.mode).toBe(0o600)
   })
 
   it('notes what was written, and forgets on request', async () => {

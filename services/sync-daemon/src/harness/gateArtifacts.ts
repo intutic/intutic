@@ -34,7 +34,7 @@ export const GATE_ARTIFACTS: Readonly<Partial<Record<HarnessType, readonly strin
   'muse-code': ['.intutic/hooks/muse-check.js'],
   'github-copilot': ['.intutic/hooks/github-copilot-check.js'],
   'grok': ['.intutic/hooks/grok-check.js'],
-  'cline': ['.clinerules/hooks/PreToolUse'],
+  'cline': ['.clinerules/hooks/PreToolUse', ...(process.platform === 'win32' ? ['.clinerules/hooks/PreToolUse.ps1'] : [])],
   'goose': ['.agents/plugins/intutic-governance/scripts/intutic-check.sh'],
   'opencode': ['.opencode/plugins/intutic-governance.js', '.opencode/plugins/intutic-governance/index.js'],
   'n8n': ['.intutic/hooks/n8n-governance-hook.js'],

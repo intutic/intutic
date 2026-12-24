@@ -91,7 +91,7 @@ function envFor(g: GateEntry, mode: string): NodeJS.ProcessEnv {
   const root = roots.get(g.name)!
   return {
     ...process.env,
-    HOME: root,
+    HOME: root, USERPROFILE: root,
     USERPROFILE: root,
     INTUTIC_SNAPSHOT_RULES: snapshots[mode],
     INTUTIC_REVIEW_REQUESTS: join(root, 'holds.jsonl'),
@@ -264,7 +264,7 @@ describe('the in-process gates in an OPAQUE workspace', () => {
     const before = events(g).length
     const res = await run('python3', [driver, join(root, g.artifact), 'here is a canary-string'], {
       ...process.env,
-      HOME: root,
+      HOME: root, USERPROFILE: root,
       INTUTIC_SNAPSHOT_RULES: snap,
     })
     expect(res.status, res.stderr).not.toBe(0)
@@ -297,7 +297,7 @@ describe('the in-process gates in an OPAQUE workspace', () => {
     const before = events(g).length
     const res = await run('node', [driver, join(root, g.artifact), JSON.stringify(workflow)], {
       ...process.env,
-      HOME: root,
+      HOME: root, USERPROFILE: root,
       USERPROFILE: root,
       INTUTIC_SNAPSHOT_RULES: join(dir, SNAPSHOT_RULES),
     })

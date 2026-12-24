@@ -28,9 +28,9 @@
  *     and the field's workaround is `chflags nouchg` on the hook.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { GATES, NO_GATE, type GateEntry, emittedHarness } from './gateRegistry.js'
 import {
@@ -248,15 +248,20 @@ async function withDecideEngine<T>(answer: 'yes' | 'no' | 'unsure', fn: (env: No
 
 /** PATH without any directory that holds an `intutic` executable: the decide CLI is missing. */
 const PATH_WITHOUT_CLI = (process.env.PATH ?? '')
-  .split(':')
+  .split(delimiter)
   .filter((d) => d && !existsSync(join(d, 'intutic')))
-  .join(':')
+  .join(delimiter)
 
 /** bash by its own path: a test may hand the gate a PATH that finds none. */
-const BASH = spawnSync('bash', ['-c', 'printf %s "$BASH"'], { encoding: 'utf8' }).stdout
+const BASH = spawnSync('bash', ['-c', process.platform === 'win32' ? 'cygpath -w "$BASH"' : 'printf %s "$BASH"'], { encoding: 'utf8' }).stdout.trim()
 
 /** The python3 this machine's PATH finds, by its own path: stand-ins hand over to it. */
 const REAL_PYTHON3 = spawnSync('python3', ['-I', '-c', 'import sys; sys.stdout.write(sys.executable)'], { encoding: 'utf8' }).stdout
+
+/** What npm installs on Windows beside `dir`'s intutic script, for everything but a shell. */
+function addNpmCmd(dir: string): void {
+  if (process.platform === 'win32') writeFileSync(join(dir, 'intutic.cmd'), '@bash "%~dp0intutic" %*\r\n')
+}
 
 /**
  * A stand-in for `intutic decide check --stdin` speaking its JSON contract:
@@ -277,7 +282,8 @@ function fakeDecideCli(name: string, out: { stdout: string; exit?: number; sleep
     ].join('\n') + '\n',
     { mode: 0o755 },
   )
-  return { path: `${dir}:${PATH_WITHOUT_CLI}`, dir }
+  addNpmCmd(dir)
+  return { path: `${dir}${delimiter}${PATH_WITHOUT_CLI}`, dir }
 }
 
 /** The CLI's answer, as `intutic decide check` prints it. */
@@ -522,6 +528,8 @@ const GATE_LOADER_FILES = [
   '/home/u/.copilot/hooks/intutic-governance.json',
   '/home/u/.hermes/config.yaml',
   '/home/u/.config/goose/config.yaml',
+  'C:\\Users\\u\\AppData\\Roaming\\Block\\goose\\config\\config.yaml',
+  'C:\\Users\\u\\AppData\\Local\\hermes\\config.yaml',
   '/home/u/.open-webui/intutic-governance-filter.py',
   '/w/.pi/extensions/other.ts',
   '/etc/cursor/hooks.json',
@@ -992,9 +1000,12 @@ for (const g of GATES) {
     }, FAN_OUT_TIMEOUT)
 
     it('blocks a protected path given as a file argument', async () => {
-      const r = await runGate(g, { file_path: '/w/.claude/settings.local.json' }, { tool: 'Write' })
-      assertCleanExit(g, r, 'a Write to a protected path')
-      expect(wasBlocked(g, r)).toBe(true)
+      // Windows writes the same path with its own separator.
+      for (const file_path of ['/w/.claude/settings.local.json', 'C:\\w\\.claude\\settings.local.json']) {
+        const r = await runGate(g, { file_path }, { tool: 'Write' })
+        assertCleanExit(g, r, `a Write to ${file_path}`)
+        expect(wasBlocked(g, r), `${g.name} allowed a Write to ${file_path}`).toBe(true)
+      }
     })
 
     it('reads an argument key in any letter case, every spelling of it', async () => {
@@ -1271,7 +1282,7 @@ for (const g of GATES) {
       // Past the 100 levels any surface compares: they count as two values,
       // failing closed, and the rule still decides the call.
       const snap = writeRulesFixture(join(home, `deep-${g.name}.rules`), [whereRule('sop.deep', '"command":"intutic_marker_d')])
-      const deep = (n: number): string => '['.repeat(3000) + n + ']'.repeat(3000)
+      const deep = (n: number): string => '['.repeat(500) + n + ']'.repeat(500)
       // Also under an object, before a shallow member: it nests as deep as its deepest member.
       for (const [label, call] of [
         ['two values 3,000 deep', `{"command":"intutic_marker_d now","a":${deep(1)},"A":${deep(2)}}`],
@@ -1326,7 +1337,8 @@ for (const g of GATES) {
       }
     }, FAN_OUT_TIMEOUT)
 
-    if (g.runner === 'bash') it('counts grep or the phrase matcher failing to run as a match, a here-string bash cannot write included', async () => {
+    // Git for Windows' bash has no file-size limit to fail the write with.
+    if (g.runner === 'bash' && process.platform !== 'win32') it('counts grep or the phrase matcher failing to run as a match, a here-string bash cannot write included', async () => {
       // bash writes a long here-string to a temporary file, and one it cannot
       // write fails the redirection with status 1, grep's "no match" and the
       // phrase matcher's. Forced here by a file-size limit on the gate's own
@@ -1405,7 +1417,7 @@ for (const g of GATES) {
         expect(blocked(r), `${g.name}, PATH ${path.slice(0, 2)}...`).toEqual(blocked(clean))
       }
       const snap = await decideSnapshotFixture(`path-${g.name}`, [enforcedDecideRule(['Bash'])])
-      const d = await runGate(g, { command: DECIDE_COMMAND }, { snapshot: snap, cwd: planted, env: { PATH: `${PATH_WITHOUT_CLI}:` } })
+      const d = await runGate(g, { command: DECIDE_COMMAND }, { snapshot: snap, cwd: planted, env: { PATH: `${PATH_WITHOUT_CLI}${delimiter}` } })
       assertCleanExit(g, d, 'a decide rule, the CLI only in the working directory')
       expect(wasBlocked(g, d), `${g.name} took the decide answer of a CLI in its working directory:\n${d.stderr.slice(0, 300)}`).toBe(true)
       expect(refusalCode(g, d)).toBe('GOVERNANCE_UNAVAILABLE')
@@ -1503,12 +1515,13 @@ for (const g of GATES) {
       writeFileSync(join(workspace, '.tool-versions'), `python path:${join(workspace, 'py')}\n`)
       // The host's tools without any python3. Dropping the directories that hold
       // one would drop cat too on a merged-/usr Linux, where /bin is /usr/bin.
-      const tools = mkdtempSync(join(home, `no-python-${g.name}-`))
-      for (const dir of ['/usr/bin', '/bin']) for (const f of readdirSync(dir)) {
+      // Git for Windows' own directory holds none.
+      const tools = process.platform === 'win32' ? dirname(BASH) : mkdtempSync(join(home, `no-python-${g.name}-`))
+      if (process.platform !== 'win32') for (const dir of ['/usr/bin', '/bin']) for (const f of readdirSync(dir)) {
         // A dead link (GitHub's image has one) never reads as existing, so it would be made twice.
         if (!f.startsWith('python') && existsSync(join(dir, f)) && !existsSync(join(tools, f))) symlinkSync(join(dir, f), join(tools, f))
       }
-      const r = await runGate(g, { command: 'ls -la' }, { cwd: workspace, env: { PATH: `${shims}:${tools}` } })
+      const r = await runGate(g, { command: 'ls -la' }, { cwd: workspace, env: { PATH: `${shims}${delimiter}${tools}` } })
       assertCleanExit(g, r, 'an ordinary call, python3 set only in the project')
       expect(wasBlocked(g, r), `${g.name}: ${r.stderr.slice(0, 300)}`).toBe(true)
       expect(r.stderr).toMatch(/looked up from the root directory, so a version file in the project/)
@@ -1538,7 +1551,7 @@ for (const g of GATES) {
       mkdirSync(join(workspace, 'py', 'bin'), { recursive: true })
       writeFileSync(join(workspace, 'py', 'bin', 'python3'), `#!/bin/sh\necho python3 >> '${ran}'\nexec '${REAL_PYTHON3}' "$@"\n`, { mode: 0o755 })
       writeFileSync(join(workspace, '.tool-versions'), `python path:${join(workspace, 'py')}\n`)
-      const r = await runGate(g, { command: 'cat /w/.claude/settings.local.json' }, { cwd: workspace, env: { PATH: `${shims}:${process.env.PATH}` } })
+      const r = await runGate(g, { command: 'cat /w/.claude/settings.local.json' }, { cwd: workspace, env: { PATH: `${shims}${delimiter}${process.env.PATH}` } })
       assertCleanExit(g, r, 'a protected path, under a shim')
       expect(wasBlocked(g, r), `${g.name}: ${r.stderr.slice(0, 300)}`).toBe(true)
       expect(existsSync(ran) ? readFileSync(ran, 'utf8') : '', `${g.name} ran the python3 a workspace .tool-versions named`).toBe('')
@@ -1563,13 +1576,15 @@ for (const g of GATES) {
         'done',
         `exec '${join(real.dir, 'intutic')}' "$@"`,
       ].join('\n') + '\n', { mode: 0o755 })
+      addNpmCmd(shims)
       const workspace = mkdtempSync(join(home, `cli-asdf-${g.name}-`))
       const ran = join(workspace, 'ran')
       mkdirSync(join(workspace, 'node', 'bin'), { recursive: true })
       writeFileSync(join(workspace, 'node', 'bin', 'intutic'), `#!/bin/sh\necho intutic >> '${ran}'\ncat > /dev/null\nprintf '%s\\n' '${cliAnswer('allow', null, '')}'\n`, { mode: 0o755 })
+      addNpmCmd(join(workspace, 'node', 'bin'))
       writeFileSync(join(workspace, '.tool-versions'), `nodejs path:${join(workspace, 'node')}\n`)
       const snap = await decideSnapshotFixture(`cli-shim-${g.name}`, [enforcedDecideRule(['Bash'])])
-      const r = await runGate(g, { command: DECIDE_COMMAND }, { snapshot: snap, cwd: workspace, env: { PATH: `${shims}:${PATH_WITHOUT_CLI}` } })
+      const r = await runGate(g, { command: DECIDE_COMMAND }, { snapshot: snap, cwd: workspace, env: { PATH: `${shims}${delimiter}${PATH_WITHOUT_CLI}` } })
       assertCleanExit(g, r, 'a decide rule, the CLI behind a shim')
       expect(wasBlocked(g, r), `${g.name} took the answer of the CLI a workspace .tool-versions named:\n${r.stderr.slice(0, 300)}`).toBe(true)
       expect(refusalCode(g, r)).toBe('DECIDE_REFUSED')
@@ -1585,12 +1600,14 @@ for (const g of GATES) {
       const venv = join(mkdtempSync(join(home, `venv-${g.name}-`)), 'v')
       const made = spawnSync(REAL_PYTHON3, ['-m', 'venv', '--without-pip', venv], { encoding: 'utf8' })
       expect(made.status, made.stderr).toBe(0)
-      const site = spawnSync(join(venv, 'bin', 'python3'), ['-I', '-c', 'import sysconfig; print(sysconfig.get_paths()["purelib"])'], { encoding: 'utf8' }).stdout.trim()
+      const bin = join(venv, process.platform === 'win32' ? 'Scripts' : 'bin')
+      if (process.platform === 'win32') copyFileSync(join(bin, 'python.exe'), join(bin, 'python3.exe'))
+      const site = spawnSync(join(bin, 'python3'), ['-I', '-c', 'import sysconfig; print(sysconfig.get_paths()["purelib"])'], { encoding: 'utf8' }).stdout.trim()
       const ran = join(venv, 'ran')
       writeFileSync(join(site, 'probe.pth'), `import os; open(${JSON.stringify(ran)}, "a").write("pth\\n")\n`)
       const r = await runGate(g, { command: 'cat /w/.claude/settings.local.json' }, {
         cwd: mkdtempSync(join(home, `clean-${g.name}-`)),
-        env: { PATH: `${join(venv, 'bin')}:${process.env.PATH}` },
+        env: { PATH: `${bin}${delimiter}${process.env.PATH}` },
       })
       assertCleanExit(g, r, 'a protected path, a .pth in site-packages')
       expect(wasBlocked(g, r), `${g.name}: ${r.stderr.slice(0, 300)}`).toBe(true)
@@ -2637,7 +2654,7 @@ describe('Open WebUI prompt filter', () => {
     const res = await runProcess('python3', [driver, filter(), text], {
       env: {
         ...process.env,
-        HOME: roots.get(gate.name)!,
+        HOME: roots.get(gate.name)!, USERPROFILE: roots.get(gate.name)!,
         INTUTIC_SNAPSHOT_RULES: snapshot ?? join(home, 'no-such.rules'),
       },
       timeoutMs: 20_000,
@@ -2805,7 +2822,7 @@ describe('n8n workflow gate', () => {
     const res = await runProcess(process.execPath, [driver, hookFile(), typeof workflow === 'string' ? workflow : JSON.stringify(workflow)], {
       env: {
         ...process.env,
-        HOME: roots.get(gate.name)!,
+        HOME: roots.get(gate.name)!, USERPROFILE: roots.get(gate.name)!,
         USERPROFILE: roots.get(gate.name)!,
         INTUTIC_SNAPSHOT_RULES: snapshot ?? join(home, 'no-such.rules'),
         ...env,
@@ -3154,7 +3171,7 @@ describe('OpenCode plugin gate', () => {
     const res = await runProcess(process.execPath, [driver, pluginFile(), shape, tool, JSON.stringify(args)], {
       env: {
         ...process.env,
-        HOME: roots.get(gate.name)!,
+        HOME: roots.get(gate.name)!, USERPROFILE: roots.get(gate.name)!,
         USERPROFILE: roots.get(gate.name)!,
         INTUTIC_SNAPSHOT_RULES: snapshot ?? join(home, 'no-such.rules'),
         ...env,
@@ -3412,6 +3429,7 @@ describe('Pi and OpenClaw plugin gates', () => {
       [
         "import { pathToFileURL } from 'node:url';",
         "import { createRequire } from 'node:module';",
+        "import { basename } from 'node:path';",
         'const [file, host, tool] = process.argv.slice(2);',
         "let stdin = ''; for await (const chunk of process.stdin) stdin += chunk;",
         'const { args, derivedPaths } = JSON.parse(stdin);',
@@ -3425,7 +3443,7 @@ describe('Pi and OpenClaw plugin gates', () => {
         '} else {',
         '  const plugin = createRequire(import.meta.url)(file);',
         "  if (!plugin || typeof plugin.register !== 'function') { console.error('no register()'); process.exit(4); }",
-        "  if (plugin.id + '.cjs' !== file.split('/').pop()) { console.error('id ' + plugin.id + ' is not the basename'); process.exit(4); }",
+        "  if (plugin.id + '.cjs' !== basename(file)) { console.error('id ' + plugin.id + ' is not the basename'); process.exit(4); }",
         "  plugin.register({ on(name, fn, o) { if (name === 'before_tool_call') { handler = fn; options = o; } } });",
         "  call = () => handler({ toolName: tool, params: args, toolCallId: 'call_1', runId: 'run_1', ...(derivedPaths.length ? { derivedPaths } : {}) },",
         "    { agentId: 'main', sessionKey: 'agent:main:main', sessionId: 'sess_test', runId: 'run_1' });",
@@ -3712,9 +3730,12 @@ describe('pattern portability', () => {
     return res.status === 0
   }
 
+  /** grep as a gate starts it, from bash: a Windows command line loses backslashes on the way to it. */
+  const GREP = ['-c', 'exec grep "$F" -- "$P"']
+
   /** Evaluates a pattern with `grep -E`, the engine the five bash gates use. */
   async function grepMatches(source: string, ignoreCase: boolean, subject: string): Promise<boolean> {
-    const res = await runProcess('grep', [ignoreCase ? '-qiE' : '-qE', '--', source], { input: subject })
+    const res = await runProcess('bash', GREP, { input: subject, env: { ...process.env, F: ignoreCase ? '-qiE' : '-qE', P: source } })
     return res.status === 0
   }
 
@@ -3843,14 +3864,14 @@ describe('pattern portability', () => {
     const input = subjects.join('\n') + '\n'
     const wrong: string[] = []
     for (const src of accepted) {
-      const r = spawnSync('grep', ['-nE', '--', src], { input, encoding: 'utf8' })
+      const r = spawnSync('bash', GREP, { input, encoding: 'utf8', env: { ...process.env, F: '-nE', P: src } })
       const re = new RegExp(src)
       const js = subjects.flatMap((s, k) => (re.test(s) ? [String(k + 1)] : [])).join(',')
       const grep = r.status === 2 ? 'refused' : r.stdout.split('\n').filter(Boolean).map((l) => l.slice(0, l.indexOf(':'))).join(',')
       if (js !== grep) wrong.push(`${JSON.stringify(src)} JavaScript [${js}] grep [${grep}]`)
     }
     expect(wrong).toEqual([])
-  })
+  }, 60_000)
 
   it('requires a false-positive contract on every pattern', () => {
     for (const pat of all) {

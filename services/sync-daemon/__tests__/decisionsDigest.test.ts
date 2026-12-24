@@ -229,7 +229,7 @@ describe('retireClaudeMdDigest: the section earlier versions put in CLAUDE.md', 
     await fs.writeFile(path.join(ws, 'CLAUDE.md'), `${own}\n${SECTION}\n`, { mode: 0o640 })
     await retireClaudeMdDigest(ws)
     expect(await fs.readFile(path.join(ws, 'CLAUDE.md'), 'utf-8')).toBe(own)
-    expect((await fs.stat(path.join(ws, 'CLAUDE.md'))).mode & 0o777).toBe(0o640)
+    if (process.platform !== 'win32') expect((await fs.stat(path.join(ws, 'CLAUDE.md'))).mode & 0o777).toBe(0o640)
   })
 
   it('comes out of the middle of the file, the text around it kept', async () => {

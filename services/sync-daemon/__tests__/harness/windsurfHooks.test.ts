@@ -313,9 +313,9 @@ describe('Windsurf hooks writer — merges into the user\'s files', () => {
 describe('windsurfSettingsPath', () => {
   it('is VS Code\'s user settings location under the Windsurf product name', async () => {
     const { windsurfSettingsPath } = await import('../../src/harness/windsurfHooks.js')
-    expect(windsurfSettingsPath('darwin', {}, '/Users/u')).toBe('/Users/u/Library/Application Support/Windsurf/User/settings.json')
-    expect(windsurfSettingsPath('linux', {}, '/home/u')).toBe('/home/u/.config/Windsurf/User/settings.json')
-    expect(windsurfSettingsPath('linux', { XDG_CONFIG_HOME: '/xdg' }, '/home/u')).toBe('/xdg/Windsurf/User/settings.json')
+    expect(windsurfSettingsPath('darwin', {}, '/Users/u')).toBe(node_path.join('/Users/u/Library/Application Support/Windsurf/User/settings.json'))
+    expect(windsurfSettingsPath('linux', {}, '/home/u')).toBe(node_path.join('/home/u/.config/Windsurf/User/settings.json'))
+    expect(windsurfSettingsPath('linux', { XDG_CONFIG_HOME: '/xdg' }, '/home/u')).toBe(node_path.join('/xdg/Windsurf/User/settings.json'))
     expect(windsurfSettingsPath('win32', { APPDATA: '/c/Users/u/AppData/Roaming' }, '/c/Users/u')).toBe(
       node_path.join('/c/Users/u/AppData/Roaming', 'Windsurf', 'User', 'settings.json'),
     )

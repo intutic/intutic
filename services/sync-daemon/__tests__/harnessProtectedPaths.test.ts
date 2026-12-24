@@ -127,11 +127,11 @@ describe('harness protected paths', () => {
     const unprotected: string[] = []
     for (const [harness, s] of Object.entries(GATE_SURFACES)) {
       for (const file of [...s.gate, ...s.loaders, ...(s.refusedOnly ?? [])]) {
-        if (!UNIVERSAL_PROTECTED_PATHS.some((p) => file.includes(p))) unprotected.push(`${harness}: ${file}`)
+        if (!UNIVERSAL_PROTECTED_PATHS.some((p) => file.replaceAll('\\', '/').includes(p))) unprotected.push(`${harness}: ${file}`)
       }
     }
     for (const file of SHARED_GATE_INPUTS) {
-      if (!UNIVERSAL_PROTECTED_PATHS.some((p) => file.includes(p))) unprotected.push(file)
+      if (!UNIVERSAL_PROTECTED_PATHS.some((p) => file.replaceAll('\\', '/').includes(p))) unprotected.push(file)
     }
     expect(unprotected).toEqual([])
   })

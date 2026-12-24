@@ -504,7 +504,7 @@ describe('post-tool outcomes replayed from the captured payloads', () => {
       const g = GATES.find((x) => x.name === name)!
       const r = await new Promise<number>((resolve) => {
         const child = spawn(g.runner === 'node' ? process.execPath : g.runner, [join(roots.get(g.name)!, g.artifact), '--event', 'post'], {
-          env: { ...process.env, HOME: roots.get(g.name)! },
+          env: { ...process.env, HOME: roots.get(g.name)!, USERPROFILE: roots.get(g.name)! },
           stdio: ['pipe', 'ignore', 'ignore'],
         })
         child.on('close', (code) => resolve(code ?? -1))

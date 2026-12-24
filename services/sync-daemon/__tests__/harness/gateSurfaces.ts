@@ -69,7 +69,7 @@ export const GATE_SURFACES: Readonly<Record<string, GateSurface>> = {
   },
   'hermes': {
     gate: ['~/.intutic/hooks/hermes-check.sh'],
-    loaders: ['~/.hermes/config.yaml'],
+    loaders: [process.platform === 'win32' ? '~/AppData/Local/hermes/config.yaml' : '~/.hermes/config.yaml'],
   },
   'pi': {
     // Pi loads every file in the directory; nothing registers the gate.
@@ -103,7 +103,7 @@ export const GATE_SURFACES: Readonly<Record<string, GateSurface>> = {
   },
   'cline': {
     // Cline runs the executable file; nothing registers it.
-    gate: ['.clinerules/hooks/PreToolUse'],
+    gate: ['.clinerules/hooks/PreToolUse', ...(process.platform === 'win32' ? ['.clinerules/hooks/PreToolUse.ps1'] : [])],
     loaders: [],
   },
   'goose': {
@@ -111,7 +111,7 @@ export const GATE_SURFACES: Readonly<Record<string, GateSurface>> = {
     loaders: [
       '~/.agents/plugins/intutic-governance/plugin.json',
       '~/.agents/plugins/intutic-governance/hooks/hooks.json',
-      '~/.config/goose/config.yaml',
+      process.platform === 'win32' ? '~/AppData/Roaming/Block/goose/config/config.yaml' : '~/.config/goose/config.yaml',
     ],
   },
   'opencode': {

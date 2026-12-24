@@ -51,7 +51,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { UNIVERSAL_PROTECTED_PATHS } from '../../src/harness/protectedPaths.js'
+import { protectedPathShellPatterns } from '../../src/harness/protectedPaths.js'
 import type { HarnessModule } from './gateRegistry.js'
 
 const PROXY_URL = 'http://127.0.0.1:4000'
@@ -105,8 +105,10 @@ const normalise = (body: string, root: string) =>
     // The scripts embed absolute paths built from the workspace root, which is a
     // fresh mkdtemp per run. Normalised for the same reason as the timestamp:
     // that a path is written is worth pinning, which temp directory it names is not.
-    .split(root)
-    .join('<ROOT>')
+    .replaceAll(JSON.stringify(root).slice(1, -1), '<ROOT>')
+    .replaceAll(root, '<ROOT>')
+    // One separator, so Windows compares with the same record.
+    .replace(/<ROOT>[\w.\\/-]+/g, (p) => p.replace(/\\+/g, '/'))
 
 /** Collects every shell script under `dir`, keyed by path relative to it. */
 function collectShellScripts(dir: string, root = dir, out = new Map<string, string>()) {
@@ -117,7 +119,7 @@ function collectShellScripts(dir: string, root = dir, out = new Map<string, stri
       const body = readFileSync(full, 'utf8')
       // `.sh` by name, or anything carrying a shell shebang.
       if (entry.name.endsWith('.sh') || body.startsWith('#!')) {
-        out.set(full.slice(root.length + 1), normalise(body, root))
+        out.set(full.slice(root.length + 1).replaceAll('\\', '/'), normalise(body, root))
       }
     }
   }
@@ -324,7 +326,7 @@ describe('generated hook scripts', () => {
             tool_input: { path: '.claude/settings.local.json' },
           }),
           encoding: 'utf8',
-          env: { ...process.env, HOME: join(home, w.name) },
+          env: { ...process.env, HOME: join(home, w.name), USERPROFILE: join(home, w.name) },
         })
 
         expect(
@@ -359,11 +361,9 @@ describe('generated hook scripts', () => {
         )
         const emitted = readFileSync(join(home, w.name, gate!), 'utf8')
 
-        // Emitted as ERE literals (dots and backslashes escaped) inside the shared floor table, not
+        // Emitted as the derived patterns inside the shared floor table, not
         // as a bare double-quoted bash array.
-        const missing = UNIVERSAL_PROTECTED_PATHS.filter(
-          (p) => !emitted.includes(p.replace(/[.\\]/g, (c) => '\\' + c)),
-        )
+        const missing = protectedPathShellPatterns().filter((p) => !emitted.includes(p.source)).map((p) => p.id)
         expect(
           missing,
           `${w.name}'s emitted guard omits ${missing.length} path(s) that ` +
@@ -456,12 +456,10 @@ describe('generated Claude Code hook', () => {
         'build-time value and must be interpolated, not referenced.',
     ).toBe(false)
 
-    // Emitted as ERE literals inside `new RegExp(...)` by harness/gateBody.ts,
-    // so the dots are escaped. Checking for the bare path would pass only by
+    // Emitted as the derived patterns inside `new RegExp(...)` by
+    // harness/gateBody.ts. Checking for the bare path would pass only by
     // accident and fail here for the right reason.
-    const missing = UNIVERSAL_PROTECTED_PATHS.filter(
-      (p) => !body.includes(JSON.stringify(p.replace(/[.\\]/g, (c) => '\\' + c))),
-    )
+    const missing = protectedPathShellPatterns().filter((p) => !body.includes(JSON.stringify(p.source))).map((p) => p.id)
     expect(missing, `generated hook omits ${missing.length} shared protected path(s)`).toEqual([])
   })
 })
