@@ -63,7 +63,7 @@ async fn self_answered_commands_follow_the_requested_framing() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&home).unwrap();
-    std::env::set_var("HOME", &home);
+    std::env::set_var(intutic_proxy::paths::HOME_VAR, &home);
 
     // Nothing here may reach a provider: every request is answered locally.
     let upstream = MockServer::start().await;

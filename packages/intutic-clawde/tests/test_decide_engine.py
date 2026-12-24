@@ -6,6 +6,7 @@ that answers with the vectors' recorded responses; no model runs."""
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from dataclasses import asdict
@@ -445,7 +446,8 @@ def test_canary_file_round_trips_in_a_private_file(tmp_path):
     store.write(_canary_entry("http://127.0.0.1:11434", ok=True))
     assert store.read("http://127.0.0.1:11434", "sha256:" + "a" * 64)["ok"] is True
     assert len(json.loads(path.read_text())["entries"]) == 1
-    assert path.stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":
+        assert path.stat().st_mode & 0o777 == 0o600
 
 
 def test_canary_file_keeps_the_newest_sixteen(tmp_path):

@@ -13,6 +13,7 @@ shorter one is not, which inflated the ratio of a linear matcher under load.
 
 from __future__ import annotations
 
+import sys
 import time
 from typing import Callable
 
@@ -27,6 +28,10 @@ LINEAR_TIME_FLOOR_MS = 2
 LINEAR_TIME_CEILING_MS = 2000
 
 
+# Windows counts a process's CPU time in steps of 15.6 ms.
+_clock = time.perf_counter if sys.platform == "win32" else time.process_time
+
+
 def assert_linear_time(label: str, run: Callable[[int], object]) -> None:
     """run(scale) runs the input built at scale times the base size (1 or 16)."""
 
@@ -34,9 +39,9 @@ def assert_linear_time(label: str, run: Callable[[int], object]) -> None:
         run(scale)
         ms = None
         for _ in range(3):
-            t0 = time.process_time()
+            t0 = _clock()
             run(scale)
-            took = (time.process_time() - t0) * 1000
+            took = (_clock() - t0) * 1000
             ms = took if ms is None else min(ms, took)
         return ms
 

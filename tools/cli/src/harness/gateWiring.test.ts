@@ -108,7 +108,8 @@ describe('harness adapters install their gates', () => {
   it('cline: writes rules and the PreToolUse file hook into the .clinerules directory, and no VS Code settings', async () => {
     await connectAs('cline')
     await access(join(root, '.clinerules', 'intutic-governance.md'))
-    expect((await stat(join(root, '.clinerules', 'hooks', 'PreToolUse'))).mode & 0o111).not.toBe(0)
+    const { mode } = await stat(join(root, '.clinerules', 'hooks', 'PreToolUse'))
+    if (process.platform !== 'win32') expect(mode & 0o111).not.toBe(0)
     await expect(access(join(root, '.vscode', 'settings.json'))).rejects.toThrow()
   })
 

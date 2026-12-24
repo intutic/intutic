@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import stat
 from pathlib import Path
 
@@ -135,7 +136,8 @@ def test_writes_the_record_0600_and_the_stats(tmp_path: Path) -> None:
     decide_log.write_decide_call_log(_evaluation(entry, "escalate", 0.93), [entry], _ctx(at), _sha, lambda h, r: None,
                                      logs_dir=tmp_path / "logs", stats_dir=tmp_path / "stats")
     f = tmp_path / "logs" / "decide-2026-10-20.jsonl"
-    assert stat.S_IMODE(f.stat().st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(f.stat().st_mode) == 0o600
     rec = json.loads(f.read_text().splitlines()[0])
     assert rec["at"] == "2026-10-20T09:00:01.234Z"
     assert rec["argsExcerpt"] == '{"command":"pg_dump -h prod | mail [REDACTED]"}'

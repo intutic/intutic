@@ -1,54 +1,47 @@
 //! The Intutic config/state directory — one definition, shared by every
 //! module that reads or writes something under it.
 //!
-//! Before this module, five call sites (`ca_manager.rs`, `local_spend.rs`,
-//! `local_config.rs`, `egress_policy.rs`, `store/memory.rs`) each carried
-//! their own copy of the same `HOME`-then-`USERPROFILE` resolution. On
-//! macOS/Linux that always resolved to `$HOME/.intutic`, so the duplication
-//! was invisible — but on Windows, where `HOME` is typically unset, every
-//! copy fell through to `%USERPROFILE%\.intutic`, while the TypeScript CLI's
-//! own resolution (`tools/cli/src/config/paths.ts`'s `getIntuticDirFor`)
-//! has always used `%APPDATA%\intutic` — a *different* directory. Anything
-//! the proxy wrote there (trace logs, the local spend ledger, the CA
-//! cert/key `caTrust.ts` installs into the OS trust store, the egress
-//! policy snapshot, bandit state) was invisible to the CLI reading from the
-//! other location, and vice versa — silently, since a missing file just
-//! reads as "nothing recorded yet," not an error.
-//!
-//! `%APPDATA%\intutic` is the side this reconciles to: `paths.ts` is the
-//! only place in the codebase that ever stated a rationale for either
-//! location (matching the git-for-windows/npm convention of using
-//! `%APPDATA%` for a tool's per-user config, not `%USERPROFILE%` directly),
-//! and `caTrust.ts` already resolves the CA cert path through it — so of the
-//! two disagreeing sides, the Rust one was the unexamined outlier.
-//!
-//! Must stay in sync with `getIntuticDirFor` in
-//! `tools/cli/src/config/paths.ts`. Neither side reads the other's source,
-//! so a future change to one has no compiler or test to catch drift from
-//! the other — change both together.
+//! `~/.intutic` on every platform, as `getIntuticDirFor` in
+//! `tools/cli/src/config/paths.ts`, the gates, the sync daemon and the SDKs
+//! have it. None of them reads this source: change them together.
 
 use std::path::PathBuf;
 
-/// The Intutic config/state directory for the current user.
-/// - macOS/Linux: `$HOME/.intutic`
-/// - Windows: `%APPDATA%\intutic`, falling back to
-///   `%USERPROFILE%\AppData\Roaming\intutic` if `APPDATA` is unset (matching
-///   `paths.ts`'s own fallback for the same case).
+/// The variable that names the user's home directory. Windows does not set
+/// `HOME`; Git Bash does, in its own spelling.
+pub const HOME_VAR: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+
+/// The current user's home directory.
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var(HOME_VAR).ok().map(PathBuf::from)
+}
+
+/// The Intutic config/state directory for the current user: `~/.intutic`.
 pub fn intutic_dir() -> PathBuf {
-    if cfg!(windows) {
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            if !appdata.trim().is_empty() {
-                return PathBuf::from(appdata).join("intutic");
-            }
+    home_dir()
+        .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "C:\\" } else { "/tmp" }))
+        .join(".intutic")
+}
+
+/// Up to 3.3.0 the CLI and the proxy kept their files in `%APPDATA%\intutic`
+/// on Windows. Moves what is there to [`intutic_dir`], leaving anything that
+/// already has a newer namesake, as `moveFromAppData` in the CLI does.
+#[cfg(windows)]
+pub fn move_from_appdata() {
+    let Some(from) = std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("intutic"))
+    else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(from) else {
+        return;
+    };
+    let to = intutic_dir();
+    let _ = std::fs::create_dir_all(&to);
+    for entry in entries.flatten() {
+        let target = to.join(entry.file_name());
+        if !target.exists() {
+            let _ = std::fs::rename(entry.path(), target);
         }
-        let home = std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\".to_string());
-        PathBuf::from(home)
-            .join("AppData")
-            .join("Roaming")
-            .join("intutic")
-    } else {
-        let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-        PathBuf::from(home).join(".intutic")
     }
 }
 
@@ -57,49 +50,39 @@ mod tests {
     use super::*;
     use crate::test_support::HOME_LOCK;
 
-    // Unix branch — this is what actually runs in CI (see this module's own
-    // doc comment: no CI job runs `cargo test` on Windows today, only a
-    // release `cargo build`). Gated on `not(windows)` so it never runs
-    // against the Windows branch's env vars by accident on a real Windows
-    // host.
-    #[cfg(not(windows))]
     #[test]
-    fn resolves_under_home_on_unix() {
+    fn resolves_under_the_home_directory() {
         let _lock = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::set_var("HOME", "/tmp/intutic_paths_test_home");
+        let home = std::env::temp_dir().join("intutic_paths_test_home");
+        std::env::set_var(HOME_VAR, &home);
         let dir = intutic_dir();
-        std::env::remove_var("HOME");
-        assert_eq!(dir, PathBuf::from("/tmp/intutic_paths_test_home/.intutic"));
-    }
-
-    // Windows branch — only compiled (and only ever executed) on an actual
-    // Windows host, since `cfg!(windows)` inside `intutic_dir()` is a
-    // compile-time constant. Written so it is correct and ready the day a
-    // Windows test job exists, not because anything runs it today.
-    #[cfg(windows)]
-    #[test]
-    fn resolves_under_appdata_on_windows() {
-        let _lock = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::set_var("APPDATA", "C:\\Users\\test\\AppData\\Roaming");
-        let dir = intutic_dir();
-        std::env::remove_var("APPDATA");
-        assert_eq!(
-            dir,
-            PathBuf::from("C:\\Users\\test\\AppData\\Roaming\\intutic")
-        );
+        std::env::remove_var(HOME_VAR);
+        assert_eq!(dir, home.join(".intutic"));
     }
 
     #[cfg(windows)]
     #[test]
-    fn falls_back_to_userprofile_appdata_roaming_when_appdata_unset() {
+    fn moves_an_earlier_release_s_files_and_keeps_newer_ones() {
         let _lock = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::temp_dir().join(format!("intutic_move_{}", std::process::id()));
+        let old = home.join("Roaming").join("intutic");
+        std::fs::create_dir_all(old.join("logs")).unwrap();
+        std::fs::write(old.join("ca.crt"), "old").unwrap();
+        std::fs::write(old.join("config.json"), "old").unwrap();
+        let new = home.join(".intutic");
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("config.json"), "new").unwrap();
+        std::env::set_var("APPDATA", home.join("Roaming"));
+        std::env::set_var(HOME_VAR, &home);
+        move_from_appdata();
+        std::env::remove_var(HOME_VAR);
         std::env::remove_var("APPDATA");
-        std::env::set_var("USERPROFILE", "C:\\Users\\test");
-        let dir = intutic_dir();
-        std::env::remove_var("USERPROFILE");
+        assert_eq!(std::fs::read_to_string(new.join("ca.crt")).unwrap(), "old");
         assert_eq!(
-            dir,
-            PathBuf::from("C:\\Users\\test\\AppData\\Roaming\\intutic")
+            std::fs::read_to_string(new.join("config.json")).unwrap(),
+            "new"
         );
+        assert!(new.join("logs").is_dir());
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

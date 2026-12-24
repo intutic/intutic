@@ -348,6 +348,7 @@ def repo(tmp_path, monkeypatch):
     (root / ".intutic" / "image-allowlist.json").write_text(json.dumps({"require_digest": True, "registries_allowed": [], "images": {}}))
     monkeypatch.chdir(root)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     snap = tmp_path / "policy-snapshot.rules"
     monkeypatch.setenv("INTUTIC_SNAPSHOT_RULES", str(snap))
     return root, snap

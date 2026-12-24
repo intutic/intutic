@@ -46,7 +46,6 @@
 
 import { Worker } from 'node:worker_threads'
 import { existsSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import { createStderrLogger as createLogger } from '../stderrLog.js'
 import type { WasmRuleDescriptor } from '@intutic/shared-types'
 import { WasmLoader, resolveWasmDir, type CompileFailureReason, type CompileOutcome } from './loader.js'
@@ -171,11 +170,8 @@ interface PendingEntry {
  * this file with bare `vitest` outside of `turbo test`.
  */
 function workerScriptSpec(): { url: URL; execArgv: string[] } {
-  const srcUrl = new URL('./worker.ts', import.meta.url)
-  const distPath = fileURLToPath(srcUrl).replace(/\/src\/wasm\/worker\.ts$/, '/dist/wasm/worker.js')
-  if (existsSync(distPath)) {
-    return { url: new URL(`file://${distPath}`), execArgv: [] }
-  }
+  const built = new URL('../../dist/wasm/worker.js', import.meta.url)
+  if (existsSync(built)) return { url: built, execArgv: [] }
   const isSource = import.meta.url.endsWith('.ts')
   const url = new URL(isSource ? './worker.ts' : './worker.js', import.meta.url)
   return { url, execArgv: isSource ? ['--import', 'tsx/esm'] : [] }

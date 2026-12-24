@@ -33,7 +33,7 @@ fn home() -> &'static PathBuf {
     HOME.get_or_init(|| {
         let home = std::env::temp_dir().join(format!("client-gone-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&home).unwrap();
-        std::env::set_var("HOME", &home);
+        std::env::set_var(intutic_proxy::paths::HOME_VAR, &home);
         std::env::set_var("ANTHROPIC_API_KEY", ["test", "-operator-", "key"].concat());
         std::env::remove_var("CONTROL_PLANE_URL");
         std::env::set_var("INTUTIC_STANDALONE", "1");

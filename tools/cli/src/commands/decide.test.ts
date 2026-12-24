@@ -14,12 +14,13 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest'
 
 const fake = vi.hoisted(() => {
-  const base = `${process.env.TMPDIR || '/tmp'}/intutic-decide-test-${process.pid}-${Date.now()}`.replace(/\/+/g, '/')
-  process.env.HOME = `${base}/home`
-  process.env.USERPROFILE = `${base}/home`
+  const { join } = process.getBuiltinModule('node:path')
+  const base = join(process.env.TMPDIR || '/tmp', `intutic-decide-test-${process.pid}-${Date.now()}`)
+  process.env.HOME = join(base, 'home')
+  process.env.USERPROFILE = join(base, 'home')
   delete process.env.INTUTIC_SNAPSHOT_RULES
   for (const k of Object.keys(process.env)) if (k.startsWith('INTUTIC_DECIDE_') || k === 'INTUTIC_SELF_HOSTED_DECISION_HOSTS') delete process.env[k]
-  return { base, home: `${base}/home`, ws: `${base}/home/code/project` }
+  return { base, home: join(base, 'home'), ws: join(base, 'home', 'code', 'project') }
 })
 
 import * as fs from 'node:fs'
@@ -302,7 +303,7 @@ describe('decide check --stdin', () => {
     expect(rec).toMatchObject({ v: 1, event: 'decide.decision', harness: 'goose', tool: 'Bash', outcome: 'refuse', code: 'DECIDE_REFUSED', budgetMs: 3400 })
     expect((rec!.engine as Record<string, unknown>)).toMatchObject({ adapter: 'logprobs', model: 'mock', digest: DIGEST, digestStrength: 'strong', canary: 'ok' })
     expect((rec!.rules as Array<Record<string, unknown>>)[0]).toMatchObject({ ref: REF, ruleHash: RULE_HASH, effective: 'enforce', when: 'T', outcome: 'refuse' })
-    expect(fs.statSync(join(intutic, 'logs', fs.readdirSync(join(intutic, 'logs'))[0]!)).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') expect(fs.statSync(join(intutic, 'logs', fs.readdirSync(join(intutic, 'logs'))[0]!)).mode & 0o777).toBe(0o600)
     // The canary result is cached for the next call.
     expect(JSON.parse(fs.readFileSync(join(intutic, 'decide', 'canary.json'), 'utf8')).entries[0]).toMatchObject({ url: engine.url, modelDigest: DIGEST, ok: true })
   })
@@ -428,7 +429,7 @@ describe('decide eval', () => {
     expect(first.out).toContain('No label was read')
     const doc = JSON.parse(fs.readFileSync(prereg, 'utf8'))
     expect(doc).toMatchObject({ v: 1, ruleRef: REF, ruleHash: RULE_HASH, modelDigest: DIGEST, adversarial: true, combiner: null })
-    expect(fs.statSync(prereg).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') expect(fs.statSync(prereg).mode & 0o777).toBe(0o600)
 
     put(join(base, 'set1.jsonl'), labels(24))
     await new Promise((r) => setTimeout(r, 5))
@@ -502,7 +503,7 @@ describe('decide configure', () => {
       expect(r.code).toBe(0)
       const file = join(intutic, 'decide', 'engine.json')
       expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ url: 'http://127.0.0.1:8000', adapter: 'logprobs', model: 'qwen', timeoutMs: 4000, parallel: 4 })
-      expect(fs.statSync(file).mode & 0o777).toBe(0o600)
+      if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600)
       expect(fs.readFileSync(file, 'utf8')).not.toContain('key-x')
       expect(r.out).not.toContain('key-x')
     } finally {

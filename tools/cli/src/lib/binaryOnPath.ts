@@ -17,15 +17,18 @@ import { spawn } from 'node:child_process'
 /**
  * Resolves `true` iff `bin` is found on PATH.
  *
- * Uses `command -v`, a POSIX shell builtin, via `sh -c` rather than spawning
- * `bin` itself with `--version` or similar — a lookup-only check must never
+ * Uses `command -v`, a POSIX shell builtin, via `sh -c` (`where` on Windows,
+ * which has no `sh`) rather than spawning `bin` itself with `--version` or similar — a lookup-only check must never
  * actually execute the tool being probed. `bin` is expected to be a fixed,
  * code-controlled binary name (`firecracker`, `skill-scanner`), never
  * user-supplied input threaded into this shell string.
  */
 export function binaryOnPath(bin: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const child = spawn('sh', ['-c', `command -v ${bin}`], { stdio: 'ignore' })
+    const child =
+      process.platform === 'win32'
+        ? spawn('where', ['/q', bin], { stdio: 'ignore' })
+        : spawn('sh', ['-c', `command -v ${bin}`], { stdio: 'ignore' })
     child.on('error', () => resolve(false))
     child.on('exit', (code) => resolve(code === 0))
   })

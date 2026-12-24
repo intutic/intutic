@@ -224,7 +224,7 @@ mod tests {
             *g = None;
         }
         crate::local_config::reset_cache_for_test();
-        std::env::set_var("HOME", "/tmp/intutic_test_home");
+        std::env::set_var(crate::paths::HOME_VAR, "/tmp/intutic_test_home");
         let dir = intutic_dir();
         let _ = fs::remove_dir_all(&dir);
 
@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn a_day_rollover_invalidates_the_cache() {
         let _lock = guard();
-        std::env::set_var("HOME", "/tmp/intutic_rollover_home");
+        std::env::set_var(crate::paths::HOME_VAR, "/tmp/intutic_rollover_home");
         let dir = intutic_dir();
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::create_dir_all(dir.join("logs"));

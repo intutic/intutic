@@ -722,7 +722,7 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let home = std::env::temp_dir().join("intutic_anomaly_registry_test_home");
         let _ = std::fs::remove_dir_all(&home);
-        std::env::set_var("HOME", &home);
+        std::env::set_var(crate::paths::HOME_VAR, &home);
         crate::local_config::reset_cache_for_test();
         guard
     }

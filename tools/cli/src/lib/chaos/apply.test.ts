@@ -92,17 +92,17 @@ describe('applySuggestion', () => {
     mkdirSync(join(parent, '.intutic', 'sops'), { recursive: true })
     const root = join(parent, 'app')
     mkdirSync(root)
-    await expect(applySuggestion(rule, ctx(root))).rejects.toThrow(new RegExp(`rules in force come from ${join(parent, '.intutic', 'sops')}`))
+    await expect(applySuggestion(rule, ctx(root))).rejects.toThrow(`rules in force come from ${join(parent, '.intutic', 'sops')}`)
     expect(existsSync(join(root, '.intutic'))).toBe(false)
 
     const elsewhere = project()
-    await expect(applySuggestion(rule, { ...ctx(root), sopsDirEnv: elsewhere })).rejects.toThrow(new RegExp(`INTUTIC_SOPS_DIR \\(${elsewhere}\\)`))
+    await expect(applySuggestion(rule, { ...ctx(root), sopsDirEnv: elsewhere })).rejects.toThrow(`INTUTIC_SOPS_DIR (${elsewhere})`)
     expect(existsSync(join(root, '.intutic'))).toBe(false)
     // INTUTIC_SOPS_DIR naming the project's own folder is where the file goes anyway.
     await expect(applySuggestion(rule, { ...ctx(root), sopsDirEnv: join(root, '.intutic', 'sops') })).resolves.toBe(fileOf(root, rule))
   })
 
-  it.skipIf(process.getuid?.() === 0)('says the file could not be created, and why, when the folder cannot be written', async () => {
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('says the file could not be created, and why, when the folder cannot be written', async () => {
     const root = project()
     mkdirSync(join(root, '.intutic', 'sops'), { recursive: true })
     chmodSync(join(root, '.intutic', 'sops'), 0o555)

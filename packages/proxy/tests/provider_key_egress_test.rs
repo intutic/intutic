@@ -208,7 +208,7 @@ async fn a_provider_key_reaches_only_its_upstream() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&home).unwrap();
-    std::env::set_var("HOME", &home);
+    std::env::set_var(intutic_proxy::paths::HOME_VAR, &home);
 
     let logs = Captured::default();
     let writer = logs.clone();

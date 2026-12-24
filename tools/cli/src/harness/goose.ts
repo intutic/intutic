@@ -14,16 +14,14 @@
  */
 
 import { access } from 'node:fs/promises'
-import { join } from 'node:path'
-import { homedir } from 'node:os'
 import { HarnessType } from '@intutic/shared-types'
 import type { SyncSopEntry } from '@intutic/shared-types'
 import type { HarnessWriteOptions, IHarnessAdapter } from './types.js'
+import { gooseConfigPath } from '@intutic/sync-daemon'
 import { writeGooseHooks } from '@intutic/sync-daemon/harness/gooseHooks'
 import { rulesSectionHash, writeRulesSectionFile } from './rulesFiles.js'
 
 const RULES_FILE = '.goosehints'
-const GOOSE_CONFIG = join(homedir(), '.config', 'goose', 'config.yaml')
 
 export const gooseAdapter: IHarnessAdapter = {
   type: HarnessType.GOOSE,
@@ -31,7 +29,7 @@ export const gooseAdapter: IHarnessAdapter = {
 
   async detect(_workspaceRoot: string): Promise<boolean> {
     try {
-      await access(GOOSE_CONFIG)
+      await access(gooseConfigPath())
       return true
     } catch {
       return false

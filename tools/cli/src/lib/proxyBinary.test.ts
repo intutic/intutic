@@ -150,7 +150,6 @@ describe('proxyCommand', () => {
     dir = mkdtempSync(join(tmpdir(), 'intutic-proxy-command-'))
     vi.stubEnv('HOME', join(dir, 'home'))
     vi.stubEnv('USERPROFILE', join(dir, 'home'))
-    vi.stubEnv('APPDATA', join(dir, 'home'))
   })
   afterEach(() => {
     vi.unstubAllEnvs()

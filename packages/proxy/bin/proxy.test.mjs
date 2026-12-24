@@ -43,14 +43,12 @@ for (const bad of ['[1,2,3]', 'null', '"just a string"', '42', 'not json at all'
 // `intutic start` and `intutic connect` look for the binary in the CLI's own directory
 // (tools/cli/src/config/paths.ts). Saved anywhere else, they never find it.
 test('caches the binary where the CLI looks for it', () => {
-  assert.equal(cacheDir('linux', {}, '/home/a'), path.posix.join('/home/a', '.intutic', 'bin'));
-  assert.equal(cacheDir('win32', { APPDATA: 'D:\\Roaming' }, 'C:\\Users\\a'), 'D:\\Roaming\\intutic\\bin');
-  assert.equal(cacheDir('win32', {}, 'C:\\Users\\a'), 'C:\\Users\\a\\AppData\\Roaming\\intutic\\bin');
+  const home = path.resolve('/home/a');
+  assert.equal(cacheDir(home), path.join(home, '.intutic', 'bin'));
 });
 
 test('has no cache directory without an absolute home', () => {
-  assert.equal(cacheDir('linux', {}, ''), null);
-  assert.equal(cacheDir('win32', {}, ''), null);
+  assert.equal(cacheDir(''), null);
 });
 
 test('verifyChecksum passes when the digest matches', () => {
@@ -158,7 +156,7 @@ test('runs the binary when started through a symlink, as npm installs it', { ski
 
   const run = spawnSync(process.execPath, [link, 'ping'], {
     encoding: 'utf8',
-    env: { ...process.env, HOME: home },
+    env: { ...process.env, HOME: home, USERPROFILE: home },
     timeout: 20_000,
   });
 
@@ -189,7 +187,7 @@ test(
     const stoppedFile = path.join(tmp, 'binary.stopped');
 
     const launcher = spawn(process.execPath, [link], {
-      env: { ...process.env, HOME: home, PID_FILE: pidFile, STOPPED_FILE: stoppedFile },
+      env: { ...process.env, HOME: home, USERPROFILE: home, PID_FILE: pidFile, STOPPED_FILE: stoppedFile },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     const exited = new Promise((resolve) => launcher.once('exit', (code, signal) => resolve({ code, signal })));

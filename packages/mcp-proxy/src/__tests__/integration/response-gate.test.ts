@@ -30,7 +30,7 @@ const fangedKey = () => `${'AKIA'}${'B2C3D4E5F6G7H2J3'}`
 
 beforeAll(() => {
   if (!fs.existsSync(PROXY_BIN)) {
-    execFileSync('npx', ['tsc'], { cwd: PACKAGE_ROOT, stdio: 'inherit' })
+    execFileSync('npx', ['tsc'], { cwd: PACKAGE_ROOT, stdio: 'inherit', shell: process.platform === 'win32' })
   }
 }, 60_000)
 
@@ -131,7 +131,7 @@ describe('the response gate through the running proxy', () => {
         : []
     const env: NodeJS.ProcessEnv = {
       ...process.env,
-      HOME: home,
+      HOME: home, USERPROFILE: home,
       USERPROFILE: home,
       INTUTIC_CONTROL_PLANE_URL: `http://127.0.0.1:${cpPort}`,
       CONTROL_PLANE_URL: `http://127.0.0.1:${cpPort}`,

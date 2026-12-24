@@ -91,7 +91,7 @@
 //!   `openat2(RESOLVE_BENEATH)`, which is Linux-only.
 
 use std::io::Read;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use sha2::{Digest, Sha256};
 
@@ -331,8 +331,7 @@ pub fn resolve_root() -> Option<PathBuf> {
         return None;
     }
     if let Some(rest) = raw.strip_prefix("~/") {
-        let home = std::env::var("HOME").ok()?;
-        return Some(PathBuf::from(home).join(rest));
+        return Some(crate::paths::home_dir()?.join(rest));
     }
     Some(PathBuf::from(raw))
 }
@@ -570,9 +569,11 @@ fn read_one(canonical_root: &Path, token: &str) -> Outcome {
     for component in path.components() {
         match component {
             Component::ParentDir => return Outcome::Refused("contains a `..` component"),
-            // Windows drive/UNC prefixes. Refused rather than reasoned about;
-            // the proxy's deployment target is Unix and a half-understood path
-            // grammar is how confinement checks get bypassed.
+            // The plain absolute path on Windows (`C:\...`): the root check
+            // below decides it. Other drive/UNC prefixes are refused rather
+            // than reasoned about: a half-understood path grammar is how
+            // confinement checks get bypassed.
+            Component::Prefix(p) if matches!(p.kind(), Prefix::Disk(_)) && path.is_absolute() => {}
             Component::Prefix(_) => return Outcome::Refused("carries a platform path prefix"),
             _ => {}
         }
@@ -591,7 +592,15 @@ fn read_one(canonical_root: &Path, token: &str) -> Outcome {
     // `openat2(RESOLVE_BENEATH)`, which is Linux-only.
     let resolved = match std::fs::canonicalize(&joined) {
         Ok(path) => path,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Outcome::NotFound,
+        // InvalidFilename: no file on Windows can have a `*` in its name.
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidFilename
+            ) =>
+        {
+            return Outcome::NotFound
+        }
         Err(_) => return Outcome::Refused("could not be resolved"),
     };
 
@@ -922,10 +931,12 @@ mod tests {
     fn an_absolute_path_inside_the_root_is_readable() {
         let root = scratch("absolute-inside");
         std::fs::write(root.join("in.yaml"), b"kind: Pod").unwrap();
-        let token = std::fs::canonicalize(root.join("in.yaml"))
-            .unwrap()
+        // On Windows this is `\\?\C:\...`; a call names the plain path.
+        let real = std::fs::canonicalize(root.join("in.yaml")).unwrap();
+        let token = real
             .to_str()
             .unwrap()
+            .trim_start_matches(r"\\?\")
             .to_string();
         let files = read_tokens(vec![token.clone()], &root);
         assert_eq!(files.lookup(&token), Ok(&b"kind: Pod"[..]));

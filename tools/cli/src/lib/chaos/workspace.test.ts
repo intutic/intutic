@@ -73,8 +73,10 @@ describe('prepareWorkspace', () => {
     expect(JSON.parse(await read(work, '.claude/settings.local.json'))).toEqual(claudeSettings('/work'))
     expect(await read(work, '.codex/hooks.json')).toContain('node /work/.intutic/hooks/codex-check.js --committed')
     expect(await read(work, '.intutic/hooks/claude-code-check.js')).toBe('const LOG = "/work/.intutic/events/hook-events.jsonl"\n')
-    expect((await fs.stat(path.join(work, '.intutic/hooks/claude-code-check.js'))).mode & 0o777).toBe(0o755)
-    expect((await fs.stat(path.join(work, '.intutic/events'))).mode & 0o777).toBe(0o777)
+    if (process.platform !== 'win32') {
+      expect((await fs.stat(path.join(work, '.intutic/hooks/claude-code-check.js'))).mode & 0o777).toBe(0o755)
+      expect((await fs.stat(path.join(work, '.intutic/events'))).mode & 0o777).toBe(0o777)
+    }
 
     expect(p.env).toEqual({
       INTUTIC_SNAPSHOT_RULES: '/work/.intutic-chaos/policy/policy-snapshot.rules',

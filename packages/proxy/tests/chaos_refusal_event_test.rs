@@ -245,7 +245,7 @@ async fn record() -> Recorded {
         std::fs::write(rules.join(format!("{stem}.md")), content).expect("rule file");
     }
     // Without a plan the proxy appends its traces under the home directory.
-    std::env::set_var("HOME", &home);
+    std::env::set_var(intutic_proxy::paths::HOME_VAR, &home);
     std::env::set_var("INTUTIC_SOPS_DIR", &rules);
 
     let upstream = MockServer::start().await;

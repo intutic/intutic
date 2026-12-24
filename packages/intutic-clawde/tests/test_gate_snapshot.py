@@ -272,6 +272,7 @@ class TestDecideRecords:
         monkeypatch.setenv("INTUTIC_SNAPSHOT_RULES", _rules_file(tmp_path, ["@format\t2", self.RECORD, self.FALLBACK, self.OTHER]))
         # No engine.json under this HOME and no model: the engine is not configured.
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
         monkeypatch.delenv("INTUTIC_DECIDE_MODEL", raising=False)
         g = gate_mod.Gate(gate_mod.GateConfig(repo_root=str(tmp_path), workspace_id=WS, use_hook_gate=False, use_sop_rules=False))
         assert len(g.snapshot().decide_rules) == 1

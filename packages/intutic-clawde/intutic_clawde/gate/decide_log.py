@@ -368,9 +368,9 @@ def write_decide_stats(stats_dir: Path, stats: Dict[str, Any]) -> None:
     stats_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, tmp = tempfile.mkstemp(dir=str(stats_dir), suffix=".tmp")
     try:
-        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(json.dumps(stats, separators=(",", ":")) + "\n")
+        os.chmod(tmp, 0o600)
         os.replace(tmp, stats_dir / f"{stats['ruleHash']}.json")
     except BaseException:
         try:

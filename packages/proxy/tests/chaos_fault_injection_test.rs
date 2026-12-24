@@ -904,12 +904,12 @@ async fn a_chaos_run_writes_nothing_to_the_shared_trace_log() {
     events_path();
     let home = std::env::temp_dir().join(format!("intutic-chaos-home-{}", std::process::id()));
     std::fs::create_dir_all(&home).expect("temp home");
-    let previous = std::env::var_os("HOME");
-    std::env::set_var("HOME", &home);
+    let previous = std::env::var_os(intutic_proxy::paths::HOME_VAR);
+    std::env::set_var(intutic_proxy::paths::HOME_VAR, &home);
     intutic_proxy::local_spend::log_offline_trace(&json!({"trace_id": "chaos-trace"}));
     match previous {
-        Some(h) => std::env::set_var("HOME", h),
-        None => std::env::remove_var("HOME"),
+        Some(h) => std::env::set_var(intutic_proxy::paths::HOME_VAR, h),
+        None => std::env::remove_var(intutic_proxy::paths::HOME_VAR),
     }
     let logs = home.join(".intutic").join("logs");
     let written = std::fs::read_dir(&logs).map(|d| d.count()).unwrap_or(0);
