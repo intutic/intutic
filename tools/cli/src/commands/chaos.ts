@@ -37,7 +37,7 @@ import {
 import { deriveIdentity, type GraphIdentity } from '../lib/graphIdentity.js'
 import { freePort } from '../lib/localProxy.js'
 import { log } from '../lib/logger.js'
-import { dockerBridgeAddress, resolveProxyBinary, sandboxBindEnv } from '../lib/proxyBinary.js'
+import { dockerBridgeAddress, proxyCommand, sandboxBindEnv } from '../lib/proxyBinary.js'
 import { resolveSnapshotRulesPath } from '../lib/policySnapshot.js'
 import { selectBackend } from '../lib/sandbox/index.js'
 import {
@@ -772,7 +772,9 @@ function startProxy(port: number, env: Record<string, string>, logPath: string):
   // The long-running proxy's sandbox port, when the operator set one. Every
   // repetition's proxy would try to listen on it too, and stop.
   delete inherited.INTUTIC_SANDBOX_LISTEN
-  const child = spawn(resolveProxyBinary(), [], {
+  const { command, shell } = proxyCommand()
+  const child = spawn(command, [], {
+    shell,
     // stdin is how the proxy is asked to stop (stop() below).
     stdio: ['pipe', out, out],
     // The repetition's sandbox has to reach this proxy, and on Linux the

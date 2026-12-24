@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { sha256Hex, parseChecksums, verifyChecksum, resolveAssetName } from './proxy.js';
+import { sha256Hex, parseChecksums, verifyChecksum, resolveAssetName, cacheDir } from './proxy.js';
 
 function realSha256Hex(buffer) {
   return 'sha256:' + crypto.createHash('sha256').update(buffer).digest('hex');
@@ -39,6 +39,19 @@ for (const bad of ['[1,2,3]', 'null', '"just a string"', '42', 'not json at all'
     assert.throws(() => parseChecksums(bad));
   });
 }
+
+// `intutic start` and `intutic connect` look for the binary in the CLI's own directory
+// (tools/cli/src/config/paths.ts). Saved anywhere else, they never find it.
+test('caches the binary where the CLI looks for it', () => {
+  assert.equal(cacheDir('linux', {}, '/home/a'), path.posix.join('/home/a', '.intutic', 'bin'));
+  assert.equal(cacheDir('win32', { APPDATA: 'D:\\Roaming' }, 'C:\\Users\\a'), 'D:\\Roaming\\intutic\\bin');
+  assert.equal(cacheDir('win32', {}, 'C:\\Users\\a'), 'C:\\Users\\a\\AppData\\Roaming\\intutic\\bin');
+});
+
+test('has no cache directory without an absolute home', () => {
+  assert.equal(cacheDir('linux', {}, ''), null);
+  assert.equal(cacheDir('win32', {}, ''), null);
+});
 
 test('verifyChecksum passes when the digest matches', () => {
   const buf = Buffer.from('a real, unmodified release binary');

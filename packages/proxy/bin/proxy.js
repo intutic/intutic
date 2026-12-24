@@ -11,7 +11,7 @@
  *
  * The download mirrors the CLI's `intutic connect` (control-plane plugin): same asset names
  * (which MUST match the `artifact_name` values in the publish workflow's
- * build-rust-proxy matrix), same URL scheme, and the same ~/.intutic/bin cache
+ * build-rust-proxy matrix), same URL scheme, and the same cache (`cacheDir`)
  * — so `intutic connect` and `npx @intutic/proxy` never download twice.
  */
 import { spawn } from 'child_process';
@@ -51,17 +51,19 @@ export function resolveAssetName(platform = process.platform, arch = process.arc
 }
 
 /**
- * Absolute path to the shared `~/.intutic/bin` cache.
+ * Absolute path to the shared cache: `~/.intutic/bin`, or `%APPDATA%\intutic\bin` on Windows.
+ * Must match `getIntuticDirFor` in tools/cli/src/config/paths.ts, where `intutic start` looks.
  *
  * `os.homedir()` can return an empty string when HOME is unset or blank (some
  * CI images, `env -i`, certain daemon contexts). `path.join('', …)` yields a
  * RELATIVE path, which would silently write a ~39MB binary into whatever
  * directory the process happened to start in. Refuse that outright.
  */
-function cacheDir() {
-  const home = os.homedir();
-  if (!home || !path.isAbsolute(home)) return null;
-  return path.join(home, '.intutic', 'bin');
+export function cacheDir(platform = process.platform, env = process.env, home = os.homedir()) {
+  const { isAbsolute, join } = platform === 'win32' ? path.win32 : path.posix;
+  if (!home || !isAbsolute(home)) return null;
+  if (platform !== 'win32') return join(home, '.intutic', 'bin');
+  return join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'intutic', 'bin');
 }
 
 /**

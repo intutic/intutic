@@ -113,7 +113,7 @@ The crate produces a single binary:
 intutic-proxy
 ```
 
-On npm, `@intutic/proxy` ships no binary: its launcher (`bin/proxy.js`) downloads this version's release asset for the platform on first run, verifies it against the release's `checksums.json`, and caches it in `~/.intutic/bin`.
+On npm, `@intutic/proxy` ships no binary: its launcher (`bin/proxy.js`) downloads this version's release asset for the platform on first run, verifies it against the release's `checksums.json`, and caches it in `~/.intutic/bin` (`%APPDATA%\intutic\bin` on Windows).
 
 ## Part of Intutic
 

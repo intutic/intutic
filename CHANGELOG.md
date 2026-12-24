@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The `langchain` and `ag2` extras of `intutic-clawde` need Python 3.11 or later.** The versions without a known vulnerability require it. On 3.10, `pip install intutic-clawde[langchain]` now installs the SDK without LangChain. The SDK itself still supports 3.10.
 
+### Fixed
+
+- **`intutic start` finds the proxy on Windows.** It said the proxy was not installed even after `npm install -g @intutic/proxy`: the npm launcher saved the binary in `%USERPROFILE%\.intutic\bin`, while the CLI reads `%APPDATA%\intutic\bin`, and the CLI could not start the launcher itself, which npm installs as a `.cmd` file. The launcher now saves it where the CLI looks, and `intutic start` and `intutic chaos run` can start the launcher.
+
 ### Security
 
 - **Dependencies with known vulnerabilities updated.** `tar` 8.1.12 (used to build the standalone CLI binaries), and in the Python SDK's lock `mcp` 2.3.0, `ag2` 1.4.4 and `filelock` 4.7.0. `orjson` has no fixed release and is gone: LangSmith now uses `meteorjson`.
