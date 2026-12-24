@@ -618,8 +618,8 @@ function gateRegistrations(workspaceRoot: string): GateRegistration[] {
       marker: 'hermes-check.sh',
     },
     { harness: 'goose', file: path.join(home, '.config', 'goose', 'config.yaml'), gate: GOOSE_GATE_SCRIPT, marker: GOOSE_GATE_SCRIPT },
-    // OpenClaw rewrites its own config; its marker is the listed plugin path.
-    { harness: 'openclaw', file: path.join(home, '.openclaw', 'openclaw.json'), gate: openclawPlugin, marker: openclawPlugin },
+    // OpenClaw rewrites its own config; its marker is the listed plugin path, as JSON writes it.
+    { harness: 'openclaw', file: path.join(home, '.openclaw', 'openclaw.json'), gate: openclawPlugin, marker: JSON.stringify(openclawPlugin).slice(1, -1) },
   ]
 }
 
@@ -637,7 +637,7 @@ async function isLastWritten(file: string, workspaceRoot: string): Promise<boole
 /**
  * A gate file: deleted, or no longer the generated gate, and its writer runs
  * again. Cline runs its hook only while the file is executable, so for Cline
- * a cleared execute bit is tampering too.
+ * a cleared execute bit is tampering too (Windows has no such bit).
  */
 async function guardGateFile(filePath: string, harness: string, restore: () => Promise<unknown>): Promise<boolean> {
   let raw: string
@@ -648,7 +648,7 @@ async function guardGateFile(filePath: string, harness: string, restore: () => P
     await safeRestore(harness, restore)
     return true
   }
-  const disabled = harness === 'cline' && ((await fs.stat(filePath)).mode & 0o111) === 0
+  const disabled = harness === 'cline' && process.platform !== 'win32' && ((await fs.stat(filePath)).mode & 0o111) === 0
   if (raw.includes(GATE_BODY_MARKER) && !disabled) return false
   log.warn({ action: 'gate_file_tampered', harness, path: filePath }, `${harness} gate tampered — restoring`)
   await safeRestore(harness, restore)

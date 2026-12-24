@@ -29,12 +29,12 @@ export function contains(marker: string): (text: string) => boolean {
 /**
  * Whether `command` runs the gate script `script` from an `.intutic/hooks/`
  * directory (any workspace's, or the home one) — however it is quoted or
- * whichever interpreter runs it.
+ * escaped, or whichever interpreter runs it.
  */
 export function runsGate(command: unknown, script: string): boolean {
   if (typeof command !== 'string') return false
   const escaped = script.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`[\\\\/]\\.intutic[\\\\/]hooks[\\\\/]${escaped}(?=["'\\s]|$)`).test(command)
+  return new RegExp(`[\\\\/]\\.intutic[\\\\/]+hooks[\\\\/]+${escaped}(?=["'\\s]|$)`).test(command)
 }
 
 /**
