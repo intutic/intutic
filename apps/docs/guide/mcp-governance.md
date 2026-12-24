@@ -964,11 +964,11 @@ Settings are read from the environment first, then from
 An agent cannot change these settings in runtime.env: every Intutic hook gate refuses a tool call that names `.intutic/env`, reading it included. The hook gates read the workspace id from the same file and drop the policy snapshot's rules when it does not match the snapshot's.
 
 The MCP daemon (`intutic-mcp-daemon`) is not an MCP server. It listens on a
-Unix socket, caches policy and batches events for proxies in `daemon` mode:
+local socket, caches policy and batches events for proxies in `daemon` mode:
 
 | Variable | Default | What it does |
 |---|---|---|
-| `MCP_DAEMON_SOCKET` | `~/.intutic/mcp-proxy.sock` | The socket, for the daemon and the proxies that call it. |
+| `MCP_DAEMON_SOCKET` | `~/.intutic/mcp-proxy.sock` | The socket, for the daemon and the proxies that call it. On Windows, a file that holds the name of the daemon's named pipe. |
 | `MCP_DAEMON_POLICY_TTL_MS` | `300000` | How long a cached policy is served before it is refetched. |
 | `MCP_DAEMON_MAX_CACHE_ENTRIES` | `500` | Workspaces kept in the policy cache. |
 | `MCP_DAEMON_STATUS_REPORT_MS` | `60000` | How often it reports its status and the servers it found. |

@@ -83,6 +83,8 @@ Gemini CLI runs command hooks registered under `hooks.BeforeTool` in `~/.gemini/
 }
 ```
 
+On Windows, where Gemini CLI runs hooks through PowerShell, the command names Git's `bash` by its full path. The gate needs [Git for Windows](https://gitforwindows.org): without it, every tool call is refused.
+
 Gemini CLI's shell tool is `run_shell_command`; a hold such as `review_before: action:deploy` applies to the commands it runs.
 
 **Not over ACP.** Gemini CLI runs no hooks when an editor or agent platform drives it over the Agent Client Protocol (`gemini --acp`): its ACP session runs each tool directly, so `BeforeTool` never fires, and Gemini CLI's own tools (shell, file edits) run ungated though the gate is installed (Gemini CLI 0.65.0; reported as [google-gemini/gemini-cli#30005](https://github.com/google-gemini/gemini-cli/issues/30005)). `gemini` and `gemini -p` run the hooks. Under ACP, MCP servers wrapped by the [MCP proxy](#mcp-servers) are still gated.

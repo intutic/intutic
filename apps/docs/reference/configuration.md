@@ -242,7 +242,7 @@ Read by the MCP proxy (`intutic-mcp-proxy`) and the MCP daemon (`intutic-mcp-dae
 | `INTUTIC_DISABLE_REGO_RULES` | unset | `1`: refuse Rego rules at load |
 | `INTUTIC_CHAOS_PLAN` | unset | Set by `intutic chaos run`: the fault plan the proxy injects |
 | `INTUTIC_CHAOS_EVENTS` | unset | Set with it: the file each injected fault is recorded in |
-| `MCP_DAEMON_SOCKET` | `~/.intutic/mcp-proxy.sock` | The MCP daemon's Unix socket, for the daemon and the proxies that call it |
+| `MCP_DAEMON_SOCKET` | `~/.intutic/mcp-proxy.sock` | The MCP daemon's Unix socket, for the daemon and the proxies that call it. On Windows, a file that holds the name of its named pipe |
 | `MCP_DAEMON_POLICY_TTL_MS` | `300000` | How long the daemon serves a cached policy before refetching it |
 | `MCP_DAEMON_MAX_CACHE_ENTRIES` | `500` | Workspaces kept in the daemon's policy cache |
 | `MCP_DAEMON_STATUS_REPORT_MS` | `60000` | How often the daemon reports its status and the MCP servers it found |

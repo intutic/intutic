@@ -14,7 +14,8 @@
 #   4. runs the suite. Arguments are passed through to run.mjs
 #      (e.g. --only stale-data, --runtime podman).
 #
-# Needs Docker (or Podman), Node, pnpm and a Rust toolchain. Set
+# Needs Docker (or Podman), Node, pnpm and a Rust toolchain. On Windows, run it
+# in Git Bash with an engine that runs Linux containers. Set
 # CHAOS_E2E_SKIP_BUILD=1 to reuse what is already built (dist/, the proxy
 # binary and, in a reused CHAOS_E2E_WORK, the deployed MCP proxy),
 # RUST_TOOLCHAIN to pick the toolchain (default: the active one) and
@@ -27,6 +28,17 @@ cd "$ROOT"
 WORK="${CHAOS_E2E_WORK:-$(mktemp -d "${TMPDIR:-/tmp}/intutic-chaos-e2e.XXXXXX")}"
 mkdir -p "$WORK"
 TARGET="${CARGO_TARGET_DIR:-$ROOT/target}"
+EXE=""
+DEPLOY_ARGS=()
+case "$(uname -s)" in
+  MINGW* | MSYS*)
+    EXE=".exe"
+    # The build context goes to a Linux engine, which cannot follow Windows' junctions.
+    DEPLOY_ARGS=(--config.node-linker=hoisted)
+    WORK="$(cygpath -u "$WORK")"
+    TARGET="$(cygpath -u "$TARGET")"
+    ;;
+esac
 
 if [ "${CHAOS_E2E_SKIP_BUILD:-0}" != "1" ]; then
   echo "chaos e2e: building the CLI, the sync daemon and the MCP proxy"
@@ -40,8 +52,8 @@ if [ "${CHAOS_E2E_SKIP_BUILD:-0}" != "1" ]; then
   fi
 fi
 
-if [ ! -x "$TARGET/debug/intutic-proxy" ]; then
-  echo "chaos e2e: $TARGET/debug/intutic-proxy is missing; build it or unset CHAOS_E2E_SKIP_BUILD" >&2
+if [ ! -x "$TARGET/debug/intutic-proxy$EXE" ]; then
+  echo "chaos e2e: $TARGET/debug/intutic-proxy$EXE is missing; build it or unset CHAOS_E2E_SKIP_BUILD" >&2
   exit 1
 fi
 export PATH="$TARGET/debug:$PATH"
@@ -58,7 +70,7 @@ restore_state() { if [ -f "$STATE_SAVED" ]; then cp "$STATE_SAVED" "$STATE"; fi;
 trap restore_state EXIT
 if [ "${CHAOS_E2E_SKIP_BUILD:-0}" != "1" ] || [ ! -d "$DEPLOY" ]; then
   rm -rf "$DEPLOY"
-  pnpm --filter @intutic/mcp-governance-proxy --config.ignore-scripts=true deploy --prod --legacy "$DEPLOY" > "$WORK/deploy.log" 2>&1 \
+  pnpm --filter @intutic/mcp-governance-proxy --config.ignore-scripts=true ${DEPLOY_ARGS[@]+"${DEPLOY_ARGS[@]}"} deploy --prod --legacy "$DEPLOY" > "$WORK/deploy.log" 2>&1 \
     || { echo "chaos e2e: pnpm deploy failed; see $WORK/deploy.log" >&2; exit 1; }
 fi
 restore_state
