@@ -41,6 +41,8 @@ Source the generated env file, launch under `intutic exec`, or set `base_url` ex
 pip install intutic-clawde[langchain]
 ```
 
+The `langchain` extra requires Python 3.11 or later: it pulls in LangSmith, and every LangSmith without a vulnerable `orjson` needs 3.11.
+
 LangChain v1.x exposes a documented middleware veto point — `AgentMiddleware.wrap_tool_call(request, handler)` — which `IntuticMiddleware` implements:
 
 ```python

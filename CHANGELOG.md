@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The `langchain` and `ag2` extras of `intutic-clawde` need Python 3.11 or later.** The versions without a known vulnerability require it. On 3.10, `pip install intutic-clawde[langchain]` now installs the SDK without LangChain. The SDK itself still supports 3.10.
+
+### Security
+
+- **Dependencies with known vulnerabilities updated.** `tar` 8.1.12 (used to build the standalone CLI binaries), and in the Python SDK's lock `mcp` 2.3.0, `ag2` 1.4.4 and `filelock` 4.7.0. `orjson` has no fixed release and is gone: LangSmith now uses `meteorjson`.
+
 ## [3.3.0] - 2026-12-23
 
 ### Added
