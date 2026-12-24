@@ -104,10 +104,10 @@ export async function prepareWorkspace(opts: PrepareOptions): Promise<PreparedWo
   const gateFiles = await filesUnder(workspace, GATE_DIR)
   out.gates = gateFiles.length
   const targets = [...out.settings, ...gateFiles]
-  const pattern = hostRootPattern(await hostRoots(hostRoot, targets.map((rel) => path.join(workspace, rel))))
+  const roots = await hostRoots(hostRoot, targets.map((rel) => path.join(workspace, rel)))
   for (const rel of targets) {
     await refuseLinks(workspace, rel)
-    if (await rewriteFile(path.join(workspace, rel), pattern)) out.rewritten.push(rel)
+    if (await rewriteFile(path.join(workspace, rel), roots)) out.rewritten.push(rel)
   }
 
   // 4. Where the gates write. The sandbox user is not the host user, so the
@@ -254,6 +254,7 @@ async function hostRoots(hostRoot: string, files: readonly string[]): Promise<st
       continue
     }
     for (const m of text.matchAll(/(\/[^\s"'`:;,()[\]{}]*?)\/\.intutic\//g)) candidates.add(m[1]!)
+    for (const m of text.matchAll(/([a-z]:[\\/][^"'`:;,()[\]{}\r\n]*?)[\\/]+\.intutic[\\/]/gi)) candidates.add(m[1]!.replace(/[\\/]+/g, '\\'))
   }
   for (const c of candidates) if (!roots.has(c) && (await realpathOr(c)) === real) roots.add(c)
   return [...roots].map((r) => r.replace(/[/\\]+$/, '')).filter(Boolean)
@@ -267,16 +268,27 @@ async function realpathOr(p: string): Promise<string> {
   }
 }
 
-/** Any of the roots, as a whole path component: `/a/proj` and `/a/proj/x`, never `/a/project`. */
-function hostRootPattern(roots: string[]): RegExp {
-  const alternatives = roots
-    .sort((a, b) => b.length - a.length)
-    .map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  return new RegExp(`(?:${alternatives.join('|')})(?![^/\\\\"'\\s:;,)\\]}])`, 'g')
+/**
+ * `text` with any of the roots, as a whole path component, made
+ * {@link SANDBOX_ROOT}: `/a/proj` and `/a/proj/x`, never `/a/project`. A
+ * Windows root is found in any case, with `/` or with `\` escaped any number
+ * of times (a settings file quotes the path in a command, and the command in
+ * JSON), and the rest of its path is given `/`, all the sandbox understands.
+ */
+export function toSandboxPaths(text: string, roots: readonly string[]): string {
+  const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  for (const root of [...roots].sort((a, b) => b.length - a.length)) {
+    const windows = /^([a-z]:|\\)\\/i.test(root)
+    const name = windows ? root.split(/\\+/).map(literal).join('[\\\\/]+') : literal(root)
+    const rest = windows ? `(?:[\\\\/]+[^/\\\\"'\\s:;,)\\]}]+)*` : ''
+    const pattern = new RegExp(`${name}(?![^/\\\\"'\\s:;,)\\]}])(${rest})`, windows ? 'gi' : 'g')
+    text = text.replace(pattern, (_, tail: string) => SANDBOX_ROOT + tail.replace(/[\\/]+/g, '/'))
+  }
+  return text
 }
 
 /** Replace the host root in a text file; true when it changed. Binary files are left alone. */
-async function rewriteFile(file: string, pattern: RegExp): Promise<boolean> {
+async function rewriteFile(file: string, roots: readonly string[]): Promise<boolean> {
   let text: string
   try {
     text = await fs.readFile(file, 'utf-8')
@@ -284,7 +296,7 @@ async function rewriteFile(file: string, pattern: RegExp): Promise<boolean> {
     return false
   }
   if (text.includes('\0')) return false
-  const next = text.replace(pattern, SANDBOX_ROOT)
+  const next = toSandboxPaths(text, roots)
   if (next === text) return false
   const { mode } = await fs.stat(file)
   await fs.writeFile(file, next)

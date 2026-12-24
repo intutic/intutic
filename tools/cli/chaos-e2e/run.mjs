@@ -379,6 +379,8 @@ for (const rollout of ['shadow', 'enforce']) {
 
 const git = (...a) => must('git', ['-c', 'user.name=chaos-e2e', '-c', 'user.email=chaos-e2e@example.invalid', '-c', 'commit.gpgsign=false', ...a], { cwd: fixture, logFile: path.join(work, 'git.log') })
 await git('init', '-q')
+// Git for Windows' default. A repetition's files are read in a Linux sandbox and must keep the commit's line endings.
+await git('config', 'core.autocrlf', 'true')
 await git('add', '-A')
 await git('commit', '-q', '-m', 'chaos e2e fixture')
 

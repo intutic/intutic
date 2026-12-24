@@ -744,7 +744,8 @@ async function defaultDeps(): Promise<ChaosDeps> {
       head: (cwd) => git(cwd, ['rev-parse', 'HEAD']),
       branch: (cwd) => git(cwd, ['branch', '--show-current']),
       worktreeAdd: async (cwd, dir) => {
-        await git(cwd, ['worktree', 'add', '--detach', dir, 'HEAD'])
+        // The commit's own line endings: the files are read in a Linux sandbox, where a script git gave CRLF to does not start.
+        await git(cwd, ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'worktree', 'add', '--detach', dir, 'HEAD'])
       },
       worktreeRemove: async (cwd, dir) => {
         await git(cwd, ['worktree', 'remove', '--force', dir])

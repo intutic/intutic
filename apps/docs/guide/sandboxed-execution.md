@@ -91,7 +91,11 @@ starts after the proxy, start the proxy again, or set the port yourself, for
 example `INTUTIC_SANDBOX_LISTEN=127.0.0.1:4001,172.17.0.1:4001` (see
 [`INTUTIC_SANDBOX_LISTEN`](/reference/configuration#core)). With Podman or
 rootless Docker the host has no `docker0`: set the variable yourself, with the
-address your containers reach the host by in place of `172.17.0.1`. The
+address your containers reach the host by in place of `172.17.0.1`. With Podman
+on Windows, create the machine with `podman machine init --user-mode-networking`
+and set `host_containers_internal_ip = "192.168.127.254"` under `[containers]`
+in the machine's `/etc/containers/containers.conf`: that address leads to
+Windows' loopback, and the default one does not. The
 proxy's own port stays on loopback. Pick another port than `4001` if something else is
 on it, such as a LiteLLM gateway. `intutic exec --sandbox` asks the port on
 the bridge before it starts a container and says so when the proxy does not

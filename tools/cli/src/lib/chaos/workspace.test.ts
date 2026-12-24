@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { prepareWorkspace, readLocalRules, servedRuleFiles, writeRulesDir } from './workspace.js'
+import { prepareWorkspace, readLocalRules, servedRuleFiles, toSandboxPaths, writeRulesDir } from './workspace.js'
 
 let tmp: string
 let host: string
@@ -112,6 +112,26 @@ describe('prepareWorkspace', () => {
     await put(host, '.claude/settings.json', `node ${link}/.intutic/hooks/a.js\nnode ${tmp}/elsewhere/.intutic/hooks/b.js\n`)
     await prepareWorkspace({ hostRoot: host, workspace: work, policyDir: '.intutic-chaos/policy' })
     expect(await read(work, '.claude/settings.json')).toBe(`node /work/.intutic/hooks/a.js\nnode ${tmp}/elsewhere/.intutic/hooks/b.js\n`)
+  })
+
+  it('rewrites a Windows root however the file escapes it, and the rest of the path with it', () => {
+    const root = 'C:\\Users\\Jo Doe\\proj'
+    const gate = `${root}\\.intutic\\hooks\\claude-code-check.js`
+    const rewrite = (text: string) => toSandboxPaths(text, [root])
+    // Claude Code: the path is quoted in the command, and the command in JSON.
+    expect(JSON.parse(rewrite(JSON.stringify({ command: `node ${JSON.stringify(gate)} --event post` })))).toEqual({
+      command: 'node "/work/.intutic/hooks/claude-code-check.js" --event post',
+    })
+    // Codex and Cursor: quoted as it stands, then in JSON.
+    expect(JSON.parse(rewrite(JSON.stringify({ command: `node "${gate}"` })))).toEqual({
+      command: 'node "/work/.intutic/hooks/claude-code-check.js"',
+    })
+    // A gate script's own constant, forward slashes, and another drive-letter case.
+    expect(rewrite(`const F = ${JSON.stringify(`${root}\\.intutic\\events\\x.jsonl`)};`)).toBe('const F = "/work/.intutic/events/x.jsonl";')
+    expect(rewrite('c:/Users/Jo Doe/proj/.intutic/hooks/a.js')).toBe('/work/.intutic/hooks/a.js')
+    // The root alone, and never a sibling that starts with its name.
+    expect(rewrite(JSON.stringify({ root }))).toBe('{"root":"/work"}')
+    expect(rewrite(`${root}-other\\x`)).toBe(`${root}-other\\x`)
   })
 
   it('never replaces a gate the commit carries, and leaves binary files alone', async () => {

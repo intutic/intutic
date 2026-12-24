@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **`intutic start` finds the proxy on Windows.** It said the proxy was not installed even after `npm install -g @intutic/proxy`: the npm launcher saved the binary in `%USERPROFILE%\.intutic\bin`, while the CLI reads `%APPDATA%\intutic\bin`, and the CLI could not start the launcher itself, which npm installs as a `.cmd` file. The launcher now saves it where the CLI looks, and `intutic start` and `intutic chaos run` can start the launcher.
+- **The gates run in `intutic chaos run` on Windows.** A run rewrites the project's path to `/work` in each repetition's copy of the hook settings and gates. It did not recognise a Windows path, so the harness in the sandbox was pointed at a gate that is not there, and the run was scored without it. Run your experiments again if you ran them on Windows.
+- **`intutic chaos run` keeps the commit's line endings.** With `core.autocrlf` on, as Git for Windows sets it, a repetition's files got Windows line endings, and a shell script in the project did not start in the Linux sandbox.
+- **Claude Code's hooks are written once on Windows.** Each sync added another copy of Intutic's entries to `.claude/settings.json`, and `intutic disconnect` left them behind, because neither recognised a path with backslashes. The next sync removes the extra copies.
+- **`intutic disconnect` restores a committed rules file on Windows** when the project's path is given with a short name such as `RUNNER~1`. It took the file for one git does not track, and deleted it.
+- **An untouched Cline or OpenClaw gate is no longer reported as tampered with on Windows.** The settings guard looked for an execute permission Windows does not have, and for the OpenClaw plugin's path without the backslashes JSON doubles, so it rewrote the file and reported tampering at every check.
 
 ### Security
 

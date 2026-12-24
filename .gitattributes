@@ -1,2 +1,5 @@
 # Git LFS tracking
 packages/proxy/assets/grammars/*.wasm filter=lfs diff=lfs merge=lfs -text
+
+# They run in Linux containers, also from a Windows checkout
+*.sh text eol=lf
