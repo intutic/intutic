@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.4] - 2026-12-25
+
 ### Changed
 
 - **The Goose, Hermes, OpenHands and Gemini CLI gates decide a call faster:** in about 125 ms instead of 200 ms on an Apple laptop.
