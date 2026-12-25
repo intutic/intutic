@@ -474,7 +474,8 @@ jobs:
   # The unit suites again on Windows, where paths, shells and file modes differ.
   # vitest runs without `turbo test`, whose reduced environment makes each
   # PowerShell start take 25 seconds. The gate suite starts thousands of
-  # processes, so each bash gate has its own job.
+  # processes, so each bash gate has its own job. So does the rule cases' suite:
+  # beside it, a bash gate can pass its 9 s deadline and refuse.
   test-windows:
     name: Windows - ${{ matrix.suite }}
     runs-on: windows-latest
@@ -484,7 +485,8 @@ jobs:
       matrix:
         include:
           - { suite: CLI, build: "@intutic/cli", dir: tools/cli }
-          - { suite: sync daemon, build: "@intutic/sync-daemon", dir: services/sync-daemon, args: "--maxWorkers=2 --exclude '**/generatedGateBehaviour.test.ts'" }
+          - { suite: sync daemon, build: "@intutic/sync-daemon", dir: services/sync-daemon, args: "--maxWorkers=2 --exclude '**/generatedGateBehaviour.test.ts' --exclude '**/gateRuleVectors.test.ts'" }
+          - { suite: rule cases, build: "@intutic/sync-daemon", dir: services/sync-daemon, args: "gateRuleVectors" }
           - { suite: Node gates, build: "@intutic/sync-daemon", dir: services/sync-daemon, args: "generatedGateBehaviour -t '^(?!(antigravity|hermes|openhands|goose) gate)'" }
           - { suite: Gemini CLI gate, build: "@intutic/sync-daemon", dir: services/sync-daemon, args: "generatedGateBehaviour -t '^antigravity gate'" }
           - { suite: Hermes gate, build: "@intutic/sync-daemon", dir: services/sync-daemon, args: "generatedGateBehaviour -t '^hermes gate'" }
