@@ -38,6 +38,22 @@ def line(rule_id, severity, flags, subject, reason, regex):
     return "\t".join([rule_id, severity, flags, subject, reason, regex])
 
 
+def test_a_rule_on_skill_folders_matches_the_file_a_path_names_on_disk(tmp_path):
+    s = snap.load_snapshot(WS, _rules_file(tmp_path, [
+        line("skill_surface.agents_skills.tier", "block", "-", "target", "Skill folder", r"\.agents[/\\]skills[/\\]")]))
+    (tmp_path / ".agents/skills/x").mkdir(parents=True)
+    (tmp_path / "l").symlink_to(tmp_path / ".agents")
+
+    def severity(target):
+        return snap.evaluate("write_file", target and f"{tmp_path}/{target}", "", s).severity
+
+    for target in (".agents/skills/x/SKILL.md", ".agents/y/../skills/x/SKILL.md", ".agents/skills/new/SKILL.md",
+                   "l/skills/x/SKILL.md", "l/skills/new/SKILL.md", "y/../l/skills/x/SKILL.md"):
+        assert severity(target) == snap.SEV_BLOCK, target
+    for target in ("src/a.md", "l/rules.md", "src/skills/x.md", ""):
+        assert severity(target) is None, target
+
+
 class TestParsing:
     def test_absent_when_missing(self, tmp_path):
         s = snap.load_snapshot(WS, str(tmp_path / "nope.rules"))

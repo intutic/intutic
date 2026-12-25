@@ -90,6 +90,7 @@ import { INTERVENTION_MODE_RECORD_TAG, OPAQUE_REFUSAL_MESSAGE } from './opaqueRe
 import { PHRASES_JS_SOURCE } from './phrases.js'
 import { SEQUENCE_JS_SOURCE } from './sequence.js'
 import { scopeFoldKey, scopeKeyedBy } from './scopeMatch.js'
+import { DISK_PLACE_RULE, diskPlaces } from './snapshot.js'
 import { ARGUMENTS_SIZE_LIMIT, COMMAND_SIZE_LIMIT, GATE_DEADLINE_MS, HOOK_TIMEOUT_SECONDS } from './limits.js'
 
 /** Structural copy of `ai`'s `ToolApprovalResponse` prompt part (re-exported
@@ -883,6 +884,9 @@ ${scopeFoldKey.toString()}
 
 ${scopeKeyedBy.toString()}
 
+// A file argument, then the file it names on disk, emitted from snapshot.ts.
+const diskPlaces = (function () { return ${diskPlaces.toString()}; })();
+
 function evaluate(toolName, target, command, rules) {
   const nTool = normalise(toolName);
   const nCommand = normalise(command);
@@ -903,7 +907,7 @@ function evaluate(toolName, target, command, rules) {
       const subjects =
         rule.subject === 'tool' ? [nTool] :
         rule.subject === 'command' ? [nCommand] :
-        rule.subject === 'target' ? [nTarget] :
+        rule.subject === 'target' ? (${DISK_PLACE_RULE}.test(rule.id) ? diskPlaces(String(target), { fs, path }).map(normalise) : [nTarget]) :
         [nCommand, nTarget];
       matched = subjects.some(function (subject) {
         return rule.steps ? sequenceMatch(rule.steps, subject) : rule.pattern.test(subject);

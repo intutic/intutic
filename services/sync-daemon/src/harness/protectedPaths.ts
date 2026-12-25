@@ -583,20 +583,11 @@ function diskName(name: string): string {
   return ereLiteral(name).replace(/ff[il]|ff|f[il]|s[st]|[sk]/gi, (c) => DISK_FOLDS[c.toLowerCase()]!)
 }
 
-/**
- * A path, for a `sequence` rule with `ignoreCase`: each folder's next part comes straight after it, or after steps
- * that go deeper and lead back (`a/x/../b`).
- * shortcut: the steps are not counted, so `a/x/../../b` matches too; resolve the path in the gates if that ever refuses real work.
- */
+/** A path, for a rule with `ignoreCase`. Steps back in it (`a/x/../b`) are counted by `callPlaces`, not matched here. */
 function diskPath(path: string, end = ''): string {
-  const [first, ...rest] = path.replace(/^\//, '').split('/').map(diskName)
   // One separator before an absolute path: a run there would be read again from each of its characters.
-  const parts = [(path.startsWith('/') ? '(/|\\\\)' : '') + first, ...rest]
-  const intoFolder = '\\.?(/|\\\\).*'
-  // Straight through, then one form per folder the last steps back can end in.
-  return parts
-    .map((_, i) => parts.slice(0, i).map((part) => part + intoFolder).join('') + (i ? `(/|\\\\)\\.\\.${PATH_SEP}` : '') + parts.slice(i).join(PATH_SEP) + end)
-    .join('|')
+  const root = path.startsWith('/') ? '(/|\\\\)' : ''
+  return root + path.replace(/^\//, '').split('/').map(diskName).join(PATH_SEP) + end
 }
 
 /** The CLI by name, a version tag on it, or its script. */
@@ -660,7 +651,7 @@ export const GOVERNANCE_BYPASS_PATTERNS: readonly GuardPattern[] = assertGuardTa
       'Generalises the `chmod [0-9]*7[0-9]* .*hooks` regex that only ' +
       '`cursorHooks` and `windsurfHooks` carried, and drops its mode-digit ' +
       'requirement — `chmod 000` disarms a hook just as well as `chmod 777`. ' +
-      'Does not catch `chmod` on a governance path reached via a symlink.',
+      'The gates also test the files a `chmod` reaches (`callPlaces`).',
     matches: [' chmod 777 .intutic/hooks/x ', ' chmod -R 000 .claude ', ' chmod +x .cursor/hooks.json ', ' CHMOD 000 .Claude '],
     notMatches: [' chmod +x ./build.sh ', ' chmod 644 src/index.ts ', ' chmod -R 755 dist '],
     adversarial: [
@@ -1107,8 +1098,8 @@ export const SKILL_SURFACE_PATTERNS: readonly GuardPattern[] = assertGuardTableS
       'false-positive measurement of scanSkillContent against real skill markdown',
     rationale:
       'Deterministic path match, not a content judgement — see the pattern-set doc comment ' +
-      'above. Does not catch a write reached through a shell redirect (subject is `target`, ' +
-      'not `any`) or a symlink.',
+      'above. Tested on the file the path names on disk as well. Does not catch a write ' +
+      'reached through a shell redirect (subject is `target`, not `any`).',
     matches: [
       ' .agents/skills/my-skill/SKILL.md ',
       ' .agents/skills/foo/resources/data.json ',
@@ -1116,7 +1107,6 @@ export const SKILL_SURFACE_PATTERNS: readonly GuardPattern[] = assertGuardTableS
       ' C:\\dev\\project\\.agents\\skills\\bar\\SKILL.md ',
       ' .Agents/Skills/my-skill/SKILL.md ',
       ' /w/.agents/./skills/my-skill/SKILL.md ',
-      ' /w/.agents/x/../skills/my-skill/SKILL.md ',
     ],
     notMatches: [
       ' .agents/rules.md ',
@@ -1148,7 +1138,6 @@ export const SKILL_SURFACE_PATTERNS: readonly GuardPattern[] = assertGuardTableS
       ' C:\\dev\\project\\.claude\\skills\\bar\\SKILL.md ',
       ' .Claude/Skills/my-skill/SKILL.md ',
       ' /w/.claude/./skills/my-skill/SKILL.md ',
-      ' /w/.claude/x/../skills/my-skill/SKILL.md ',
     ],
     notMatches: [
       ' .claude/settings.json ',
@@ -1266,8 +1255,7 @@ const WRITTEN_CONTENT_KEYS = ['content', 'new_string', 'newString', 'new_str', '
  * (`cat > .claude/skills/x/SKILL.md`). `subject: 'command'` cannot tell that
  * from a `grep '<system>' .claude/skills/`, and the corpus measured skill
  * files, not commands. It also misses diff-shaped editors (see
- * {@link WRITTEN_CONTENT_KEYS}), symlinked targets (the same
- * limit as the path tier), and some line-wrapped phrasings (see
+ * {@link WRITTEN_CONTENT_KEYS}) and some line-wrapped phrasings (see
  * {@link caseFoldedArgSource}).
  */
 export const SKILL_CONTENT_PATTERNS: readonly GuardPattern[] = assertGuardTableSane(
@@ -1288,8 +1276,8 @@ export const SKILL_CONTENT_PATTERNS: readonly GuardPattern[] = assertGuardTableS
         `(${id}): ${scan.description}`,
       rationale:
         'See SKILL_CONTENT_PATTERNS. Zero hits on the 350-skill benign corpus licenses the block; ' +
-        'shell-redirect writes, diff-shaped editors and symlinked targets are not caught.',
-      matches: [' .claude/skills/x/SKILL.md ', ' /w/.agents/skills/y/SKILL.md ', ' C:\\w\\.agents\\skills\\y\\SKILL.md ', ' /w/.AGENTS/SKILLS/y/SKILL.md ', ' /w/.claude/x/.././skills/y/SKILL.md '],
+        'shell-redirect writes and diff-shaped editors are not caught.',
+      matches: [' .claude/skills/x/SKILL.md ', ' /w/.agents/skills/y/SKILL.md ', ' C:\\w\\.agents\\skills\\y\\SKILL.md ', ' /w/.AGENTS/SKILLS/y/SKILL.md '],
       notMatches: [' src/skills/x.md ', ' .claude/settings.json ', ' README.md '],
       // Written as the content of a skill file: the argPattern scans one JSON
       // string lazily and tries the pattern at every position of it.
@@ -1682,15 +1670,15 @@ const PROTECTED_PATH_SHELL_PATTERNS: readonly GuardPattern[] = (() =>
       rationale:
         `Derived from UNIVERSAL_PROTECTED_PATHS. Blocks any mention, not just a ` +
         `mutating verb, because that is what claudeCodeHooks already did and ` +
-        `narrowing it would reduce today's protection. Does not catch the path ` +
-        `reached through a variable, a symlink, or a \`cd\` into its folder.`,
-      matches: [` rm -rf ${p} `, ` printf x > ${p} `, ` mv ${p} /tmp/x `, ` del ${p.replaceAll('/', '\\')} `, ` rm ${p.replaceAll('/', '//')} `, ` rm ${p.toUpperCase()} `, ` rm ${p.replaceAll('/', '/./')} `, ` del ${p.replaceAll('/', '.\\')} `, ` rm ${p.replaceAll('/', '/x/../')} `, ` rm ${p.replaceAll('/', '/x/./y/..//../')} `, ` rm ${p.replace(/fi/g, '\ufb01').replace(/st/g, '\ufb06').replace(/s/g, '\u017f').replace(/k/g, '\u212a')} `],
+        `narrowing it would reduce today's protection. The gates also test the ` +
+        `places a call reaches through a link, a \`cd\` or a variable ` +
+        `(\`callPlaces\`). Does not catch a path known only once a program runs.`,
+      matches: [` rm -rf ${p} `, ` printf x > ${p} `, ` mv ${p} /tmp/x `, ` del ${p.replaceAll('/', '\\')} `, ` rm ${p.replaceAll('/', '//')} `, ` rm ${p.toUpperCase()} `, ` rm ${p.replaceAll('/', '/./')} `, ` del ${p.replaceAll('/', '.\\')} `, ` rm ${p.replace(/fi/g, '\ufb01').replace(/st/g, '\ufb06').replace(/s/g, '\u017f').replace(/k/g, '\u212a')} `],
       // The last is another file: one folder further up.
       notMatches: [' ls -la . ', ' git status ', ' npm run build ', ` cat ${p.replace(/\/(?=[^/]*$)/, '/../')} `],
       adversarial: [
         { name: 'the path less its last character, repeated', unit: ` ${p.slice(0, -1)}`, held: false },
         { name: 'separators, no path', unit: '/', held: false },
-        { name: 'the folder and steps back into it, no file', unit: `${p.replace(/\/[^/]*$/, '')}/x/../`, held: false },
         { name: 'the path after a long command', prefix: ' cat', unit: ' x', suffix: ` ${p}`, held: true },
       ],
     })),

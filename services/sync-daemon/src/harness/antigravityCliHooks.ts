@@ -169,7 +169,7 @@ process.stdin.on('end', async () => {
     const targetPath = intuticArg(input, ['targetfile', 'absolutepath', 'path', 'file_path', 'filepath', 'target']);
     const command = intuticArg(input, ['commandline', 'command', 'cmd']);
 
-    await intuticGateWithDecide(toolName, targetPath, command, logEvent, _intuticWsId, input);
+    await intuticGateWithDecide(toolName, targetPath, command, logEvent, _intuticWsId, input, undefined, { cwd: intuticPayloadFolder(ctx) });
 
     // Allow: a result with no decision in it, so the user's own permission
     // settings decide; under Antigravity CLI, which reads that as a denial,

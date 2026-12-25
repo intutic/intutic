@@ -246,7 +246,7 @@ process.stdin.on('end', async () => {
     // Cursor's session is its conversation (conversation_id), which
     // requires_before [ok] and plan_approval key their state on (gate body v23).
     await intuticGateWithDecide(toolName, targetPath, command, logEvent, _intuticWsId, input, String(ctx.conversation_id || ''),
-      { canAsk: event === 'beforeshellexecution' || event === 'beforemcpexecution' });
+      { canAsk: event === 'beforeshellexecution' || event === 'beforemcpexecution', cwd: intuticPayloadFolder(ctx) });
 
     // Allow — explicitly: with failClosed set, Cursor treats a hook that
     // prints nothing as a failure and blocks the call.

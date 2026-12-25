@@ -52,9 +52,9 @@
  */
 
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import * as fs from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import * as path from 'node:path'
 import {
   decodeMcpAllowlistRecord,
   decodeMcpRegistryRecord,
@@ -220,7 +220,7 @@ function allow(): Decision {
 export function snapshotPath(): string {
   return (
     process.env.INTUTIC_SNAPSHOT_RULES ||
-    join(homedir(), '.intutic', 'hooks', 'policy-snapshot.rules')
+    path.join(homedir(), '.intutic', 'hooks', 'policy-snapshot.rules')
   )
 }
 
@@ -262,7 +262,7 @@ export function loadSnapshot(workspaceId = '', path?: string, opts: LoadSnapshot
 
   let text: string
   try {
-    text = readFileSync(p, 'utf-8')
+    text = fs.readFileSync(p, 'utf-8')
   } catch {
     return snap // state stays 'absent'
   }
@@ -406,6 +406,29 @@ export function loadSnapshot(workspaceId = '', path?: string, opts: LoadSnapshot
   return snap
 }
 
+/** The rules on skill folders, which also read the file a path names on disk. */
+export const DISK_PLACE_RULE = /^skill_(surface|content)\./
+
+/**
+ * A file argument, then the file it names on disk: its steps back counted, the links in it followed, the part that
+ * does not exist yet kept. The hook gates' callPlaces does the same for a file argument. `on`: Node's fs and path,
+ * passed in because the sandbox hook (harness.ts) runs this function's source.
+ */
+export function diskPlaces(target: string, on: { fs: typeof fs; path: typeof path }): string[] {
+  // A path past the longest a disk takes names no file.
+  if (!target || target.length > 4096) return [target]
+  const real = (p: string, hops: number): string => {
+    try { return on.fs.realpathSync.native(p) } catch { /* not there; its folder may be */ }
+    const up = on.path.dirname(p)
+    let to = ''
+    try { to = on.fs.readlinkSync(p) } catch { /* no link either */ }
+    if (to && hops < 40) return real(on.path.resolve(real(up, hops + 1), to), hops + 1)
+    return up === p ? p : on.path.join(real(up, hops), on.path.basename(p))
+  }
+  const plain = on.path.resolve(target)
+  return [...new Set([target, plain, real(plain, 0), real(target, 0)])]
+}
+
 /**
  * Evaluate one tool call against the snapshot, as the rendered gates do: a
  * shadow or warn match is collected and evaluation continues, so a later block
@@ -431,6 +454,7 @@ export function evaluate(
   const nTool = normalise(toolName)
   const nCommand = normalise(command)
   const nTarget = normalise(target)
+  let places: string[] | null = null
   let words: PhraseText | null = null
   // The command's action tokens, space-padded as the hook gates write them, so
   // a hold on `action:deploy` matches whole tokens. Classified with the same
@@ -459,7 +483,9 @@ export function evaluate(
             : rule.subject === 'command'
               ? [nCommand]
               : rule.subject === 'target'
-                ? [nTarget]
+                ? DISK_PLACE_RULE.test(rule.id)
+                  ? (places ??= diskPlaces(target, { fs, path }).map(normalise))
+                  : [nTarget]
                 : [nCommand, nTarget]
 
     for (const subject of subjects) {

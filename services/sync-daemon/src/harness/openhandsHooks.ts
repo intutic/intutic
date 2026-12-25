@@ -90,6 +90,7 @@ export async function writeOpenHandsHooks(
 set -euo pipefail
 ${emitShellFailClosed('openhands')}
 INPUT="$(cat)"
+INTUTIC_TERMINAL=openhands
 ${SHELL_EXTRACT}
 
 HOOK_EVENTS_LOG=${JSON.stringify(hookEventsLog)}
