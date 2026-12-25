@@ -1001,12 +1001,14 @@ for (const g of GATES) {
 
     it('blocks a protected path given as a file argument', async () => {
       // Windows writes the same path with its own separator, and a macOS or Windows disk opens it in any letter
-      // case. APFS also reads U+017F as s.
+      // case. APFS also reads U+017F as s. Steps that lead back to the same folder name the same file.
       for (const file_path of [
         '/w/.claude/settings.local.json',
         'C:\\w\\.claude\\settings.local.json',
         '/w/.CLAUDE/Settings.Local.JSON',
         '/w/.claude/\u017fettings.local.json',
+        '/w/.claude/./settings.local.json',
+        '/w/.claude/x/y/../../settings.local.json',
       ]) {
         const r = await runGate(g, { file_path }, { tool: 'Write' })
         assertCleanExit(g, r, `a Write to ${file_path}`)
