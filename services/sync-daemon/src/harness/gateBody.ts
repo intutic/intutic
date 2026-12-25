@@ -2451,9 +2451,9 @@ sys.stdout.write("1" if any(lib["intutic_phrase_rule"](sys.argv[1], c) for c in 
       [ "$n" = "0" ] && return 0
       _subs=("$INTUTIC_NCOMMAND")
       ;;
-    # Each field is tested separately rather than concatenated. Joining them
-    # lets a pattern match across the seam — a command ending in "chflags" and
-    # an unrelated target starting with "nouchg" would trip the bypass rule
+    # Each field is a line of its own, never joined to the next. A pattern
+    # could match across that seam — a command ending in "chflags" and an
+    # unrelated target starting with "nouchg" would trip the bypass rule
     # together while neither does alone.
     *)
       intutic_unscreened command "$_ci" && _subs+=("$INTUTIC_NCOMMAND")
@@ -2466,10 +2466,12 @@ sys.stdout.write("1" if any(lib["intutic_phrase_rule"](sys.argv[1], c) for c in 
   fi
   [ \${#_subs[@]} -gt 0 ] || return 0
   hit=0
-  [ "$rsubj" = "phrase" ] && hit=1
-  for s in "\${_subs[@]}"; do
-    [ "$rsubj" = "phrase" ] && break
-    [ -n "$s" ] || continue
+  # One grep for them all: it tests each line on its own.
+  s=
+  for n in "\${_subs[@]}"; do [ -z "$n" ] || s="$s\${s:+$'\\n'}$n"; done
+  if [ "$rsubj" = "phrase" ]; then
+    hit=1
+  elif [ -n "$s" ]; then
     # Flags: i = case-insensitive; s (a sequence rule) changes nothing here —
     # grep matches with an automaton, linear in the text, so the regex runs
     # as written. Counted, not tested by status: a here-string bash cannot
@@ -2484,7 +2486,7 @@ sys.stdout.write("1" if any(lib["intutic_phrase_rule"](sys.argv[1], c) for c in 
       *)   n=$(grep -cm1 -E -- "$rsrc" <<< "$s") || true ;;
     esac
     [ "$n" = "0" ] || hit=1
-  done
+  fi
   _intutic_hit="$hit"
   _intutic_decided="\${_intutic_decided:-}$_key$hit"$'\\n'
 }

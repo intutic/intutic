@@ -33,6 +33,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { GATES, NO_GATE, type GateEntry, emittedHarness } from './gateRegistry.js'
+import { writeDriver } from './inProcessGates.js'
 import {
   ARGUMENTS_SIZE_LIMIT,
   COMMAND_SIZE_LIMIT,
@@ -1455,6 +1456,26 @@ for (const g of GATES) {
       expect(r.stdout.trim().split('\n'), `${g.name}: ${r.stderr.slice(0, 300)}`).toEqual(['hit=1 clear=', 'phrase=1'])
     })
 
+    if (g.runner === 'bash') it('reads a call and the places it reaches with one grep for a rule, each line on its own', async () => {
+      // A process is slow to start on Windows: one for each text took these calls to the gate's deadline there.
+      const text = readFileSync(join(roots.get(g.name)!, g.artifact), 'utf8')
+      const hit = async (command: string, target: string, commandPlaces: string, targetPlaces: string, rule = 'path.x', source = 'one two') => {
+        const r = await runProcess('bash', ['-c', [
+          text.match(/^intutic_name_hit\(\) \{\n[\s\S]*?\n\}$/m)![0],
+          'intutic_unscreened() { return 0; }',
+          'grep() { echo grep >&2; command grep "$@"; }',
+          `INTUTIC_NCOMMAND=$'${command}' INTUTIC_NTARGET=$'${target}' INTUTIC_COMMAND_PLACES=$'${commandPlaces}' INTUTIC_TARGET_PLACES=$'${targetPlaces}'`,
+          `intutic_name_hit $'${rule}\\tblock\\ti\\tany\\tr\\t${source}'`,
+          'echo "$_intutic_hit"',
+        ].join('\n')])
+        return `${r.stdout.trim()} in ${r.stderr.trim().split('\n').length}`
+      }
+      expect(await hit(' a ', ' b ', ' c ', ' c \\n one TWO '), g.name).toBe('1 in 1')
+      expect(await hit(' a ', ' one two ', '', ''), g.name).toBe('1 in 1')
+      expect(await hit(' a ', ' b ', ' one two ', '', 'skill_surface.x'), `${g.name}: a skill rule reads no command's places`).toBe('0 in 1')
+      expect(await hit(' one', 'two ', '', '', 'path.x', 'one ?two'), `${g.name} joined two texts`).toBe('0 in 1')
+    })
+
     if (g.runner === 'bash') it('runs no module from its working directory or PYTHONPATH', async () => {
       // `python3 -c` puts the working directory first on sys.path: a json.py an
       // agent wrote into its workspace ran inside the gate on every later call.
@@ -2728,7 +2749,7 @@ describe('Open WebUI prompt filter', () => {
   /** Drives `Filter().inlet()` with one user turn. Returns true if it refused. */
   async function ask(text: string, snapshot?: string): Promise<{ refused: boolean; stderr: string }> {
     const driver = join(roots.get(gate.name)!, 'drv.py')
-    writeFileSync(
+    writeDriver(
       driver,
       [
         'import sys, importlib.util',
@@ -2890,7 +2911,7 @@ describe('n8n workflow gate', () => {
     cwd?: string,
   ): Promise<{ refused: boolean; stderr: string }> {
     const driver = join(roots.get(gate.name)!, 'wf-drv.cjs')
-    writeFileSync(
+    writeDriver(
       driver,
       [
         'const hook = require(process.argv[2]);',
@@ -3241,7 +3262,7 @@ describe('OpenCode plugin gate', () => {
     cwd?: string,
   ): Promise<{ refused: boolean; stderr: string }> {
     const driver = join(roots.get(gate.name)!, 'plugin-drv.mjs')
-    writeFileSync(
+    writeDriver(
       driver,
       [
         "import { pathToFileURL } from 'node:url';",
@@ -3531,7 +3552,7 @@ describe('Pi and OpenClaw plugin gates', () => {
   ): Promise<{ refused: boolean; stderr: string; timeoutMs?: number; asked?: Record<string, unknown> }> {
     const root = roots.get(g.name)!
     const driver = join(root, 'plugin-block-drv.mjs')
-    writeFileSync(
+    writeDriver(
       driver,
       [
         "import { pathToFileURL } from 'node:url';",
