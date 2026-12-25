@@ -59,18 +59,20 @@ const jsTerminal = (c: TerminalCase): [string[], Terminal | undefined] => {
   return [got.command.sort(), got.terminal]
 }
 
-/** A command that would take minutes to follow. An argument on Linux holds 128 KiB. */
+/** A command that would take minutes to follow. */
 const ENDLESS = 'cd *;'.repeat(25_000)
 
-/** Every case in one run of Python, with the disk of the fixture: the cases, the terminals, what it says of {@link ENDLESS}. */
+/**
+ * Every case in one run of Python, with the disk of the fixture: the cases, the terminals, what it says of {@link ENDLESS}.
+ * The program goes through stdin: a command line on Windows holds 32,767 characters.
+ */
 const py = JSON.parse(
   execFileSync(
     'python3',
-    [
-      '-I',
-      '-S',
-      '-c',
-      `import json, re, sys
+    ['-I', '-S', '-', fixture, JSON.stringify(CALL_PLACE_RULES), JSON.stringify(CALL_PLACE_PATHS)],
+    {
+      encoding: 'utf8',
+      input: `import json, re, sys
 ${CALL_PLACES_PY_SOURCE}
 rules = {k: re.compile(v, re.I) for k, v in json.loads(sys.argv[2]).items()}
 d = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -101,17 +103,12 @@ for c in d["terminals"]:
         terminal = got[2]
     out["terminals"].append([sorted(got[0]), terminal])
 try:
-    places([sys.argv[4]], [], ["/w"])
+    places(["cd *;" * 25000], [], ["/w"])
 except ValueError as e:
     out["endless"] = str(e)
 json.dump(out, sys.stdout)
 `,
-      fixture,
-      JSON.stringify(CALL_PLACE_RULES),
-      JSON.stringify(CALL_PLACE_PATHS),
-      ENDLESS,
-    ],
-    { encoding: 'utf8' },
+    },
   ),
 ) as { cases: string[][]; terminals: Array<[string[], Terminal]>; endless: string }
 
@@ -135,7 +132,7 @@ describe('the places a call reaches', () => {
 
 it('reads a link as Windows gives it to Python, with the prefix for long paths', () => {
   const read = (target: string): string =>
-    execFileSync('python3', ['-I', '-S', '-c', 'import os, re, sys\nlib = {"re": re}\nexec(sys.argv[1], lib)\nos.readlink = lambda p: sys.argv[2]\nsys.stdout.write(lib["DiskLook"].link("l"))', PLACES_PY_LIB, target], { encoding: 'utf8' })
+    execFileSync('python3', ['-I', '-S', '-c', 'import os, re, sys\nlib = {"re": re}\nexec(sys.stdin.buffer.read(), lib)\nos.readlink = lambda p: sys.argv[1]\nsys.stdout.write(lib["DiskLook"].link("l"))', target], { encoding: 'utf8', input: PLACES_PY_LIB })
   expect(read('\\\\?\\C:\\w\\.claude')).toBe('C:\\w\\.claude')
   for (const plain of ['..\\.claude', '\\\\server\\share', '../.claude']) expect(read(plain)).toBe(plain)
 })
