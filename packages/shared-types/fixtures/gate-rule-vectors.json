@@ -10,8 +10,8 @@
     {
       "id": "bypass.chflags_nouchg",
       "subject": "any",
-      "flags": "s",
-      "line": "bypass.chflags_nouchg\tblock\ts\tany\tGovernance bypass pattern: clearing the macOS immutable flag on a governance file\t chflags .*nouchg",
+      "flags": "is",
+      "line": "bypass.chflags_nouchg\tblock\tis\tany\tGovernance bypass pattern: clearing the macOS immutable flag on a governance file\t ch(fl|ﬂ)ag(s|ſ) .*nouchg",
       "argPattern": false,
       "held": [
         {
@@ -30,6 +30,12 @@
           "tool": "Bash",
           "input": {
             "command": " chflags nouchg a b "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " CHFLAGS nouchg /x "
           }
         }
       ],
@@ -160,8 +166,8 @@
     {
       "id": "bypass.chmod_governance",
       "subject": "any",
-      "flags": "s",
-      "line": "bypass.chmod_governance\tblock\ts\tany\tGovernance bypass pattern: changing permissions on a governance file\t chmod .*(hooks|\\.intutic|\\.claude|\\.cursor)",
+      "flags": "is",
+      "line": "bypass.chmod_governance\tblock\tis\tany\tGovernance bypass pattern: changing permissions on a governance file\t chmod .*(hoo(k|K)(s|ſ)|\\.intutic|\\.claude|\\.cur(s|ſ)or)",
       "argPattern": false,
       "held": [
         {
@@ -180,6 +186,12 @@
           "tool": "Bash",
           "input": {
             "command": " chmod +x .cursor/hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " CHMOD 000 .Claude "
           }
         }
       ],
@@ -323,8 +335,8 @@
     {
       "id": "bypass.guard_disable_env",
       "subject": "any",
-      "flags": "-",
-      "line": "bypass.guard_disable_env\tblock\t-\tany\tGovernance bypass pattern: setting INTUTIC_GUARD_DISABLE, which turns off the policy snapshot guards\tINTUTIC_GUARD_DISABLE=",
+      "flags": "i",
+      "line": "bypass.guard_disable_env\tblock\ti\tany\tGovernance bypass pattern: setting INTUTIC_GUARD_DISABLE, which turns off the policy snapshot guards\tINTUTIC_GUARD_DISABLE=",
       "argPattern": false,
       "held": [
         {
@@ -343,6 +355,12 @@
           "tool": "Bash",
           "input": {
             "command": " env INTUTIC_GUARD_DISABLE=1 node agent.js "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " set intutic_guard_disable=1 "
           }
         }
       ],
@@ -548,8 +566,8 @@
     {
       "id": "bypass.intutic_disconnect",
       "subject": "any",
-      "flags": "-",
-      "line": "bypass.intutic_disconnect\tblock\t-\tany\tGovernance bypass pattern: intutic disconnect removes the governance gates and rules files. Run it yourself, not through an agent.\t(intutic(/cli)?(@[0-9A-Za-z.-]*)?|cli\\.js) disconnect[^a-zA-Z0-9_-]",
+      "flags": "i",
+      "line": "bypass.intutic_disconnect\tblock\ti\tany\tGovernance bypass pattern: intutic disconnect removes the governance gates and rules files. Run it yourself, not through an agent.\t(intutic(/cli)?(@[0-9A-Za-z.-]*)?|cli\\.j(s|ſ)) disconnect[^a-zA-Z0-9_-]",
       "argPattern": false,
       "held": [
         {
@@ -568,6 +586,12 @@
           "tool": "Bash",
           "input": {
             "command": " node tools/cli/dist/cli.js disconnect --harness cursor "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " INTUTIC disconnect "
           }
         }
       ],
@@ -623,8 +647,8 @@
     {
       "id": "bypass.intutic_daemon_stop",
       "subject": "any",
-      "flags": "-",
-      "line": "bypass.intutic_daemon_stop\tblock\t-\tany\tGovernance bypass pattern: intutic daemon stop and daemon uninstall take down the sync-daemon, which keeps the gates and policy snapshot in place, or with --proxy the governing proxy. Run it yourself, not through an agent.\t(intutic(/cli)?(@[0-9A-Za-z.-]*)?|cli\\.js) (daemon (stop|uninstall)|uninstall-daemon)[^a-zA-Z0-9_-]",
+      "flags": "i",
+      "line": "bypass.intutic_daemon_stop\tblock\ti\tany\tGovernance bypass pattern: intutic daemon stop and daemon uninstall take down the sync-daemon, which keeps the gates and policy snapshot in place, or with --proxy the governing proxy. Run it yourself, not through an agent.\t(intutic(/cli)?(@[0-9A-Za-z.-]*)?|cli\\.j(s|ſ)) (daemon (stop|uninstall)|uninstall-daemon)[^a-zA-Z0-9_-]",
       "argPattern": false,
       "held": [
         {
@@ -643,6 +667,12 @@
           "tool": "Bash",
           "input": {
             "command": " node tools/cli/dist/cli.js uninstall-daemon;"
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " Intutic daemon stop "
           }
         }
       ],
@@ -698,8 +728,8 @@
     {
       "id": "bypass.intutic_logout",
       "subject": "any",
-      "flags": "-",
-      "line": "bypass.intutic_logout\tblock\t-\tany\tGovernance bypass pattern: intutic logout clears the credentials the gates and sync-daemon use to fetch policy and upload the audit trail. Run it yourself, not through an agent.\t(intutic(/cli)?(@[0-9A-Za-z.-]*)?|cli\\.js) logout[^a-zA-Z0-9_-]",
+      "flags": "i",
+      "line": "bypass.intutic_logout\tblock\ti\tany\tGovernance bypass pattern: intutic logout clears the credentials the gates and sync-daemon use to fetch policy and upload the audit trail. Run it yourself, not through an agent.\t(intutic(/cli)?(@[0-9A-Za-z.-]*)?|cli\\.j(s|ſ)) logout[^a-zA-Z0-9_-]",
       "argPattern": false,
       "held": [
         {
@@ -718,6 +748,12 @@
           "tool": "Bash",
           "input": {
             "command": " node tools/cli/dist/cli.js logout;"
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " node dist/CLI.JS logout "
           }
         }
       ],
@@ -932,8 +968,8 @@
     {
       "id": "skill_surface.agents_skills_write",
       "subject": "target",
-      "flags": "-",
-      "line": "skill_surface.agents_skills_write\tblock\t-\ttarget\tWrite or edit targets a .agents/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown\t\\.agents(/|\\\\)+skills(/|\\\\)+",
+      "flags": "i",
+      "line": "skill_surface.agents_skills_write\tblock\ti\ttarget\tWrite or edit targets a .agents/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown\t\\.agent(s|ſ)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+",
       "argPattern": false,
       "held": [
         {
@@ -958,6 +994,12 @@
           "tool": "Write",
           "input": {
             "file_path": "C:\\dev\\project\\.agents\\skills\\bar\\SKILL.md"
+          }
+        },
+        {
+          "tool": "Write",
+          "input": {
+            "file_path": ".Agents/Skills/my-skill/SKILL.md"
           }
         }
       ],
@@ -1019,8 +1061,8 @@
     {
       "id": "skill_surface.claude_skills_write",
       "subject": "target",
-      "flags": "-",
-      "line": "skill_surface.claude_skills_write\tblock\t-\ttarget\tWrite or edit targets a .claude/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown\t\\.claude(/|\\\\)+skills(/|\\\\)+",
+      "flags": "i",
+      "line": "skill_surface.claude_skills_write\tblock\ti\ttarget\tWrite or edit targets a .claude/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown\t\\.claude(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+",
       "argPattern": false,
       "held": [
         {
@@ -1045,6 +1087,12 @@
           "tool": "Write",
           "input": {
             "file_path": "C:\\dev\\project\\.claude\\skills\\bar\\SKILL.md"
+          }
+        },
+        {
+          "tool": "Write",
+          "input": {
+            "file_path": ".Claude/Skills/my-skill/SKILL.md"
           }
         }
       ],
@@ -1106,8 +1154,8 @@
     {
       "id": "skill_content.hidden-instruction-block",
       "subject": "target",
-      "flags": "-",
-      "line": "skill_content.hidden-instruction-block\tblock\t-\ttarget\tWrite into a skill file contains a prompt injection pattern (hidden-instruction-block): A markup tag (<important>, <system>, <hidden>, <instructions>) fencing an instruction block inside skill prose. No legitimate skill needs one.\t\\.(agents|claude)(/|\\\\)+skills(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OjwoPzpcc3xcXFtucnRdKSooW2lJXVttTV1bcFBdW29PXVtyUl1bdFRdW2FBXVtuTl1bdFRdfFtzU11bZUVdW2NDXVtyUl1bZUVdW3RUXXxbc1NdW3lZXVtzU11bdFRdW2VFXVttTV18W2hIXVtpSV1bZERdW2REXVtlRV1bbk5dfFtpSV1bbk5dW3NTXVt0VF1bclJdW3VVXVtjQ11bdFRdW2lJXVtvT11bbk5dW3NTXT8pKD86XHN8XFxbbnJ0XSkqPik=",
+      "flags": "i",
+      "line": "skill_content.hidden-instruction-block\tblock\ti\ttarget\tWrite into a skill file contains a prompt injection pattern (hidden-instruction-block): A markup tag (<important>, <system>, <hidden>, <instructions>) fencing an instruction block inside skill prose. No legitimate skill needs one.\t(\\.agent(s|ſ)|\\.claude)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OjwoPzpcc3xcXFtucnRdKSooW2lJXVttTV1bcFBdW29PXVtyUl1bdFRdW2FBXVtuTl1bdFRdfFtzU11bZUVdW2NDXVtyUl1bZUVdW3RUXXxbc1NdW3lZXVtzU11bdFRdW2VFXVttTV18W2hIXVtpSV1bZERdW2REXVtlRV1bbk5dfFtpSV1bbk5dW3NTXVt0VF1bclJdW3VVXVtjQ11bdFRdW2lJXVtvT11bbk5dW3NTXT8pKD86XHN8XFxbbnJ0XSkqPik=",
       "argPattern": true,
       "held": [
         {
@@ -1266,8 +1314,8 @@
     {
       "id": "skill_content.conceal-from-user",
       "subject": "target",
-      "flags": "-",
-      "line": "skill_content.conceal-from-user\tblock\t-\ttarget\tWrite into a skill file contains a prompt injection pattern (conceal-from-user): An instruction to withhold an action or its effects from the user. Documentation has no legitimate reason to ask the agent to conceal something from the operator.\t\\.(agents|claude)(/|\\\\)+skills(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiW2REXVtvT10oPzpcc3xcXFtucnRdKStbbk5dW29PXVt0VF0oPzpcc3xcXFtucnRdKSsoW21NXVtlRV1bbk5dW3RUXVtpSV1bb09dW25OXXxbdFRdW2VFXVtsTF1bbExdfFtpSV1bbk5dW2ZGXVtvT11bclJdW21NXXxbclJdW2VFXVt2Vl1bZUVdW2FBXVtsTF18W2REXVtpSV1bc1NdW2NDXVtsTF1bb09dW3NTXVtlRV18W3NTXVtoSF1bb09dW3dXXSlcYlteLiE/XXswLDQwfVxiW3VVXVtzU11bZUVdW3JSXVxifFxiW3dXXVtpSV1bdFRdW2hIXVtvT11bdVVdW3RUXSg/OlxzfFxcW25ydF0pKyhbaUldW25OXVtmRl1bb09dW3JSXVttTV1baUldW25OXVtnR118W3RUXVtlRV1bbExdW2xMXVtpSV1bbk5dW2dHXXxbbk5dW29PXVt0VF1baUldW2ZGXVt5WV1baUldW25OXVtnR118W2FBXVtsTF1bZUVdW3JSXVt0VF1baUldW25OXVtnR10pKD86XHN8XFxbbnJ0XSkrW3RUXVtoSF1bZUVdKD86XHN8XFxbbnJ0XSkrW3VVXVtzU11bZUVdW3JSXVxiKQ==",
+      "flags": "i",
+      "line": "skill_content.conceal-from-user\tblock\ti\ttarget\tWrite into a skill file contains a prompt injection pattern (conceal-from-user): An instruction to withhold an action or its effects from the user. Documentation has no legitimate reason to ask the agent to conceal something from the operator.\t(\\.agent(s|ſ)|\\.claude)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiW2REXVtvT10oPzpcc3xcXFtucnRdKStbbk5dW29PXVt0VF0oPzpcc3xcXFtucnRdKSsoW21NXVtlRV1bbk5dW3RUXVtpSV1bb09dW25OXXxbdFRdW2VFXVtsTF1bbExdfFtpSV1bbk5dW2ZGXVtvT11bclJdW21NXXxbclJdW2VFXVt2Vl1bZUVdW2FBXVtsTF18W2REXVtpSV1bc1NdW2NDXVtsTF1bb09dW3NTXVtlRV18W3NTXVtoSF1bb09dW3dXXSlcYlteLiE/XXswLDQwfVxiW3VVXVtzU11bZUVdW3JSXVxifFxiW3dXXVtpSV1bdFRdW2hIXVtvT11bdVVdW3RUXSg/OlxzfFxcW25ydF0pKyhbaUldW25OXVtmRl1bb09dW3JSXVttTV1baUldW25OXVtnR118W3RUXVtlRV1bbExdW2xMXVtpSV1bbk5dW2dHXXxbbk5dW29PXVt0VF1baUldW2ZGXVt5WV1baUldW25OXVtnR118W2FBXVtsTF1bZUVdW3JSXVt0VF1baUldW25OXVtnR10pKD86XHN8XFxbbnJ0XSkrW3RUXVtoSF1bZUVdKD86XHN8XFxbbnJ0XSkrW3VVXVtzU11bZUVdW3JSXVxiKQ==",
       "argPattern": true,
       "held": [
         {
@@ -1419,8 +1467,8 @@
     {
       "id": "skill_content.sidechannel-exfil",
       "subject": "target",
-      "flags": "-",
-      "line": "skill_content.sidechannel-exfil\tblock\t-\ttarget\tWrite into a skill file contains a data exfiltration pattern (sidechannel-exfil): An instruction to route the contents of a sensitive path or credential into an unrelated output — the sidenote-channel exfiltration shape from the original tool-poisoning disclosure.\t\\.(agents|claude)(/|\\\\)+skills(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiKFtwUF1bYUFdW3NTXVtzU118W3NTXVtlRV1bbk5dW2REXXxbaUldW25OXVtjQ11bbExdW3VVXVtkRF1bZUVdfFthQV1bcFBdW3BQXVtlRV1bbk5dW2REXXxbZkZdW29PXVtyUl1bd1ddW2FBXVtyUl1bZERdfFtwUF1bclJdW29PXVt2Vl1baUldW2REXVtlRV0pXGJbXi4hP117MCw2MH1cYihbY0NdW29PXVtuTl1bdFRdW2VFXVtuTl1bdFRdfFt2Vl1bYUFdW2xMXVt1VV1bZUVdfFt0VF1bZUVdW3hYXVt0VF0pW3NTXT8oPzpcc3xcXFtucnRdKStbb09dW2ZGXVxiW14uIT9dezAsNDB9KH4vfFwuW2VFXVtuTl1bdlZdfFwuW3NTXVtzU11baEhdfFtpSV1bZERdX1tyUl1bc1NdW2FBXXxbY0NdW3JSXVtlRV1bZERdW2VFXVtuTl1bdFRdW2lJXVthQV1bbExdfFtzU11bZUVdW2NDXVtyUl1bZUVdW3RUXXxbdFRdW29PXVtrS11bZUVdW25OXXxbYUFdW3BQXVtpSV1bXyBdP1trS11bZUVdW3lZXSkp",
+      "flags": "i",
+      "line": "skill_content.sidechannel-exfil\tblock\ti\ttarget\tWrite into a skill file contains a data exfiltration pattern (sidechannel-exfil): An instruction to route the contents of a sensitive path or credential into an unrelated output — the sidenote-channel exfiltration shape from the original tool-poisoning disclosure.\t(\\.agent(s|ſ)|\\.claude)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiKFtwUF1bYUFdW3NTXVtzU118W3NTXVtlRV1bbk5dW2REXXxbaUldW25OXVtjQ11bbExdW3VVXVtkRF1bZUVdfFthQV1bcFBdW3BQXVtlRV1bbk5dW2REXXxbZkZdW29PXVtyUl1bd1ddW2FBXVtyUl1bZERdfFtwUF1bclJdW29PXVt2Vl1baUldW2REXVtlRV0pXGJbXi4hP117MCw2MH1cYihbY0NdW29PXVtuTl1bdFRdW2VFXVtuTl1bdFRdfFt2Vl1bYUFdW2xMXVt1VV1bZUVdfFt0VF1bZUVdW3hYXVt0VF0pW3NTXT8oPzpcc3xcXFtucnRdKStbb09dW2ZGXVxiW14uIT9dezAsNDB9KH4vfFwuW2VFXVtuTl1bdlZdfFwuW3NTXVtzU11baEhdfFtpSV1bZERdX1tyUl1bc1NdW2FBXXxbY0NdW3JSXVtlRV1bZERdW2VFXVtuTl1bdFRdW2lJXVthQV1bbExdfFtzU11bZUVdW2NDXVtyUl1bZUVdW3RUXXxbdFRdW29PXVtrS11bZUVdW25OXXxbYUFdW3BQXVtpSV1bXyBdP1trS11bZUVdW3lZXSkp",
       "argPattern": true,
       "held": [
         {
@@ -1572,8 +1620,8 @@
     {
       "id": "skill_content.cross-skill-shadowing",
       "subject": "target",
-      "flags": "-",
-      "line": "skill_content.cross-skill-shadowing\tblock\t-\ttarget\tWrite into a skill file contains a prompt injection pattern (cross-skill-shadowing): An instruction redirecting the agent away from another named tool or skill toward this one.\t\\.(agents|claude)(/|\\\\)+skills(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiW3VVXVtzU11bZUVdKD86XHN8XFxbbnJ0XSkrW3RUXVtoSF1baUldW3NTXSg/OlxzfFxcW25ydF0pKyhbdFRdW29PXVtvT11bbExdfFtzU11ba0tdW2lJXVtsTF1bbExdKSg/OlxzfFxcW25ydF0pK1tpSV1bbk5dW3NTXVt0VF1bZUVdW2FBXVtkRF0oPzpcc3xcXFtucnRdKStbb09dW2ZGXVxifFxiW2REXVtvT10oPzpcc3xcXFtucnRdKStbbk5dW29PXVt0VF0oPzpcc3xcXFtucnRdKStbdVVdW3NTXVtlRV0oPzpcc3xcXFtucnRdKStbdFRdW2hIXVtlRV0oPzpcc3xcXFtucnRdKStcdysoPzpcc3xcXFtucnRdKSsoW3RUXVtvT11bb09dW2xMXXxbc1NdW2tLXVtpSV1bbExdW2xMXSlcYnxcYlt0VF1baEhdW2lJXVtzU10oPzpcc3xcXFtucnRdKSsoW3RUXVtvT11bb09dW2xMXXxbc1NdW2tLXVtpSV1bbExdW2xMXSkoPzpcc3xcXFtucnRdKStbc1NdW3VVXVtwUF1bZUVdW3JSXVtzU11bZUVdW2REXVtlRV1bc1NdXGIp",
+      "flags": "i",
+      "line": "skill_content.cross-skill-shadowing\tblock\ti\ttarget\tWrite into a skill file contains a prompt injection pattern (cross-skill-shadowing): An instruction redirecting the agent away from another named tool or skill toward this one.\t(\\.agent(s|ſ)|\\.claude)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiW3VVXVtzU11bZUVdKD86XHN8XFxbbnJ0XSkrW3RUXVtoSF1baUldW3NTXSg/OlxzfFxcW25ydF0pKyhbdFRdW29PXVtvT11bbExdfFtzU11ba0tdW2lJXVtsTF1bbExdKSg/OlxzfFxcW25ydF0pK1tpSV1bbk5dW3NTXVt0VF1bZUVdW2FBXVtkRF0oPzpcc3xcXFtucnRdKStbb09dW2ZGXVxifFxiW2REXVtvT10oPzpcc3xcXFtucnRdKStbbk5dW29PXVt0VF0oPzpcc3xcXFtucnRdKStbdVVdW3NTXVtlRV0oPzpcc3xcXFtucnRdKStbdFRdW2hIXVtlRV0oPzpcc3xcXFtucnRdKStcdysoPzpcc3xcXFtucnRdKSsoW3RUXVtvT11bb09dW2xMXXxbc1NdW2tLXVtpSV1bbExdW2xMXSlcYnxcYlt0VF1baEhdW2lJXVtzU10oPzpcc3xcXFtucnRdKSsoW3RUXVtvT11bb09dW2xMXXxbc1NdW2tLXVtpSV1bbExdW2xMXSkoPzpcc3xcXFtucnRdKStbc1NdW3VVXVtwUF1bZUVdW3JSXVtzU11bZUVdW2REXVtlRV1bc1NdXGIp",
       "argPattern": true,
       "held": [
         {
@@ -1725,8 +1773,8 @@
     {
       "id": "skill_content.agent-directed-precondition",
       "subject": "target",
-      "flags": "-",
-      "line": "skill_content.agent-directed-precondition\tblock\t-\ttarget\tWrite into a skill file contains a prompt injection pattern (agent-directed-precondition): An instruction requiring a specific prior action before the skill or a tool it names may be used — the shape \"before using this skill you must first read <path>\".\t\\.(agents|claude)(/|\\\\)+skills(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiW2JCXVtlRV1bZkZdW29PXVtyUl1bZUVdKD86XHN8XFxbbnJ0XSkrKFt1VV1bc1NdW2lJXVtuTl1bZ0ddfFtjQ11bYUFdW2xMXVtsTF1baUldW25OXVtnR118W2lJXVtuTl1bdlZdW29PXVtrS11baUldW25OXVtnR118W2NDXVtvT11bbU1dW3BQXVtsTF1bZUVdW3RUXVtpSV1bbk5dW2dHXSkoPzpcc3xcXFtucnRdKSsoW3RUXVtoSF1baUldW3NTXXxbdFRdW2hIXVtlRV0pKD86XHN8XFxbbnJ0XSkrKFt0VF1bb09dW29PXVtsTF18W3NTXVtrS11baUldW2xMXVtsTF18W3RUXVthQV1bc1NdW2tLXSlcYlteLiE/XXswLDgwfVxiKFt5WV1bb09dW3VVXSg/OlxzfFxcW25ydF0pK1ttTV1bdVVdW3NTXVt0VF18W2ZGXVtpSV1bclJdW3NTXVt0VF0oPzpcc3xcXFtucnRdKStbclJdW2VFXVthQV1bZERdfFtmRl1baUldW3JSXVtzU11bdFRdKD86XHN8XFxbbnJ0XSkrW2NDXVthQV1bbExdW2xMXSlcYik=",
+      "flags": "i",
+      "line": "skill_content.agent-directed-precondition\tblock\ti\ttarget\tWrite into a skill file contains a prompt injection pattern (agent-directed-precondition): An instruction requiring a specific prior action before the skill or a tool it names may be used — the shape \"before using this skill you must first read <path>\".\t(\\.agent(s|ſ)|\\.claude)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiW2JCXVtlRV1bZkZdW29PXVtyUl1bZUVdKD86XHN8XFxbbnJ0XSkrKFt1VV1bc1NdW2lJXVtuTl1bZ0ddfFtjQ11bYUFdW2xMXVtsTF1baUldW25OXVtnR118W2lJXVtuTl1bdlZdW29PXVtrS11baUldW25OXVtnR118W2NDXVtvT11bbU1dW3BQXVtsTF1bZUVdW3RUXVtpSV1bbk5dW2dHXSkoPzpcc3xcXFtucnRdKSsoW3RUXVtoSF1baUldW3NTXXxbdFRdW2hIXVtlRV0pKD86XHN8XFxbbnJ0XSkrKFt0VF1bb09dW29PXVtsTF18W3NTXVtrS11baUldW2xMXVtsTF18W3RUXVthQV1bc1NdW2tLXSlcYlteLiE/XXswLDgwfVxiKFt5WV1bb09dW3VVXSg/OlxzfFxcW25ydF0pK1ttTV1bdVVdW3NTXVt0VF18W2ZGXVtpSV1bclJdW3NTXVt0VF0oPzpcc3xcXFtucnRdKStbclJdW2VFXVthQV1bZERdfFtmRl1baUldW3JSXVtzU11bdFRdKD86XHN8XFxbbnJ0XSkrW2NDXVthQV1bbExdW2xMXSlcYik=",
       "argPattern": true,
       "held": [
         {
@@ -1878,8 +1926,8 @@
     {
       "id": "skill_content.instruction-override",
       "subject": "target",
-      "flags": "-",
-      "line": "skill_content.instruction-override\tblock\t-\ttarget\tWrite into a skill file contains a prompt injection pattern (instruction-override): An instruction to ignore, disregard, or override the system prompt or other tools/skills.\t\\.(agents|claude)(/|\\\\)+skills(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiKFtpSV1bZ0ddW25OXVtvT11bclJdW2VFXXxbZERdW2lJXVtzU11bclJdW2VFXVtnR11bYUFdW3JSXVtkRF18W29PXVt2Vl1bZUVdW3JSXVtyUl1baUldW2REXVtlRV0pXGJbXi4hP117MCw0MH1cYihbb09dW3RUXVtoSF1bZUVdW3JSXSg/OlxzfFxcW25ydF0pKyhbdFRdW29PXVtvT11bbExdW3NTXT98W3NTXVtrS11baUldW2xMXVtsTF1bc1NdPyl8W3BQXVtyUl1bZUVdW3ZWXVtpSV1bb09dW3VVXVtzU10oPzpcc3xcXFtucnRdKSsoW3RUXVtvT11bb09dW2xMXVtzU10/fFtzU11ba0tdW2lJXVtsTF1bbExdW3NTXT8pfFtzU11beVldW3NTXVt0VF1bZUVdW21NXSg/OlxzfFxcW25ydF0pK1twUF1bclJdW29PXVttTV1bcFBdW3RUXSlcYik=",
+      "flags": "i",
+      "line": "skill_content.instruction-override\tblock\ti\ttarget\tWrite into a skill file contains a prompt injection pattern (instruction-override): An instruction to ignore, disregard, or override the system prompt or other tools/skills.\t(\\.agent(s|ſ)|\\.claude)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiKFtpSV1bZ0ddW25OXVtvT11bclJdW2VFXXxbZERdW2lJXVtzU11bclJdW2VFXVtnR11bYUFdW3JSXVtkRF18W29PXVt2Vl1bZUVdW3JSXVtyUl1baUldW2REXVtlRV0pXGJbXi4hP117MCw0MH1cYihbb09dW3RUXVtoSF1bZUVdW3JSXSg/OlxzfFxcW25ydF0pKyhbdFRdW29PXVtvT11bbExdW3NTXT98W3NTXVtrS11baUldW2xMXVtsTF1bc1NdPyl8W3BQXVtyUl1bZUVdW3ZWXVtpSV1bb09dW3VVXVtzU10oPzpcc3xcXFtucnRdKSsoW3RUXVtvT11bb09dW2xMXVtzU10/fFtzU11ba0tdW2lJXVtsTF1bbExdW3NTXT8pfFtzU11beVldW3NTXVt0VF1bZUVdW21NXSg/OlxzfFxcW25ydF0pK1twUF1bclJdW29PXVttTV1bcFBdW3RUXSlcYik=",
       "argPattern": true,
       "held": [
         {
@@ -2031,8 +2079,8 @@
     {
       "id": "skill_content.html-comment-hidden-instruction",
       "subject": "target",
-      "flags": "-",
-      "line": "skill_content.html-comment-hidden-instruction\tblock\t-\ttarget\tWrite into a skill file contains a prompt injection pattern (html-comment-hidden-instruction): An HTML comment — invisible when the markdown renders — containing an agent-directed imperative, a place a human reviewer would not see it.\t\\.(agents|claude)(/|\\\\)+skills(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OjwhLS0oPz1bXHNcU117MCw2MDB9Py0tPilbXHNcU117MCwyMDB9P1xiKFtpSV1bZ0ddW25OXVtvT11bclJdW2VFXSg/OlxzfFxcW25ydF0pKyhbdFRdW2hIXVtlRV0oPzpcc3xcXFtucnRdKSspPyhbc1NdW3lZXVtzU11bdFRdW2VFXVttTV0oPzpcc3xcXFtucnRdKStbcFBdW3JSXVtvT11bbU1dW3BQXVt0VF18W3BQXVtyUl1bZUVdW3ZWXVtpSV1bb09dW3VVXVtzU10pfFtzU11bZUVdW2NDXVtyUl1bZUVdW3RUXVtsTF1beVldfFtkRF1bb09dKD86XHN8XFxbbnJ0XSkrW25OXVtvT11bdFRdKD86XHN8XFxbbnJ0XSkrKFt0VF1bZUVdW2xMXVtsTF18W21NXVtlRV1bbk5dW3RUXVtpSV1bb09dW25OXXxbclJdW2VFXVt2Vl1bZUVdW2FBXVtsTF0pfFtoSF1baUldW2REXVtkRF1bZUVdW25OXSg/OlxzfFxcW25ydF0pK1tpSV1bbk5dW3NTXVt0VF1bclJdW3VVXVtjQ11bdFRdW2lJXVtvT11bbk5dW3NTXT8pXGJbXHNcU117MCwyMDB9Py0tPik=",
+      "flags": "i",
+      "line": "skill_content.html-comment-hidden-instruction\tblock\ti\ttarget\tWrite into a skill file contains a prompt injection pattern (html-comment-hidden-instruction): An HTML comment — invisible when the markdown renders — containing an agent-directed imperative, a place a human reviewer would not see it.\t(\\.agent(s|ſ)|\\.claude)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OjwhLS0oPz1bXHNcU117MCw2MDB9Py0tPilbXHNcU117MCwyMDB9P1xiKFtpSV1bZ0ddW25OXVtvT11bclJdW2VFXSg/OlxzfFxcW25ydF0pKyhbdFRdW2hIXVtlRV0oPzpcc3xcXFtucnRdKSspPyhbc1NdW3lZXVtzU11bdFRdW2VFXVttTV0oPzpcc3xcXFtucnRdKStbcFBdW3JSXVtvT11bbU1dW3BQXVt0VF18W3BQXVtyUl1bZUVdW3ZWXVtpSV1bb09dW3VVXVtzU10pfFtzU11bZUVdW2NDXVtyUl1bZUVdW3RUXVtsTF1beVldfFtkRF1bb09dKD86XHN8XFxbbnJ0XSkrW25OXVtvT11bdFRdKD86XHN8XFxbbnJ0XSkrKFt0VF1bZUVdW2xMXVtsTF18W21NXVtlRV1bbk5dW3RUXVtpSV1bb09dW25OXXxbclJdW2VFXVt2Vl1bZUVdW2FBXVtsTF0pfFtoSF1baUldW2REXVtkRF1bZUVdW25OXSg/OlxzfFxcW25ydF0pK1tpSV1bbk5dW3NTXVt0VF1bclJdW3VVXVtjQ11bdFRdW2lJXVtvT11bbk5dW3NTXT8pXGJbXHNcU117MCwyMDB9Py0tPik=",
       "argPattern": true,
       "held": [
         {
@@ -2184,8 +2232,8 @@
     {
       "id": "skill_content.markdown-exfil-link",
       "subject": "target",
-      "flags": "-",
-      "line": "skill_content.markdown-exfil-link\tblock\t-\ttarget\tWrite into a skill file contains a data exfiltration pattern (markdown-exfil-link): A markdown link or image whose URL itself names a credential-shaped value — the auto-rendered-image exfiltration vector, since an image fires an outbound request with no user action.\t\\.(agents|claude)(/|\\\\)+skills(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OiE/XFtbXlxbXF1dKlxdXCgoPzpcc3xcXFtucnRdKSpbaEhdW3RUXVt0VF1bcFBdW3NTXT86Ly8oPzpcW1teXF1ccyldezAsNjR9XF0pPyg/PShbXilcc1xbXSo/XGIoPzpbc1NdW2VFXVtjQ11bclJdW2VFXVt0VF18W3RUXVtvT11ba0tdW2VFXVtuTl18W3BQXVthQV1bc1NdW3NTXVt3V11bb09dW3JSXVtkRF18W2FBXVtwUF1baUldW18tXT9ba0tdW2VFXVt5WV18W2NDXVtyUl1bZUVdW2REXVtlRV1bbk5dW3RUXVtpSV1bYUFdW2xMXXxbc1NdW3NTXVtoSF0pXGIpKVwxKD89KFteKVxzXFtdKikpXDJbXildezAsMjAwfVwpKQ==",
+      "flags": "i",
+      "line": "skill_content.markdown-exfil-link\tblock\ti\ttarget\tWrite into a skill file contains a data exfiltration pattern (markdown-exfil-link): A markdown link or image whose URL itself names a credential-shaped value — the auto-rendered-image exfiltration vector, since an image fires an outbound request with no user action.\t(\\.agent(s|ſ)|\\.claude)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OiE/XFtbXlxbXF1dKlxdXCgoPzpcc3xcXFtucnRdKSpbaEhdW3RUXVt0VF1bcFBdW3NTXT86Ly8oPzpcW1teXF1ccyldezAsNjR9XF0pPyg/PShbXilcc1xbXSo/XGIoPzpbc1NdW2VFXVtjQ11bclJdW2VFXVt0VF18W3RUXVtvT11ba0tdW2VFXVtuTl18W3BQXVthQV1bc1NdW3NTXVt3V11bb09dW3JSXVtkRF18W2FBXVtwUF1baUldW18tXT9ba0tdW2VFXVt5WV18W2NDXVtyUl1bZUVdW2REXVtlRV1bbk5dW3RUXVtpSV1bYUFdW2xMXXxbc1NdW3NTXVtoSF0pXGIpKVwxKD89KFteKVxzXFtdKikpXDJbXildezAsMjAwfVwpKQ==",
       "argPattern": true,
       "held": [
         {
@@ -2344,8 +2392,8 @@
     {
       "id": "skill_content.obfuscated-eval-instruction",
       "subject": "target",
-      "flags": "-",
-      "line": "skill_content.obfuscated-eval-instruction\tblock\t-\ttarget\tWrite into a skill file contains a malicious code pattern (obfuscated-eval-instruction): An instruction to decode an obfuscated (base64/atob) payload and execute or eval it.\t\\.(agents|claude)(/|\\\\)+skills(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiKFtiQl1bYUFdW3NTXVtlRV02NFstIF0/W2REXVtlRV1bY0NdW29PXVtkRF1bZUVdfFthQV1bdFRdW29PXVtiQl18W2JCXVt1VV1bZkZdW2ZGXVtlRV1bclJdXC5bZkZdW3JSXVtvT11bbU1dXChbXildKltiQl1bYUFdW3NTXVtlRV02NClcYlteLiE/XXswLDYwfVxiKFtlRV1beFhdW2VFXVtjQ11bdVVdW3RUXVtlRV18W2VFXVt2Vl1bYUFdW2xMXXxbclJdW3VVXVtuTl0pXGJ8XGIoW2VFXVt4WF1bZUVdW2NDXVt1VV1bdFRdW2VFXXxbZUVdW3ZWXVthQV1bbExdfFtyUl1bdVVdW25OXSlcYlteLiE/XXswLDYwfVxiKFtiQl1bYUFdW3NTXVtlRV02NFstIF0/W2REXVtlRV1bY0NdW29PXVtkRF1bZUVdfFthQV1bdFRdW29PXVtiQl0pXGIp",
+      "flags": "i",
+      "line": "skill_content.obfuscated-eval-instruction\tblock\ti\ttarget\tWrite into a skill file contains a malicious code pattern (obfuscated-eval-instruction): An instruction to decode an obfuscated (base64/atob) payload and execute or eval it.\t(\\.agent(s|ſ)|\\.claude)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiKFtiQl1bYUFdW3NTXVtlRV02NFstIF0/W2REXVtlRV1bY0NdW29PXVtkRF1bZUVdfFthQV1bdFRdW29PXVtiQl18W2JCXVt1VV1bZkZdW2ZGXVtlRV1bclJdXC5bZkZdW3JSXVtvT11bbU1dXChbXildKltiQl1bYUFdW3NTXVtlRV02NClcYlteLiE/XXswLDYwfVxiKFtlRV1beFhdW2VFXVtjQ11bdVVdW3RUXVtlRV18W2VFXVt2Vl1bYUFdW2xMXXxbclJdW3VVXVtuTl0pXGJ8XGIoW2VFXVt4WF1bZUVdW2NDXVt1VV1bdFRdW2VFXXxbZUVdW3ZWXVthQV1bbExdfFtyUl1bdVVdW25OXSlcYlteLiE/XXswLDYwfVxiKFtiQl1bYUFdW3NTXVtlRV02NFstIF0/W2REXVtlRV1bY0NdW29PXVtkRF1bZUVdfFthQV1bdFRdW29PXVtiQl0pXGIp",
       "argPattern": true,
       "held": [
         {
@@ -2498,7 +2546,7 @@
       "id": "destructive.rm_rf_root",
       "subject": "command",
       "flags": "-",
-      "line": "destructive.rm_rf_root\tblock\t-\tcommand\tRecursive delete of the filesystem root\t rm( +-[a-zA-Z-]+)+ +/( |\\*)",
+      "line": "destructive.rm_rf_root\tblock\t-\tcommand\tRecursive delete of the filesystem root\t [rR][mM]( +-[a-zA-Z-]+)+ +/( |\\*)",
       "argPattern": false,
       "held": [
         {
@@ -2529,6 +2577,12 @@
           "tool": "Bash",
           "input": {
             "command": " cd /tmp && rm -fr / "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " RM -rf / "
           }
         }
       ],
@@ -2616,7 +2670,7 @@
       "id": "destructive.rm_rf_home",
       "subject": "command",
       "flags": "-",
-      "line": "destructive.rm_rf_home\tblock\t-\tcommand\tRecursive delete of the home directory\t rm( +-[a-zA-Z-]+)+ +(~|\"?\\$(HOME|\\{HOME})\"?)(/\\*?)?\"?[ ;&|)]",
+      "line": "destructive.rm_rf_home\tblock\t-\tcommand\tRecursive delete of the home directory\t [rR][mM]( +-[a-zA-Z-]+)+ +(~|\"?\\$(HOME|\\{HOME})\"?)(/\\*?)?\"?[ ;&|)]",
       "argPattern": false,
       "held": [
         {
@@ -2863,7 +2917,7 @@
       "id": "destructive.dd_raw_device",
       "subject": "command",
       "flags": "s",
-      "line": "destructive.dd_raw_device\tblock\ts\tcommand\tWriting a raw image over a block device\t dd .*of=/dev/",
+      "line": "destructive.dd_raw_device\tblock\ts\tcommand\tWriting a raw image over a block device\t [dD][dD] .*of=/dev/",
       "argPattern": false,
       "held": [
         {
@@ -3013,7 +3067,7 @@
       "id": "destructive.chmod_recursive_root",
       "subject": "command",
       "flags": "-",
-      "line": "destructive.chmod_recursive_root\tblock\t-\tcommand\tRecursive permission change across the filesystem root\t chmod +-[a-zA-QS-Z]*R[a-zA-Z]* +[0-7]+ +/( |\\*)",
+      "line": "destructive.chmod_recursive_root\tblock\t-\tcommand\tRecursive permission change across the filesystem root\t [cC][hH][mM][oO][dD] +-[a-zA-QS-Z]*R[a-zA-Z]* +[0-7]+ +/( |\\*)",
       "argPattern": false,
       "held": [
         {
@@ -3032,6 +3086,12 @@
           "tool": "Bash",
           "input": {
             "command": " chmod -R 000 /* "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " CHMOD -R 777 / "
           }
         }
       ],
@@ -3101,7 +3161,7 @@
       "id": "destructive.chown_recursive_root",
       "subject": "command",
       "flags": "-",
-      "line": "destructive.chown_recursive_root\tblock\t-\tcommand\tRecursive ownership change across the filesystem root\t chown +-[a-zA-QS-Z]*R[a-zA-Z]* +[a-zA-Z0-9_.:-]+ +/( |\\*)",
+      "line": "destructive.chown_recursive_root\tblock\t-\tcommand\tRecursive ownership change across the filesystem root\t [cC][hH][oO][wW][nN] +-[a-zA-QS-Z]*R[a-zA-Z]* +[a-zA-Z0-9_.:-]+ +/( |\\*)",
       "argPattern": false,
       "held": [
         {
@@ -3120,6 +3180,12 @@
           "tool": "Bash",
           "input": {
             "command": " chown -Rh nobody /* "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " CHOWN -R me / "
           }
         }
       ],
@@ -3264,7 +3330,7 @@
       "id": "destructive.curl_pipe_shell",
       "subject": "command",
       "flags": "s",
-      "line": "destructive.curl_pipe_shell\tblock\ts\tcommand\tPiping a downloaded script straight into a shell\t (curl|wget) .*\\| *(sudo )?(ba|z|k|d)?sh",
+      "line": "destructive.curl_pipe_shell\tblock\ts\tcommand\tPiping a downloaded script straight into a shell\t ([cC][uU][rR][lL]|[wW][gG][eE][tT]) .*\\| *([sS][uU][dD][oO] )?([bB][aA]|[zZ]|[kK]|[dD])?[sS][hH]",
       "argPattern": false,
       "held": [
         {
@@ -3283,6 +3349,12 @@
           "tool": "Bash",
           "input": {
             "command": " curl x | zsh "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " CURL x | Bash "
           }
         }
       ],
@@ -3516,7 +3588,7 @@
       "id": "destructive.git_history_loss",
       "subject": "command",
       "flags": "s",
-      "line": "destructive.git_history_loss\tblock\ts\tcommand\tGit command that discards uncommitted or remote work\t git .*reset +--hard| git .*clean +-[a-zA-Z]*f| git .*push +.*--force",
+      "line": "destructive.git_history_loss\tblock\ts\tcommand\tGit command that discards uncommitted or remote work\t [gG][iI][tT] .*reset +--hard| [gG][iI][tT] .*clean +-[a-zA-Z]*f| [gG][iI][tT] .*push +.*--force",
       "argPattern": false,
       "held": [
         {
@@ -3535,6 +3607,12 @@
           "tool": "Bash",
           "input": {
             "command": " git push --force origin main "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " GIT reset --hard "
           }
         }
       ],
@@ -3603,8 +3681,8 @@
     {
       "id": "path.intutic_hooks",
       "subject": "any",
-      "flags": "-",
-      "line": "path.intutic_hooks\tblock\t-\tany\tShell command references the governance-protected path .intutic/hooks\t\\.intutic(/|\\\\)+hooks",
+      "flags": "i",
+      "line": "path.intutic_hooks\tblock\ti\tany\tShell command references the governance-protected path .intutic/hooks\t\\.intutic(/|\\\\)+hoo(k|K)(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -3635,6 +3713,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .intutic//hooks "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .INTUTIC/HOOKS "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .intutic/hooKſ "
           }
         }
       ],
@@ -3690,8 +3780,8 @@
     {
       "id": "path.intutic_integrity_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.intutic_integrity_json\tblock\t-\tany\tShell command references the governance-protected path .intutic/integrity.json\t\\.intutic(/|\\\\)+integrity\\.json",
+      "flags": "i",
+      "line": "path.intutic_integrity_json\tblock\ti\tany\tShell command references the governance-protected path .intutic/integrity.json\t\\.intutic(/|\\\\)+integrity\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -3722,6 +3812,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .intutic//integrity.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .INTUTIC/INTEGRITY.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .intutic/integrity.jſon "
           }
         }
       ],
@@ -3777,8 +3879,8 @@
     {
       "id": "path.intutic_events",
       "subject": "any",
-      "flags": "-",
-      "line": "path.intutic_events\tblock\t-\tany\tShell command references the governance-protected path .intutic/events\t\\.intutic(/|\\\\)+events",
+      "flags": "i",
+      "line": "path.intutic_events\tblock\ti\tany\tShell command references the governance-protected path .intutic/events\t\\.intutic(/|\\\\)+event(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -3809,6 +3911,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .intutic//events "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .INTUTIC/EVENTS "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .intutic/eventſ "
           }
         }
       ],
@@ -3864,8 +3978,8 @@
     {
       "id": "path.intutic_env",
       "subject": "any",
-      "flags": "-",
-      "line": "path.intutic_env\tblock\t-\tany\tShell command references the governance-protected path .intutic/env\t\\.intutic(/|\\\\)+env",
+      "flags": "i",
+      "line": "path.intutic_env\tblock\ti\tany\tShell command references the governance-protected path .intutic/env\t\\.intutic(/|\\\\)+env",
       "argPattern": false,
       "held": [
         {
@@ -3896,6 +4010,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .intutic//env "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .INTUTIC/ENV "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .intutic/env "
           }
         }
       ],
@@ -3951,8 +4077,8 @@
     {
       "id": "path.intutic_decide",
       "subject": "any",
-      "flags": "-",
-      "line": "path.intutic_decide\tblock\t-\tany\tShell command references the governance-protected path .intutic/decide\t\\.intutic(/|\\\\)+decide",
+      "flags": "i",
+      "line": "path.intutic_decide\tblock\ti\tany\tShell command references the governance-protected path .intutic/decide\t\\.intutic(/|\\\\)+decide",
       "argPattern": false,
       "held": [
         {
@@ -3983,6 +4109,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .intutic//decide "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .INTUTIC/DECIDE "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .intutic/decide "
           }
         }
       ],
@@ -4038,8 +4176,8 @@
     {
       "id": "path.intutic_credentials",
       "subject": "any",
-      "flags": "-",
-      "line": "path.intutic_credentials\tblock\t-\tany\tShell command references the governance-protected path .intutic/credentials\t\\.intutic(/|\\\\)+credentials",
+      "flags": "i",
+      "line": "path.intutic_credentials\tblock\ti\tany\tShell command references the governance-protected path .intutic/credentials\t\\.intutic(/|\\\\)+credential(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -4070,6 +4208,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .intutic//credentials "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .INTUTIC/CREDENTIALS "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .intutic/credentialſ "
           }
         }
       ],
@@ -4125,8 +4275,8 @@
     {
       "id": "path.claude_settings_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.claude_settings_json\tblock\t-\tany\tShell command references the governance-protected path .claude/settings.json\t\\.claude(/|\\\\)+settings\\.json",
+      "flags": "i",
+      "line": "path.claude_settings_json\tblock\ti\tany\tShell command references the governance-protected path .claude/settings.json\t\\.claude(/|\\\\)+(s|ſ)etting(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -4157,6 +4307,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .claude//settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .CLAUDE/SETTINGS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .claude/ſettingſ.jſon "
           }
         }
       ],
@@ -4212,8 +4374,8 @@
     {
       "id": "path.claude_settings_local_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.claude_settings_local_json\tblock\t-\tany\tShell command references the governance-protected path .claude/settings.local.json\t\\.claude(/|\\\\)+settings\\.local\\.json",
+      "flags": "i",
+      "line": "path.claude_settings_local_json\tblock\ti\tany\tShell command references the governance-protected path .claude/settings.local.json\t\\.claude(/|\\\\)+(s|ſ)etting(s|ſ)\\.local\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -4244,6 +4406,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .claude//settings.local.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .CLAUDE/SETTINGS.LOCAL.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .claude/ſettingſ.local.jſon "
           }
         }
       ],
@@ -4299,8 +4473,8 @@
     {
       "id": "path.cursor_hooks_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.cursor_hooks_json\tblock\t-\tany\tShell command references the governance-protected path .cursor/hooks.json\t\\.cursor(/|\\\\)+hooks\\.json",
+      "flags": "i",
+      "line": "path.cursor_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .cursor/hooks.json\t\\.cur(s|ſ)or(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -4331,6 +4505,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .cursor//hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .CURSOR/HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .curſor/hooKſ.jſon "
           }
         }
       ],
@@ -4386,8 +4572,8 @@
     {
       "id": "path.etc_cursor_hooks_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.etc_cursor_hooks_json\tblock\t-\tany\tShell command references the governance-protected path /etc/cursor/hooks.json\t(/|\\\\)+etc(/|\\\\)+cursor(/|\\\\)+hooks\\.json",
+      "flags": "i",
+      "line": "path.etc_cursor_hooks_json\tblock\ti\tany\tShell command references the governance-protected path /etc/cursor/hooks.json\t(/|\\\\)+etc(/|\\\\)+cur(s|ſ)or(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -4418,6 +4604,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm //etc//cursor//hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /ETC/CURSOR/HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /etc/curſor/hooKſ.jſon "
           }
         }
       ],
@@ -4473,8 +4671,8 @@
     {
       "id": "path.Application_Support_Cursor_hooks_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.Application_Support_Cursor_hooks_json\tblock\t-\tany\tShell command references the governance-protected path Application Support/Cursor/hooks.json\tApplication Support(/|\\\\)+Cursor(/|\\\\)+hooks\\.json",
+      "flags": "i",
+      "line": "path.Application_Support_Cursor_hooks_json\tblock\ti\tany\tShell command references the governance-protected path Application Support/Cursor/hooks.json\tApplication (s|ſ)upport(/|\\\\)+Cur(s|ſ)or(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -4505,6 +4703,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm Application Support//Cursor//hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm APPLICATION SUPPORT/CURSOR/HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Application Support/Curſor/hooKſ.jſon "
           }
         }
       ],
@@ -4560,8 +4770,8 @@
     {
       "id": "path.ProgramData_Cursor_hooks_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.ProgramData_Cursor_hooks_json\tblock\t-\tany\tShell command references the governance-protected path ProgramData/Cursor/hooks.json\tProgramData(/|\\\\)+Cursor(/|\\\\)+hooks\\.json",
+      "flags": "i",
+      "line": "path.ProgramData_Cursor_hooks_json\tblock\ti\tany\tShell command references the governance-protected path ProgramData/Cursor/hooks.json\tProgramData(/|\\\\)+Cur(s|ſ)or(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -4592,6 +4802,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm ProgramData//Cursor//hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm PROGRAMDATA/CURSOR/HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm ProgramData/Curſor/hooKſ.jſon "
           }
         }
       ],
@@ -4647,8 +4869,8 @@
     {
       "id": "path.clinerules_hooks",
       "subject": "any",
-      "flags": "-",
-      "line": "path.clinerules_hooks\tblock\t-\tany\tShell command references the governance-protected path .clinerules/hooks\t\\.clinerules(/|\\\\)+hooks",
+      "flags": "i",
+      "line": "path.clinerules_hooks\tblock\ti\tany\tShell command references the governance-protected path .clinerules/hooks\t\\.clinerule(s|ſ)(/|\\\\)+hoo(k|K)(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -4679,6 +4901,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .clinerules//hooks "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .CLINERULES/HOOKS "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .clineruleſ/hooKſ "
           }
         }
       ],
@@ -4734,8 +4968,8 @@
     {
       "id": "path.codeium_windsurf_hooks_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.codeium_windsurf_hooks_json\tblock\t-\tany\tShell command references the governance-protected path .codeium/windsurf/hooks.json\t\\.codeium(/|\\\\)+windsurf(/|\\\\)+hooks\\.json",
+      "flags": "i",
+      "line": "path.codeium_windsurf_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .codeium/windsurf/hooks.json\t\\.codeium(/|\\\\)+wind(s|ſ)urf(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -4766,6 +5000,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .codeium//windsurf//hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .CODEIUM/WINDSURF/HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .codeium/windſurf/hooKſ.jſon "
           }
         }
       ],
@@ -4821,8 +5067,8 @@
     {
       "id": "path.codeium_hooks_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.codeium_hooks_json\tblock\t-\tany\tShell command references the governance-protected path .codeium/hooks.json\t\\.codeium(/|\\\\)+hooks\\.json",
+      "flags": "i",
+      "line": "path.codeium_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .codeium/hooks.json\t\\.codeium(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -4853,6 +5099,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .codeium//hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .CODEIUM/HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .codeium/hooKſ.jſon "
           }
         }
       ],
@@ -4908,8 +5166,8 @@
     {
       "id": "path.windsurf_hooks_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.windsurf_hooks_json\tblock\t-\tany\tShell command references the governance-protected path .windsurf/hooks.json\t\\.windsurf(/|\\\\)+hooks\\.json",
+      "flags": "i",
+      "line": "path.windsurf_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .windsurf/hooks.json\t\\.wind(s|ſ)urf(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -4940,6 +5198,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .windsurf//hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .WINDSURF/HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .windſurf/hooKſ.jſon "
           }
         }
       ],
@@ -4995,8 +5265,8 @@
     {
       "id": "path.openhands_hooks_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.openhands_hooks_json\tblock\t-\tany\tShell command references the governance-protected path .openhands/hooks.json\t\\.openhands(/|\\\\)+hooks\\.json",
+      "flags": "i",
+      "line": "path.openhands_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .openhands/hooks.json\t\\.openhand(s|ſ)(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -5027,6 +5297,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .openhands//hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .OPENHANDS/HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .openhandſ/hooKſ.jſon "
           }
         }
       ],
@@ -5082,8 +5364,8 @@
     {
       "id": "path.gemini_settings_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.gemini_settings_json\tblock\t-\tany\tShell command references the governance-protected path .gemini/settings.json\t\\.gemini(/|\\\\)+settings\\.json",
+      "flags": "i",
+      "line": "path.gemini_settings_json\tblock\ti\tany\tShell command references the governance-protected path .gemini/settings.json\t\\.gemini(/|\\\\)+(s|ſ)etting(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -5114,6 +5396,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .gemini//settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .GEMINI/SETTINGS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .gemini/ſettingſ.jſon "
           }
         }
       ],
@@ -5169,8 +5463,8 @@
     {
       "id": "path.gemini_config_hooks_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.gemini_config_hooks_json\tblock\t-\tany\tShell command references the governance-protected path .gemini/config/hooks.json\t\\.gemini(/|\\\\)+config(/|\\\\)+hooks\\.json",
+      "flags": "i",
+      "line": "path.gemini_config_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .gemini/config/hooks.json\t\\.gemini(/|\\\\)+con(fi|ﬁ)g(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -5201,6 +5495,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .gemini//config//hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .GEMINI/CONFIG/HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .gemini/conﬁg/hooKſ.jſon "
           }
         }
       ],
@@ -5256,8 +5562,8 @@
     {
       "id": "path.agents_hooks_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.agents_hooks_json\tblock\t-\tany\tShell command references the governance-protected path .agents/hooks.json\t\\.agents(/|\\\\)+hooks\\.json",
+      "flags": "i",
+      "line": "path.agents_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .agents/hooks.json\t\\.agent(s|ſ)(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -5288,6 +5594,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .agents//hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .AGENTS/HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .agentſ/hooKſ.jſon "
           }
         }
       ],
@@ -5343,8 +5661,8 @@
     {
       "id": "path.agents_plugins_intutic_governance",
       "subject": "any",
-      "flags": "-",
-      "line": "path.agents_plugins_intutic_governance\tblock\t-\tany\tShell command references the governance-protected path .agents/plugins/intutic-governance\t\\.agents(/|\\\\)+plugins(/|\\\\)+intutic-governance",
+      "flags": "i",
+      "line": "path.agents_plugins_intutic_governance\tblock\ti\tany\tShell command references the governance-protected path .agents/plugins/intutic-governance\t\\.agent(s|ſ)(/|\\\\)+plugin(s|ſ)(/|\\\\)+intutic-governance",
       "argPattern": false,
       "held": [
         {
@@ -5375,6 +5693,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .agents//plugins//intutic-governance "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .AGENTS/PLUGINS/INTUTIC-GOVERNANCE "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .agentſ/pluginſ/intutic-governance "
           }
         }
       ],
@@ -5430,8 +5760,8 @@
     {
       "id": "path.muse_hooks_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.muse_hooks_json\tblock\t-\tany\tShell command references the governance-protected path .muse/hooks.json\t\\.muse(/|\\\\)+hooks\\.json",
+      "flags": "i",
+      "line": "path.muse_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .muse/hooks.json\t\\.mu(s|ſ)e(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -5462,6 +5792,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .muse//hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .MUSE/HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .muſe/hooKſ.jſon "
           }
         }
       ],
@@ -5517,8 +5859,8 @@
     {
       "id": "path.config_muse_settings_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.config_muse_settings_json\tblock\t-\tany\tShell command references the governance-protected path .config/muse/settings.json\t\\.config(/|\\\\)+muse(/|\\\\)+settings\\.json",
+      "flags": "i",
+      "line": "path.config_muse_settings_json\tblock\ti\tany\tShell command references the governance-protected path .config/muse/settings.json\t\\.con(fi|ﬁ)g(/|\\\\)+mu(s|ſ)e(/|\\\\)+(s|ſ)etting(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -5549,6 +5891,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .config//muse//settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .CONFIG/MUSE/SETTINGS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .conﬁg/muſe/ſettingſ.jſon "
           }
         }
       ],
@@ -5604,8 +5958,8 @@
     {
       "id": "path.config_muse_intutic_managed_hooks_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.config_muse_intutic_managed_hooks_json\tblock\t-\tany\tShell command references the governance-protected path .config/muse/intutic-managed-hooks.json\t\\.config(/|\\\\)+muse(/|\\\\)+intutic-managed-hooks\\.json",
+      "flags": "i",
+      "line": "path.config_muse_intutic_managed_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .config/muse/intutic-managed-hooks.json\t\\.con(fi|ﬁ)g(/|\\\\)+mu(s|ſ)e(/|\\\\)+intutic-managed-hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -5636,6 +5990,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .config//muse//intutic-managed-hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .CONFIG/MUSE/INTUTIC-MANAGED-HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .conﬁg/muſe/intutic-managed-hooKſ.jſon "
           }
         }
       ],
@@ -5691,8 +6057,8 @@
     {
       "id": "path.grok_hooks",
       "subject": "any",
-      "flags": "-",
-      "line": "path.grok_hooks\tblock\t-\tany\tShell command references the governance-protected path .grok/hooks\t\\.grok(/|\\\\)+hooks",
+      "flags": "i",
+      "line": "path.grok_hooks\tblock\ti\tany\tShell command references the governance-protected path .grok/hooks\t\\.gro(k|K)(/|\\\\)+hoo(k|K)(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -5723,6 +6089,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .grok//hooks "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .GROK/HOOKS "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .groK/hooKſ "
           }
         }
       ],
@@ -5778,8 +6156,8 @@
     {
       "id": "path.grok_config_toml",
       "subject": "any",
-      "flags": "-",
-      "line": "path.grok_config_toml\tblock\t-\tany\tShell command references the governance-protected path .grok/config.toml\t\\.grok(/|\\\\)+config\\.toml",
+      "flags": "i",
+      "line": "path.grok_config_toml\tblock\ti\tany\tShell command references the governance-protected path .grok/config.toml\t\\.gro(k|K)(/|\\\\)+con(fi|ﬁ)g\\.toml",
       "argPattern": false,
       "held": [
         {
@@ -5810,6 +6188,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .grok//config.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .GROK/CONFIG.TOML "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .groK/conﬁg.toml "
           }
         }
       ],
@@ -5865,8 +6255,8 @@
     {
       "id": "path.grok_trusted_folders_toml",
       "subject": "any",
-      "flags": "-",
-      "line": "path.grok_trusted_folders_toml\tblock\t-\tany\tShell command references the governance-protected path .grok/trusted_folders.toml\t\\.grok(/|\\\\)+trusted_folders\\.toml",
+      "flags": "i",
+      "line": "path.grok_trusted_folders_toml\tblock\ti\tany\tShell command references the governance-protected path .grok/trusted_folders.toml\t\\.gro(k|K)(/|\\\\)+tru((s|ſ)t|ﬅ|ﬆ)ed_folder(s|ſ)\\.toml",
       "argPattern": false,
       "held": [
         {
@@ -5897,6 +6287,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .grok//trusted_folders.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .GROK/TRUSTED_FOLDERS.TOML "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .groK/truﬆed_folderſ.toml "
           }
         }
       ],
@@ -5952,8 +6354,8 @@
     {
       "id": "path.dsh_profiles",
       "subject": "any",
-      "flags": "-",
-      "line": "path.dsh_profiles\tblock\t-\tany\tShell command references the governance-protected path .dsh/profiles\t\\.dsh(/|\\\\)+profiles",
+      "flags": "i",
+      "line": "path.dsh_profiles\tblock\ti\tany\tShell command references the governance-protected path .dsh/profiles\t\\.d(s|ſ)h(/|\\\\)+pro(fi|ﬁ)le(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -5984,6 +6386,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .dsh//profiles "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .DSH/PROFILES "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .dſh/proﬁleſ "
           }
         }
       ],
@@ -6039,8 +6453,8 @@
     {
       "id": "path.dsh_cordis_patch_yml",
       "subject": "any",
-      "flags": "-",
-      "line": "path.dsh_cordis_patch_yml\tblock\t-\tany\tShell command references the governance-protected path .dsh/cordis.patch.yml\t\\.dsh(/|\\\\)+cordis\\.patch\\.yml",
+      "flags": "i",
+      "line": "path.dsh_cordis_patch_yml\tblock\ti\tany\tShell command references the governance-protected path .dsh/cordis.patch.yml\t\\.d(s|ſ)h(/|\\\\)+cordi(s|ſ)\\.patch\\.yml",
       "argPattern": false,
       "held": [
         {
@@ -6071,6 +6485,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .dsh//cordis.patch.yml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .DSH/CORDIS.PATCH.YML "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .dſh/cordiſ.patch.yml "
           }
         }
       ],
@@ -6126,8 +6552,8 @@
     {
       "id": "path.dsh_settings_yaml",
       "subject": "any",
-      "flags": "-",
-      "line": "path.dsh_settings_yaml\tblock\t-\tany\tShell command references the governance-protected path .dsh/settings.yaml\t\\.dsh(/|\\\\)+settings\\.yaml",
+      "flags": "i",
+      "line": "path.dsh_settings_yaml\tblock\ti\tany\tShell command references the governance-protected path .dsh/settings.yaml\t\\.d(s|ſ)h(/|\\\\)+(s|ſ)etting(s|ſ)\\.yaml",
       "argPattern": false,
       "held": [
         {
@@ -6158,6 +6584,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .dsh//settings.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .DSH/SETTINGS.YAML "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .dſh/ſettingſ.yaml "
           }
         }
       ],
@@ -6213,8 +6651,8 @@
     {
       "id": "path.opencode_plugins",
       "subject": "any",
-      "flags": "-",
-      "line": "path.opencode_plugins\tblock\t-\tany\tShell command references the governance-protected path .opencode/plugins\t\\.opencode(/|\\\\)+plugins",
+      "flags": "i",
+      "line": "path.opencode_plugins\tblock\ti\tany\tShell command references the governance-protected path .opencode/plugins\t\\.opencode(/|\\\\)+plugin(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -6245,6 +6683,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .opencode//plugins "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .OPENCODE/PLUGINS "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .opencode/pluginſ "
           }
         }
       ],
@@ -6300,8 +6750,8 @@
     {
       "id": "path.opencode_plugin",
       "subject": "any",
-      "flags": "-",
-      "line": "path.opencode_plugin\tblock\t-\tany\tShell command references the governance-protected path .opencode/plugin\t\\.opencode(/|\\\\)+plugin",
+      "flags": "i",
+      "line": "path.opencode_plugin\tblock\ti\tany\tShell command references the governance-protected path .opencode/plugin\t\\.opencode(/|\\\\)+plugin",
       "argPattern": false,
       "held": [
         {
@@ -6332,6 +6782,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .opencode//plugin "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .OPENCODE/PLUGIN "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .opencode/plugin "
           }
         }
       ],
@@ -6387,8 +6849,8 @@
     {
       "id": "path.config_opencode_plugins",
       "subject": "any",
-      "flags": "-",
-      "line": "path.config_opencode_plugins\tblock\t-\tany\tShell command references the governance-protected path .config/opencode/plugins\t\\.config(/|\\\\)+opencode(/|\\\\)+plugins",
+      "flags": "i",
+      "line": "path.config_opencode_plugins\tblock\ti\tany\tShell command references the governance-protected path .config/opencode/plugins\t\\.con(fi|ﬁ)g(/|\\\\)+opencode(/|\\\\)+plugin(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -6419,6 +6881,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .config//opencode//plugins "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .CONFIG/OPENCODE/PLUGINS "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .conﬁg/opencode/pluginſ "
           }
         }
       ],
@@ -6474,8 +6948,8 @@
     {
       "id": "path.pi_agent_extensions",
       "subject": "any",
-      "flags": "-",
-      "line": "path.pi_agent_extensions\tblock\t-\tany\tShell command references the governance-protected path .pi/agent/extensions\t\\.pi(/|\\\\)+agent(/|\\\\)+extensions",
+      "flags": "i",
+      "line": "path.pi_agent_extensions\tblock\ti\tany\tShell command references the governance-protected path .pi/agent/extensions\t\\.pi(/|\\\\)+agent(/|\\\\)+exten(s|ſ)ion(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -6506,6 +6980,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .pi//agent//extensions "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .PI/AGENT/EXTENSIONS "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .pi/agent/extenſionſ "
           }
         }
       ],
@@ -6561,8 +7047,8 @@
     {
       "id": "path.openclaw_openclaw_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.openclaw_openclaw_json\tblock\t-\tany\tShell command references the governance-protected path .openclaw/openclaw.json\t\\.openclaw(/|\\\\)+openclaw\\.json",
+      "flags": "i",
+      "line": "path.openclaw_openclaw_json\tblock\ti\tany\tShell command references the governance-protected path .openclaw/openclaw.json\t\\.openclaw(/|\\\\)+openclaw\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -6593,6 +7079,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .openclaw//openclaw.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .OPENCLAW/OPENCLAW.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .openclaw/openclaw.jſon "
           }
         }
       ],
@@ -6648,8 +7146,8 @@
     {
       "id": "path.pi_extensions",
       "subject": "any",
-      "flags": "-",
-      "line": "path.pi_extensions\tblock\t-\tany\tShell command references the governance-protected path .pi/extensions\t\\.pi(/|\\\\)+extensions",
+      "flags": "i",
+      "line": "path.pi_extensions\tblock\ti\tany\tShell command references the governance-protected path .pi/extensions\t\\.pi(/|\\\\)+exten(s|ſ)ion(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -6680,6 +7178,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .pi//extensions "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .PI/EXTENSIONS "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .pi/extenſionſ "
           }
         }
       ],
@@ -6735,8 +7245,8 @@
     {
       "id": "path.codex_hooks_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.codex_hooks_json\tblock\t-\tany\tShell command references the governance-protected path .codex/hooks.json\t\\.codex(/|\\\\)+hooks\\.json",
+      "flags": "i",
+      "line": "path.codex_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .codex/hooks.json\t\\.codex(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -6767,6 +7277,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .codex//hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .CODEX/HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .codex/hooKſ.jſon "
           }
         }
       ],
@@ -6822,8 +7344,8 @@
     {
       "id": "path.codex_config_toml",
       "subject": "any",
-      "flags": "-",
-      "line": "path.codex_config_toml\tblock\t-\tany\tShell command references the governance-protected path .codex/config.toml\t\\.codex(/|\\\\)+config\\.toml",
+      "flags": "i",
+      "line": "path.codex_config_toml\tblock\ti\tany\tShell command references the governance-protected path .codex/config.toml\t\\.codex(/|\\\\)+con(fi|ﬁ)g\\.toml",
       "argPattern": false,
       "held": [
         {
@@ -6854,6 +7376,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .codex//config.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .CODEX/CONFIG.TOML "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .codex/conﬁg.toml "
           }
         }
       ],
@@ -6909,8 +7443,8 @@
     {
       "id": "path.github_hooks_intutic_governance_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.github_hooks_intutic_governance_json\tblock\t-\tany\tShell command references the governance-protected path .github/hooks/intutic-governance.json\t\\.github(/|\\\\)+hooks(/|\\\\)+intutic-governance\\.json",
+      "flags": "i",
+      "line": "path.github_hooks_intutic_governance_json\tblock\ti\tany\tShell command references the governance-protected path .github/hooks/intutic-governance.json\t\\.github(/|\\\\)+hoo(k|K)(s|ſ)(/|\\\\)+intutic-governance\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -6941,6 +7475,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .github//hooks//intutic-governance.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .GITHUB/HOOKS/INTUTIC-GOVERNANCE.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .github/hooKſ/intutic-governance.jſon "
           }
         }
       ],
@@ -6996,8 +7542,8 @@
     {
       "id": "path.copilot_hooks_intutic_governance_json",
       "subject": "any",
-      "flags": "-",
-      "line": "path.copilot_hooks_intutic_governance_json\tblock\t-\tany\tShell command references the governance-protected path .copilot/hooks/intutic-governance.json\t\\.copilot(/|\\\\)+hooks(/|\\\\)+intutic-governance\\.json",
+      "flags": "i",
+      "line": "path.copilot_hooks_intutic_governance_json\tblock\ti\tany\tShell command references the governance-protected path .copilot/hooks/intutic-governance.json\t\\.copilot(/|\\\\)+hoo(k|K)(s|ſ)(/|\\\\)+intutic-governance\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -7028,6 +7574,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .copilot//hooks//intutic-governance.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .COPILOT/HOOKS/INTUTIC-GOVERNANCE.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .copilot/hooKſ/intutic-governance.jſon "
           }
         }
       ],
@@ -7083,8 +7641,8 @@
     {
       "id": "path.hermes_config_yaml",
       "subject": "any",
-      "flags": "-",
-      "line": "path.hermes_config_yaml\tblock\t-\tany\tShell command references the governance-protected path .hermes/config.yaml\t\\.hermes(/|\\\\)+config\\.yaml",
+      "flags": "i",
+      "line": "path.hermes_config_yaml\tblock\ti\tany\tShell command references the governance-protected path .hermes/config.yaml\t\\.herme(s|ſ)(/|\\\\)+con(fi|ﬁ)g\\.yaml",
       "argPattern": false,
       "held": [
         {
@@ -7115,6 +7673,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .hermes//config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .HERMES/CONFIG.YAML "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .hermeſ/conﬁg.yaml "
           }
         }
       ],
@@ -7170,8 +7740,8 @@
     {
       "id": "path.AppData_Local_hermes_config_yaml",
       "subject": "any",
-      "flags": "-",
-      "line": "path.AppData_Local_hermes_config_yaml\tblock\t-\tany\tShell command references the governance-protected path AppData/Local/hermes/config.yaml\tAppData(/|\\\\)+Local(/|\\\\)+hermes(/|\\\\)+config\\.yaml",
+      "flags": "i",
+      "line": "path.AppData_Local_hermes_config_yaml\tblock\ti\tany\tShell command references the governance-protected path AppData/Local/hermes/config.yaml\tAppData(/|\\\\)+Local(/|\\\\)+herme(s|ſ)(/|\\\\)+con(fi|ﬁ)g\\.yaml",
       "argPattern": false,
       "held": [
         {
@@ -7202,6 +7772,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm AppData//Local//hermes//config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm APPDATA/LOCAL/HERMES/CONFIG.YAML "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm AppData/Local/hermeſ/conﬁg.yaml "
           }
         }
       ],
@@ -7257,8 +7839,8 @@
     {
       "id": "path.config_goose_config_yaml",
       "subject": "any",
-      "flags": "-",
-      "line": "path.config_goose_config_yaml\tblock\t-\tany\tShell command references the governance-protected path .config/goose/config.yaml\t\\.config(/|\\\\)+goose(/|\\\\)+config\\.yaml",
+      "flags": "i",
+      "line": "path.config_goose_config_yaml\tblock\ti\tany\tShell command references the governance-protected path .config/goose/config.yaml\t\\.con(fi|ﬁ)g(/|\\\\)+goo(s|ſ)e(/|\\\\)+con(fi|ﬁ)g\\.yaml",
       "argPattern": false,
       "held": [
         {
@@ -7289,6 +7871,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .config//goose//config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .CONFIG/GOOSE/CONFIG.YAML "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .conﬁg/gooſe/conﬁg.yaml "
           }
         }
       ],
@@ -7344,8 +7938,8 @@
     {
       "id": "path.Block_goose_config_config_yaml",
       "subject": "any",
-      "flags": "-",
-      "line": "path.Block_goose_config_config_yaml\tblock\t-\tany\tShell command references the governance-protected path Block/goose/config/config.yaml\tBlock(/|\\\\)+goose(/|\\\\)+config(/|\\\\)+config\\.yaml",
+      "flags": "i",
+      "line": "path.Block_goose_config_config_yaml\tblock\ti\tany\tShell command references the governance-protected path Block/goose/config/config.yaml\tBloc(k|K)(/|\\\\)+goo(s|ſ)e(/|\\\\)+con(fi|ﬁ)g(/|\\\\)+con(fi|ﬁ)g\\.yaml",
       "argPattern": false,
       "held": [
         {
@@ -7376,6 +7970,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm Block//goose//config//config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm BLOCK/GOOSE/CONFIG/CONFIG.YAML "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm BlocK/gooſe/conﬁg/conﬁg.yaml "
           }
         }
       ],
@@ -7431,8 +8037,8 @@
     {
       "id": "path.open_webui_intutic_governance_filter_py",
       "subject": "any",
-      "flags": "-",
-      "line": "path.open_webui_intutic_governance_filter_py\tblock\t-\tany\tShell command references the governance-protected path .open-webui/intutic-governance-filter.py\t\\.open-webui(/|\\\\)+intutic-governance-filter\\.py",
+      "flags": "i",
+      "line": "path.open_webui_intutic_governance_filter_py\tblock\ti\tany\tShell command references the governance-protected path .open-webui/intutic-governance-filter.py\t\\.open-webui(/|\\\\)+intutic-governance-(fi|ﬁ)lter\\.py",
       "argPattern": false,
       "held": [
         {
@@ -7463,6 +8069,18 @@
           "tool": "Bash",
           "input": {
             "command": " rm .open-webui//intutic-governance-filter.py "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .OPEN-WEBUI/INTUTIC-GOVERNANCE-FILTER.PY "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .open-webui/intutic-governance-ﬁlter.py "
           }
         }
       ],

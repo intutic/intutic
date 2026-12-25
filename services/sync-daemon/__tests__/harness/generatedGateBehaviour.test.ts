@@ -1000,8 +1000,14 @@ for (const g of GATES) {
     }, FAN_OUT_TIMEOUT)
 
     it('blocks a protected path given as a file argument', async () => {
-      // Windows writes the same path with its own separator.
-      for (const file_path of ['/w/.claude/settings.local.json', 'C:\\w\\.claude\\settings.local.json']) {
+      // Windows writes the same path with its own separator, and a macOS or Windows disk opens it in any letter
+      // case. APFS also reads U+017F as s.
+      for (const file_path of [
+        '/w/.claude/settings.local.json',
+        'C:\\w\\.claude\\settings.local.json',
+        '/w/.CLAUDE/Settings.Local.JSON',
+        '/w/.claude/\u017fettings.local.json',
+      ]) {
         const r = await runGate(g, { file_path }, { tool: 'Write' })
         assertCleanExit(g, r, `a Write to ${file_path}`)
         expect(wasBlocked(g, r), `${g.name} allowed a Write to ${file_path}`).toBe(true)
