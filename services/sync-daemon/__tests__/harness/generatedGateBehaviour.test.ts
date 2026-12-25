@@ -1461,6 +1461,7 @@ for (const g of GATES) {
       const text = readFileSync(join(roots.get(g.name)!, g.artifact), 'utf8')
       const hit = async (command: string, target: string, commandPlaces: string, targetPlaces: string, rule = 'path.x', source = 'one two') => {
         const r = await runProcess('bash', ['-c', [
+          'set -o posix', // as with POSIXLY_CORRECT set, where bash quotes a few things differently
           text.match(/^intutic_name_hit\(\) \{\n[\s\S]*?\n\}$/m)![0],
           'intutic_unscreened() { return 0; }',
           'grep() { echo grep >&2; command grep "$@"; }',
@@ -1474,6 +1475,7 @@ for (const g of GATES) {
       expect(await hit(' a ', ' one two ', '', ''), g.name).toBe('1 in 1')
       expect(await hit(' a ', ' b ', ' one two ', '', 'skill_surface.x'), `${g.name}: a skill rule reads no command's places`).toBe('0 in 1')
       expect(await hit(' one', 'two ', '', '', 'path.x', 'one ?two'), `${g.name} joined two texts`).toBe('0 in 1')
+      expect(await hit(' a ', ' b ', ' c ', '', 'path.x', '^ b $'), `${g.name}: a rule for a whole text`).toBe('1 in 1')
     })
 
     if (g.runner === 'bash') it('runs no module from its working directory or PYTHONPATH', async () => {

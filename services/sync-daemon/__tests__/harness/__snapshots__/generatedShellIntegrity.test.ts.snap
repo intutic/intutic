@@ -4757,7 +4757,11 @@ sys.stdout.write("1" if any(lib["intutic_phrase_rule"](sys.argv[1], c) for c in 
   hit=0
   # One grep for them all: it tests each line on its own.
   s=
-  for n in "\${_subs[@]}"; do [ -z "$n" ] || s="$s\${s:+$'\\n'}$n"; done
+  for n in "\${_subs[@]}"; do
+    [ -n "$n" ] || continue
+    [ -z "$s" ] || s="$s"$'\\n'
+    s="$s$n"
+  done
   if [ "$rsubj" = "phrase" ]; then
     hit=1
   elif [ -n "$s" ]; then
@@ -9997,7 +10001,11 @@ sys.stdout.write("1" if any(lib["intutic_phrase_rule"](sys.argv[1], c) for c in 
   hit=0
   # One grep for them all: it tests each line on its own.
   s=
-  for n in "\${_subs[@]}"; do [ -z "$n" ] || s="$s\${s:+$'\\n'}$n"; done
+  for n in "\${_subs[@]}"; do
+    [ -n "$n" ] || continue
+    [ -z "$s" ] || s="$s"$'\\n'
+    s="$s$n"
+  done
   if [ "$rsubj" = "phrase" ]; then
     hit=1
   elif [ -n "$s" ]; then
@@ -15232,7 +15240,11 @@ sys.stdout.write("1" if any(lib["intutic_phrase_rule"](sys.argv[1], c) for c in 
   hit=0
   # One grep for them all: it tests each line on its own.
   s=
-  for n in "\${_subs[@]}"; do [ -z "$n" ] || s="$s\${s:+$'\\n'}$n"; done
+  for n in "\${_subs[@]}"; do
+    [ -n "$n" ] || continue
+    [ -z "$s" ] || s="$s"$'\\n'
+    s="$s$n"
+  done
   if [ "$rsubj" = "phrase" ]; then
     hit=1
   elif [ -n "$s" ]; then
@@ -20476,7 +20488,11 @@ sys.stdout.write("1" if any(lib["intutic_phrase_rule"](sys.argv[1], c) for c in 
   hit=0
   # One grep for them all: it tests each line on its own.
   s=
-  for n in "\${_subs[@]}"; do [ -z "$n" ] || s="$s\${s:+$'\\n'}$n"; done
+  for n in "\${_subs[@]}"; do
+    [ -n "$n" ] || continue
+    [ -z "$s" ] || s="$s"$'\\n'
+    s="$s$n"
+  done
   if [ "$rsubj" = "phrase" ]; then
     hit=1
   elif [ -n "$s" ]; then
