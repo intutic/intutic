@@ -294,7 +294,7 @@ process.stdin.on('end', async () => {
     // "governance rule". hookEvents.resolveSeverity keys CRITICAL off the
     // "governance-protected" substring, and this was the one harness of twelve
     // that omitted it — so a Windsurf agent caught tampering was filed MEDIUM.
-    await intuticGateWithDecide(toolName, targetPath, command, logEvent, _intuticWsId, input);
+    await intuticGateWithDecide(toolName, targetPath, command, logEvent, _intuticWsId, input, undefined, { cwd: intuticPayloadFolder(ctx) });
 
     logEvent('tool_allowed', toolName, '');
     process.exit(0);

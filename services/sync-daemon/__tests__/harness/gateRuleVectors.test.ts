@@ -437,7 +437,8 @@ describe('sequence rules', () => {
       for (const text of fuzz(p, 10000)) {
         const want = re.test(text)
         if (want) held++
-        expect(sequenceMatch(seq, text), `${p.id} on ${JSON.stringify(text)}`).toBe(want)
+        // No `expect` per text: 600,000 of them take far longer than the matching.
+        if (sequenceMatch(seq, text) !== want) expect.fail(`${p.id} on ${JSON.stringify(text)}: the regex says ${want}`)
       }
       expect(held, `${p.id}: the fuzz never produced a match, so it compared nothing`).toBeGreaterThan(20)
     }

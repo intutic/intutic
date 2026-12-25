@@ -325,6 +325,16 @@ def load_snapshot(workspace_id: str = "", path: str | None = None, evaluates_dec
     return snap
 
 
+def _disk_places(target: str) -> list[str]:
+    """A file argument, then the file it names on disk: its steps back counted, the links in it followed, the part
+    that does not exist yet kept. The hook gates' callPlaces does the same for a file argument."""
+    # A path past the longest a disk takes names no file.
+    if not target or len(target) > 4096 or "\0" in target:
+        return [target]
+    plain = os.path.abspath(target)
+    return list(dict.fromkeys([target, plain, os.path.realpath(plain), os.path.realpath(target)]))
+
+
 def evaluate(tool_name: str, target: str, command: str, snap: Snapshot,
              guard_disabled: bool = False, start: int = 0,
              tool_input_json: Optional[str] = None) -> Decision:
@@ -356,6 +366,7 @@ def evaluate(tool_name: str, target: str, command: str, snap: Snapshot,
     action_tokens = None
     # The texts a WHERE clause is tested on, read once for every rule (arg_texts).
     args = None
+    places = None
     advisories: list[Decision] = []
 
     for i in range(start, len(rules)):
@@ -379,6 +390,11 @@ def evaluate(tool_name: str, target: str, command: str, snap: Snapshot,
             subjects = [n_command]
         elif rule.subject == "target":
             subjects = [n_target]
+            # The rules on skill folders also read the file the path names on disk.
+            if rule.id.startswith(("skill_surface.", "skill_content.")):
+                if places is None:
+                    places = [_normalise(p) for p in _disk_places(target)]
+                subjects = places
         else:
             subjects = [n_command, n_target]
 

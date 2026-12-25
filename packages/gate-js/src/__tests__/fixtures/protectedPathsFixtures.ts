@@ -85,12 +85,9 @@ function diskName(name: string): string {
 
 /** Same as `diskPath` in protectedPaths.ts. */
 function diskPath(path: string, end = ''): string {
-  const [first, ...rest] = path.replace(/^\//, '').split('/').map(diskName)
-  const parts = [(path.startsWith('/') ? '(/|\\\\)' : '') + first, ...rest]
-  const intoFolder = '\\.?(/|\\\\).*'
-  return parts
-    .map((_, i) => parts.slice(0, i).map((part) => part + intoFolder).join('') + (i ? `(/|\\\\)\\.\\.${PATH_SEP}` : '') + parts.slice(i).join(PATH_SEP) + end)
-    .join('|')
+  // One separator before an absolute path: a run there would be read again from each of its characters.
+  const root = path.startsWith('/') ? '(/|\\\\)' : ''
+  return root + path.replace(/^\//, '').split('/').map(diskName).join(PATH_SEP) + end
 }
 
 /** Same as `INTUTIC_CLI` in protectedPaths.ts. */
@@ -222,7 +219,6 @@ export const SKILL_SURFACE_PATTERNS: readonly FixturePattern[] = [
       ' C:\\dev\\project\\.agents\\skills\\bar\\SKILL.md ',
       ' .Agents/Skills/my-skill/SKILL.md ',
       ' /w/.agents/./skills/my-skill/SKILL.md ',
-      ' /w/.agents/x/../skills/my-skill/SKILL.md ',
     ],
     notMatches: [
       ' .agents/rules.md ',
@@ -248,7 +244,6 @@ export const SKILL_SURFACE_PATTERNS: readonly FixturePattern[] = [
       ' C:\\dev\\project\\.claude\\skills\\bar\\SKILL.md ',
       ' .Claude/Skills/my-skill/SKILL.md ',
       ' /w/.claude/./skills/my-skill/SKILL.md ',
-      ' /w/.claude/x/../skills/my-skill/SKILL.md ',
     ],
     notMatches: [
       ' .claude/settings.json ',
@@ -483,7 +478,7 @@ export function protectedPathShellPatterns(): readonly FixturePattern[] {
     sequence: true,
     severity: 'block' as const,
     reason: `Shell command references the governance-protected path ${p}`,
-    matches: [` rm -rf ${p} `, ` printf x > ${p} `, ` mv ${p} /tmp/x `, ` del ${p.replaceAll('/', '\\')} `, ` rm ${p.replaceAll('/', '//')} `, ` rm ${p.toUpperCase()} `, ` rm ${p.replaceAll('/', '/./')} `, ` del ${p.replaceAll('/', '.\\')} `, ` rm ${p.replaceAll('/', '/x/../')} `, ` rm ${p.replaceAll('/', '/x/./y/..//../')} `, ` rm ${p.replace(/fi/g, '\ufb01').replace(/st/g, '\ufb06').replace(/s/g, '\u017f').replace(/k/g, '\u212a')} `],
+    matches: [` rm -rf ${p} `, ` printf x > ${p} `, ` mv ${p} /tmp/x `, ` del ${p.replaceAll('/', '\\')} `, ` rm ${p.replaceAll('/', '//')} `, ` rm ${p.toUpperCase()} `, ` rm ${p.replaceAll('/', '/./')} `, ` del ${p.replaceAll('/', '.\\')} `, ` rm ${p.replace(/fi/g, '\ufb01').replace(/st/g, '\ufb06').replace(/s/g, '\u017f').replace(/k/g, '\u212a')} `],
     // The last is another file: one folder further up.
     notMatches: [' ls -la . ', ' git status ', ' npm run build ', ` cat ${p.replace(/\/(?=[^/]*$)/, '/../')} `],
   }))

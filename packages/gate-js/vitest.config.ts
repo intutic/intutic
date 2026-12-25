@@ -6,5 +6,7 @@ export default defineConfig({
     environment: 'node',
     setupFiles: ['../../tools/scripts/windows-home.setup.mjs'],
     include: ['src/**/__tests__/**/*.test.ts'],
+    // Several tests start a gate seven times or more, which can take 5 s on a busy Windows machine.
+    testTimeout: 15_000,
   },
 })

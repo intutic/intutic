@@ -213,7 +213,7 @@ process.stdin.on('end', async () => {
     const targetPath = intuticArg(input, ['path', 'file_path', 'filepath', 'file', 'target', 'notebook_path']);
     const command = intuticArg(input, ['command', 'cmd', 'script']);
 
-    await intuticGateWithDecide(toolName, targetPath, command, logEvent, _intuticWsId, input);
+    await intuticGateWithDecide(toolName, targetPath, command, logEvent, _intuticWsId, input, undefined, { cwd: intuticPayloadFolder(ctx) });
 
     // Allow — no stdout object at all, which Grok Build reads as "not denied".
     logEvent('tool_allowed', toolName, '');

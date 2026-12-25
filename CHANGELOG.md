@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.4] - 2026-12-25
+
+### Changed
+
+- **The Goose, Hermes, OpenHands and Gemini CLI gates decide a call faster:** in about 125 ms instead of 200 ms on an Apple laptop.
+
+### Fixed
+
+- **The hook gates no longer refuse a file outside a protected folder because its path passes through one.**
+
+### Security
+
+- **The hook gates recognise the files they protect more reliably, on every system.** Update, then run `intutic gates install` again in each project to update its gates.
+
 ## [3.3.3] - 2026-12-25
 
 ### Security

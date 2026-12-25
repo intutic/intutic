@@ -287,9 +287,9 @@ tier.
 
 **What this does not do.** It does not judge skill CONTENT. That is the
 separate tier below. It does not catch a skill file reached
-through a shell redirect, a symlink, or a relative path walk (`subject:
-'target'`, matching the tool's own path argument, not a bare mention in a
-command string). And workspaces in the `SILENT_LOG` intervention mode see the promotion
+through a shell redirect (`subject: 'target'`, matching the tool's own path
+argument and, since gate body v26, the file that path names on disk, not a
+bare mention in a command string). And workspaces in the `SILENT_LOG` intervention mode see the promotion
 downgraded to `shadow` (observe, don't act) on the snapshot side, same as every
 other snapshot-delivered rule — the floor's own `warn` copy is unaffected by
 `interventionMode` either way.
@@ -345,9 +345,8 @@ there the content rules behave as path-only blocks.
 
 **What it does not catch.** A skill file written through a shell redirect or
 heredoc (a `grep` for the same text could not be told apart), diff-shaped
-editors (`apply_patch`, `replace_in_file`), symlinked or relative-walk
-targets, some phrasings split across a line break, and anything the patterns
-do not already match.
+editors (`apply_patch`, `replace_in_file`), some phrasings split across a line
+break, and anything the patterns do not already match.
 
 ## Semantic analysis (optional)
 

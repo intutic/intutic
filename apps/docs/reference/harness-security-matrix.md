@@ -36,6 +36,11 @@ the MCP registry and allowlist), then holds, then `scope_paths`,
 `plan_approval` and `allow_commands`, then decide rules. A held call is held whatever a decide rule
 would say; only an approved bypass releases it.
 
+Since gate body v26 the rules on protected paths judge the files a call reaches, not only
+the text of the call: a link, a `cd` before the command, a variable set in it and the
+working folder the harness sends are followed. OpenHands, Hermes and Copilot keep one
+terminal open between calls, so there a `cd` or a variable of an earlier call counts too.
+
 ### Refusal codes in a JSON decision {#hook-refusal-codes}
 
 Cline, Grok Build and Google Antigravity read a refusal from the hook's stdout

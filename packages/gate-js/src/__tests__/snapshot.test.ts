@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -160,6 +160,17 @@ describe('evaluation', () => {
     expect(d.severity).toBe(SEV_BLOCK)
     expect(d.reason).toContain('governance-protected')
     expect(d.reason).toContain('[proto.paths]')
+  })
+
+  it('matches a rule on skill folders against the file a path names on disk', () => {
+    const skills = loadSnapshot(WS, rulesFile([line('skill_surface.agents_skills.tier', 'block', '-', 'target', 'Skill folder', '\\.agents[/\\\\]skills[/\\\\]')]))
+    mkdirSync(join(dir, '.agents/skills/x'), { recursive: true })
+    symlinkSync(join(dir, '.agents'), join(dir, 'l'), 'junction')
+    const severity = (target: string) => evaluate('write_file', target, '', skills).severity
+    for (const target of ['.agents/skills/x/SKILL.md', '.agents/y/../skills/x/SKILL.md', '.agents/skills/new/SKILL.md', 'l/skills/x/SKILL.md', 'l/skills/new/SKILL.md', 'y/../l/skills/x/SKILL.md'])
+      expect(severity(`${dir}/${target}`), target).toBe(SEV_BLOCK)
+    for (const target of ['src/a.md', 'l/rules.md', 'src/skills/x.md', ''])
+      expect(severity(target && `${dir}/${target}`), target).toBeNull()
   })
 
   it('does not let a target rule match a command', () => {

@@ -33,6 +33,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { GATES, NO_GATE, type GateEntry, emittedHarness } from './gateRegistry.js'
+import { writeDriver } from './inProcessGates.js'
 import {
   ARGUMENTS_SIZE_LIMIT,
   COMMAND_SIZE_LIMIT,
@@ -60,7 +61,7 @@ import {
   assertPortableEre,
   type GuardPattern,
 } from '../../src/harness/protectedPaths.js'
-import { toRulesLine, REVIEW_REQUESTS_LOG, GATE_PY_LIB, GATE_EVALUATES_DECIDE } from '../../src/harness/gateBody.js'
+import { toRulesLine, REVIEW_REQUESTS_LOG, GATE_PY_LIB, PLACES_PY_LIB, SHELL_EXTRACT, GATE_EVALUATES_DECIDE } from '../../src/harness/gateBody.js'
 import {
   buildSnapshotRules,
   writeLocalPolicySnapshot,
@@ -106,6 +107,38 @@ function writeRulesFixture(
 }
 
 const home = mkdtempSync(join(tmpdir(), 'intutic-gate-'))
+
+/** A workspace on disk with links into its protected folder, for {@link PLACE_CALLS}. Forward slashes: the paths go into commands. */
+const linked = join(realpathSync(home), 'linked')
+for (const d of ['.claude', '.intutic/hooks', 'src']) mkdirSync(join(linked, d), { recursive: true })
+for (const f of ['.claude/settings.json', '.intutic/hooks/gate.sh', 'src/a.txt']) writeFileSync(join(linked, f), '{}\n')
+// A junction: the link to a folder any Windows user may make. A link to a file is not.
+symlinkSync(join(linked, '.claude'), join(linked, 'notes'), 'junction')
+if (process.platform !== 'win32') symlinkSync(join(linked, '.claude/settings.json'), join(linked, 'plain.json'))
+const LINKED = linked.split('\\').join('/')
+
+/** Calls that name no protected path as written, made in {@link LINKED}: whether each reaches one. */
+const PLACE_CALLS: ReadonlyArray<{ call: Record<string, string>; reaches: boolean }> = [
+  { call: { command: 'cat notes/settings.json' }, reaches: true },
+  ...(process.platform === 'win32' ? [] : [{ call: { command: 'cat plain.json' }, reaches: true }]),
+  { call: { command: 'cd .claude && rm settings.json' }, reaches: true },
+  { call: { command: 'cd notes; rm settings.json' }, reaches: true },
+  { call: { command: `cd ${LINKED}/.claude\ncat settings.json` }, reaches: true },
+  { call: { command: 'D=.claude; echo {} > "$D/settings.json"' }, reaches: true },
+  { call: { command: 'P=.cl; cat ${P}aude/settings.json' }, reaches: true },
+  { call: { command: 'cd .intutic/hooks && chmod -x gate.sh' }, reaches: true },
+  { call: { command: 'rm settings.json', workdir: `${LINKED}/.claude` }, reaches: true },
+  { call: { path: `${LINKED}/notes/settings.json`, content: 'x' }, reaches: true },
+  { call: { path: 'notes/settings.json', content: 'x' }, reaches: true },
+  { call: { command: 'cat .claude/../src/a.txt' }, reaches: false },
+  { call: { command: 'cat .claude/x/../../settings.json' }, reaches: false },
+  { call: { command: 'cat notes/../src/a.txt' }, reaches: false },
+  { call: { command: 'cd .claude && cd .. && cat src/a.txt' }, reaches: false },
+  { call: { command: 'D=src; cat "$D/a.txt"' }, reaches: false },
+  { call: { path: `${LINKED}/.claude/../src/a.txt`, content: 'x' }, reaches: false },
+  { call: { path: `${LINKED}/.claude/x/../../settings.json`, content: 'x' }, reaches: false },
+  { call: { path: 'src/a.txt', content: 'x' }, reaches: false },
+]
 
 /**
  * The snapshot in `dir` as a daemon that shipped `to` where this one writes
@@ -1016,6 +1049,52 @@ for (const g of GATES) {
       }
     })
 
+    it('follows a call to the file it reaches: through a link, after a cd, through a variable', async () => {
+      await mapLimit(PLACE_CALLS, GATE_CONCURRENCY, async ({ call, reaches }) => {
+        // From the folder the payload names, and from the gate's own where it names none.
+        for (const opts of [{ extra: { cwd: LINKED } }, { cwd: linked }]) {
+          const what = `${JSON.stringify(call)} ${opts.cwd ? 'in the gate\'s folder' : 'in the payload\'s'}`
+          const r = await runGate(g, call, { tool: call.path ? 'Write' : 'Bash', ...opts })
+          assertCleanExit(g, r, what)
+          expect(wasBlocked(g, r), `${g.name}: ${what}: ${(r.stdout + r.stderr).slice(0, 300)}`).toBe(reaches)
+        }
+      })
+    }, FAN_OUT_TIMEOUT)
+
+    it('follows a terminal that stays open between calls, and no other', async () => {
+      const keeps = ['openhands', 'hermes', 'githubCopilot'].includes(g.name)
+      const run = async (session: string, command: string) => {
+        const r = await runGate(g, { command }, { extra: { cwd: LINKED, session_id: `terminal-${session}` } })
+        assertCleanExit(g, r, command)
+        return wasBlocked(g, r)
+      }
+      // What the last of these commands meets: a refused one never ran, so its cd is not followed.
+      const cases: ReadonlyArray<[string, string[], boolean]> = [
+        ['cd', ['cd .claude && ls', 'git status', 'rm settings.json'], keeps],
+        ['variable', ['D=.claude', 'rm "$D/settings.json"'], keeps],
+        ['back', ['cd .claude', 'cd ..', 'rm settings.json'], false],
+        ['refused', ['cd .claude', 'cat settings.json; cd ../src', 'cat settings.json'], keeps],
+      ]
+      for (const [session, commands, refused] of cases) {
+        let last = false
+        for (const command of commands) last = await run(session, command)
+        expect(last, `${g.name}: ${commands.join(' | ')}`).toBe(refused)
+      }
+      expect(await run('another', 'rm settings.json'), `${g.name}: another session`).toBe(false)
+      await run('secret', 'export API_KEY=not-for-the-disk && cd src')
+      const state = join(roots.get(g.name)!, '.intutic/hooks/state/outcomes')
+      const kept = existsSync(state) ? readdirSync(state).filter((f) => f.endsWith('.terminal.json')).map((f) => readFileSync(join(state, f), 'utf8')) : []
+      expect(kept.length > 0).toBe(keeps)
+      expect(kept.join()).not.toContain('not-for-the-disk')
+    }, FAN_OUT_TIMEOUT)
+
+    it('refuses a command nested too deeply to follow as COMMAND_TOO_LARGE', async () => {
+      const r = await runGate(g, { command: 'echo ' + '$('.repeat(60) + 'ls' + ')'.repeat(60) })
+      assertCleanExit(g, r, 'a command nested 60 deep')
+      expect(wasBlocked(g, r)).toBe(true)
+      expect(r.stdout + r.stderr).toMatch(/COMMAND_TOO_LARGE.*nested too deeply/)
+    })
+
     it('reads an argument key in any letter case, every spelling of it', async () => {
       // A tool that reads keys whatever their case (Go's encoding/json) writes
       // FILE_PATH as file_path and runs Command as command.
@@ -1375,6 +1454,28 @@ for (const g of GATES) {
       const r = await runProcess('bash', ['-c', script])
       expect(r.stderr, g.name).toMatch(/temp file/)
       expect(r.stdout.trim().split('\n'), `${g.name}: ${r.stderr.slice(0, 300)}`).toEqual(['hit=1 clear=', 'phrase=1'])
+    })
+
+    if (g.runner === 'bash') it('reads a call and the places it reaches with one grep for a rule, each line on its own', async () => {
+      // A process is slow to start on Windows: one for each text took these calls to the gate's deadline there.
+      const text = readFileSync(join(roots.get(g.name)!, g.artifact), 'utf8')
+      const hit = async (command: string, target: string, commandPlaces: string, targetPlaces: string, rule = 'path.x', source = 'one two') => {
+        const r = await runProcess('bash', ['-c', [
+          'set -o posix', // as with POSIXLY_CORRECT set, where bash quotes a few things differently
+          text.match(/^intutic_name_hit\(\) \{\n[\s\S]*?\n\}$/m)![0],
+          'intutic_unscreened() { return 0; }',
+          'grep() { echo grep >&2; command grep "$@"; }',
+          `INTUTIC_NCOMMAND=$'${command}' INTUTIC_NTARGET=$'${target}' INTUTIC_COMMAND_PLACES=$'${commandPlaces}' INTUTIC_TARGET_PLACES=$'${targetPlaces}'`,
+          `intutic_name_hit $'${rule}\\tblock\\ti\\tany\\tr\\t${source}'`,
+          'echo "$_intutic_hit"',
+        ].join('\n')])
+        return `${r.stdout.trim()} in ${r.stderr.trim().split('\n').length}`
+      }
+      expect(await hit(' a ', ' b ', ' c ', ' c \\n one TWO '), g.name).toBe('1 in 1')
+      expect(await hit(' a ', ' one two ', '', ''), g.name).toBe('1 in 1')
+      expect(await hit(' a ', ' b ', ' one two ', '', 'skill_surface.x'), `${g.name}: a skill rule reads no command's places`).toBe('0 in 1')
+      expect(await hit(' one', 'two ', '', '', 'path.x', 'one ?two'), `${g.name} joined two texts`).toBe('0 in 1')
+      expect(await hit(' a ', ' b ', ' c ', '', 'path.x', '^ b $'), `${g.name}: a rule for a whole text`).toBe('1 in 1')
     })
 
     if (g.runner === 'bash') it('runs no module from its working directory or PYTHONPATH', async () => {
@@ -1759,7 +1860,7 @@ for (const g of GATES) {
     if (g.runner === 'bash') it('refuses every call, saying so, when its Python library fails to load', async () => {
       const artifact = join(roots.get(g.name)!, g.artifact)
       const text = readFileSync(artifact, 'utf8')
-      expect(text, `${g.name} embeds no Python library`).toContain('INTUTIC_PY_LIB_END')
+      expect(text, `${g.name} embeds no Python library`).toContain('export INTUTIC_PY_LIB=')
       const where = writeRulesFixture(join(home, `where-lib-${g.name}.rules`), [{
         id: 'sop.marked_calls', source: ' (Bash) ', subject: 'tool', severity: 'block',
         reason: 'Blocked by SOP marked_calls', rationale: '', matches: [], notMatches: [],
@@ -2650,7 +2751,7 @@ describe('Open WebUI prompt filter', () => {
   /** Drives `Filter().inlet()` with one user turn. Returns true if it refused. */
   async function ask(text: string, snapshot?: string): Promise<{ refused: boolean; stderr: string }> {
     const driver = join(roots.get(gate.name)!, 'drv.py')
-    writeFileSync(
+    writeDriver(
       driver,
       [
         'import sys, importlib.util',
@@ -2809,9 +2910,10 @@ describe('n8n workflow gate', () => {
     workflow: unknown,
     snapshot?: string,
     env: NodeJS.ProcessEnv = {},
+    cwd?: string,
   ): Promise<{ refused: boolean; stderr: string }> {
     const driver = join(roots.get(gate.name)!, 'wf-drv.cjs')
-    writeFileSync(
+    writeDriver(
       driver,
       [
         'const hook = require(process.argv[2]);',
@@ -2835,6 +2937,7 @@ describe('n8n workflow gate', () => {
         INTUTIC_SNAPSHOT_RULES: snapshot ?? join(home, 'no-such.rules'),
         ...env,
       },
+      cwd,
       timeoutMs: 20_000,
     })
     // 4 is the driver saying the module shape is wrong; surface that loudly
@@ -2850,6 +2953,16 @@ describe('n8n workflow gate', () => {
     typeVersion: 1,
     parameters: { command },
   })
+
+  it('follows a node to the file it reaches: through a link, after a cd, through a variable', async () => {
+    await mapLimit(PLACE_CALLS.filter((c) => !c.call.workdir), GATE_CONCURRENCY, async ({ call, reaches }) => {
+      const node = call.path
+        ? { name: 'Write', type: 'n8n-nodes-base.readWriteFile', typeVersion: 1, parameters: { operation: 'write', fileName: call.path } }
+        : commandNode(call.command!)
+      const r = await runWorkflow(wf([node]), undefined, {}, linked)
+      expect(r.refused, `${JSON.stringify(call)}: ${r.stderr}`).toBe(reaches)
+    })
+  }, 60_000)
 
   it('allows a clean workflow', async () => {
     const r = await runWorkflow(
@@ -3148,9 +3261,10 @@ describe('OpenCode plugin gate', () => {
     args: unknown,
     snapshot?: string,
     env: NodeJS.ProcessEnv = {},
+    cwd?: string,
   ): Promise<{ refused: boolean; stderr: string }> {
     const driver = join(roots.get(gate.name)!, 'plugin-drv.mjs')
-    writeFileSync(
+    writeDriver(
       driver,
       [
         "import { pathToFileURL } from 'node:url';",
@@ -3184,6 +3298,7 @@ describe('OpenCode plugin gate', () => {
         INTUTIC_SNAPSHOT_RULES: snapshot ?? join(home, 'no-such.rules'),
         ...env,
       },
+      cwd,
       timeoutMs: 20_000,
     })
     expect(res.status, `driver could not load the plugin: ${res.stderr}`).not.toBe(4)
@@ -3212,6 +3327,13 @@ describe('OpenCode plugin gate', () => {
           expect(asWrite.refused, `write to ${p} was allowed`).toBe(true)
         }
       }, 180_000)
+
+      it('follows a call to the file it reaches: through a link, after a cd, through a variable', async () => {
+        await mapLimit(PLACE_CALLS, GATE_CONCURRENCY, async ({ call, reaches }) => {
+          const r = await runPlugin(shape, call.path ? 'write' : 'bash', call, undefined, {}, linked)
+          expect(r.refused, `${JSON.stringify(call)}: ${r.stderr}`).toBe(reaches)
+        })
+      }, 60_000)
 
       it('reads an argument key in any letter case', async () => {
         const p = UNIVERSAL_PROTECTED_PATHS[0]!
@@ -3428,11 +3550,11 @@ describe('Pi and OpenClaw plugin gates', () => {
     g: GateEntry,
     tool: string,
     args: unknown,
-    opts: { snapshot?: string; derivedPaths?: string[]; env?: NodeJS.ProcessEnv } = {},
+    opts: { snapshot?: string; derivedPaths?: string[]; env?: NodeJS.ProcessEnv; cwd?: string } = {},
   ): Promise<{ refused: boolean; stderr: string; timeoutMs?: number; asked?: Record<string, unknown> }> {
     const root = roots.get(g.name)!
     const driver = join(root, 'plugin-block-drv.mjs')
-    writeFileSync(
+    writeDriver(
       driver,
       [
         "import { pathToFileURL } from 'node:url';",
@@ -3472,6 +3594,7 @@ describe('Pi and OpenClaw plugin gates', () => {
         // On stdin: an argument list over the size limit is too large for argv.
         input: JSON.stringify({ args, derivedPaths: opts.derivedPaths ?? [] }),
         env: { ...process.env, HOME: root, USERPROFILE: root, INTUTIC_SNAPSHOT_RULES: opts.snapshot ?? join(home, 'no-such.rules'), ...opts.env },
+        cwd: opts.cwd,
         timeoutMs: 20_000,
       },
     )
@@ -3505,6 +3628,13 @@ describe('Pi and OpenClaw plugin gates', () => {
         const w = await runPluginGate(g, 'write', { path: 'src/index.ts', content: 'export {}' })
         expect(w.refused, `refused an ordinary write:\n${w.stderr}`).toBe(false)
       })
+
+      it('follows a call to the file it reaches: through a link, after a cd, through a variable', async () => {
+        await mapLimit(PLACE_CALLS, GATE_CONCURRENCY, async ({ call, reaches }) => {
+          const r = await runPluginGate(g, call.path ? 'write' : shell, call, { cwd: linked })
+          expect(r.refused, `${JSON.stringify(call)}: ${r.stderr}`).toBe(reaches)
+        })
+      }, 60_000)
 
       it('reads an argument key in any letter case', async () => {
         const p = UNIVERSAL_PROTECTED_PATHS[0]!
@@ -3704,6 +3834,14 @@ describe("the bash gates' embedded Python library", () => {
     // will not start a process with one over 128 KiB (MAX_ARG_STRLEN): past
     // that, every bash gate would refuse every call. 120,000 bytes leaves room.
     expect(Buffer.byteLength(`INTUTIC_PY_LIB=${GATE_PY_LIB}`)).toBeLessThan(120_000)
+    expect(Buffer.byteLength(`INTUTIC_PY_PLACES=${PLACES_PY_LIB}`)).toBeLessThan(120_000)
+  })
+
+  it('leaves the extractor short enough for a Windows command line', () => {
+    // 32,767 characters, all arguments and paths of the command included.
+    const script = SHELL_EXTRACT.split("python3 -I -S -c '\n")[1]!.split("\n' \"$_intutic_pwd\"")[0]!
+    expect(script.length).toBeGreaterThan(1000)
+    expect(script.length).toBeLessThan(24_000)
   })
 })
 

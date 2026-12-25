@@ -24,7 +24,7 @@
  * `FakeGate`-style stubs, per wrapTools.test.ts's pattern.
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -1029,6 +1029,28 @@ describe('intuticSandboxBootstrap: generated hook script and argument keys in an
       expect(run('Bash', { Command: 'rm -rf /' })).toBe(2)
       expect(run('Bash', { [`${String.fromCharCode(0x17f)}cript`]: 'rm -rf /' })).toBe(2)
       expect(run('Bash', { Command: 'ls' })).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('matches a rule on skill folders against the file a path names on disk', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'intutic-sandbox-gate-disk-'))
+    try {
+      writeFileSync(
+        join(dir, 'policy-snapshot.rules'),
+        rulesText([['skill_surface.agents_skills.tier', 'block', '-', 'target', 'Skill folder', '\\.agents[/\\\\]skills[/\\\\]'].join('\t')]),
+        'utf-8',
+      )
+      const scriptPath = join(dir, 'claude-code-check.js')
+      writeFileSync(scriptPath, await sandboxGateScript(), 'utf-8')
+      mkdirSync(join(dir, '.agents/skills'), { recursive: true })
+      symlinkSync(join(dir, '.agents'), join(dir, 'l'), 'junction')
+      const run = (file: string) =>
+        spawnSync(process.execPath, [scriptPath], { input: JSON.stringify({ tool_name: 'Write', tool_input: { file_path: `${dir}/${file}` } }), encoding: 'utf-8' }).status
+      expect(run('l/skills/x/SKILL.md')).toBe(2)
+      expect(run('.agents/y/../skills/x/SKILL.md')).toBe(2)
+      expect(run('l/rules.md')).toBe(0)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
