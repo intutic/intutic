@@ -57,7 +57,7 @@ export interface FixturePattern {
 }
 
 /** Same as `PATH_SEP` in protectedPaths.ts. */
-const PATH_SEP = '(/|\\\\)+'
+const PATH_SEP = '(\\.?(/|\\\\))+'
 
 /** Escapes a literal string for use inside a portable ERE — mirrors
  *  `ereLiteral` in protectedPaths.ts. */
@@ -81,6 +81,16 @@ const DISK_FOLDS: Readonly<Record<string, string>> = {
 /** Same as `diskName` in protectedPaths.ts. */
 function diskName(name: string): string {
   return ereLiteral(name).replace(/ff[il]|ff|f[il]|s[st]|[sk]/gi, (c) => DISK_FOLDS[c.toLowerCase()]!)
+}
+
+/** Same as `diskPath` in protectedPaths.ts. */
+function diskPath(path: string, end = ''): string {
+  const [first, ...rest] = path.replace(/^\//, '').split('/').map(diskName)
+  const parts = [(path.startsWith('/') ? '(/|\\\\)' : '') + first, ...rest]
+  const intoFolder = '\\.?(/|\\\\).*'
+  return parts
+    .map((_, i) => parts.slice(0, i).map((part) => part + intoFolder).join('') + (i ? `(/|\\\\)\\.\\.${PATH_SEP}` : '') + parts.slice(i).join(PATH_SEP) + end)
+    .join('|')
 }
 
 /** Same as `INTUTIC_CLI` in protectedPaths.ts. */
@@ -197,8 +207,9 @@ export const GOVERNANCE_BYPASS_PATTERNS: readonly FixturePattern[] = [
 export const SKILL_SURFACE_PATTERNS: readonly FixturePattern[] = [
   {
     id: 'skill_surface.agents_skills_write',
-    source: `${diskName('.agents')}${PATH_SEP}${diskName('skills')}${PATH_SEP}`,
+    source: diskPath('.agents/skills', PATH_SEP),
     ignoreCase: true,
+    sequence: true,
     subject: 'target',
     severity: 'warn',
     reason:
@@ -210,6 +221,8 @@ export const SKILL_SURFACE_PATTERNS: readonly FixturePattern[] = [
       ' /Users/dev/project/.agents/skills/bar/SKILL.md ',
       ' C:\\dev\\project\\.agents\\skills\\bar\\SKILL.md ',
       ' .Agents/Skills/my-skill/SKILL.md ',
+      ' /w/.agents/./skills/my-skill/SKILL.md ',
+      ' /w/.agents/x/../skills/my-skill/SKILL.md ',
     ],
     notMatches: [
       ' .agents/rules.md ',
@@ -220,8 +233,9 @@ export const SKILL_SURFACE_PATTERNS: readonly FixturePattern[] = [
   },
   {
     id: 'skill_surface.claude_skills_write',
-    source: `${diskName('.claude')}${PATH_SEP}${diskName('skills')}${PATH_SEP}`,
+    source: diskPath('.claude/skills', PATH_SEP),
     ignoreCase: true,
+    sequence: true,
     subject: 'target',
     severity: 'warn',
     reason:
@@ -233,6 +247,8 @@ export const SKILL_SURFACE_PATTERNS: readonly FixturePattern[] = [
       ' /Users/dev/project/.claude/skills/bar/SKILL.md ',
       ' C:\\dev\\project\\.claude\\skills\\bar\\SKILL.md ',
       ' .Claude/Skills/my-skill/SKILL.md ',
+      ' /w/.claude/./skills/my-skill/SKILL.md ',
+      ' /w/.claude/x/../skills/my-skill/SKILL.md ',
     ],
     notMatches: [
       ' .claude/settings.json ',
@@ -462,12 +478,14 @@ export const UNIVERSAL_PROTECTED_PATHS: readonly string[] = [
 export function protectedPathShellPatterns(): readonly FixturePattern[] {
   return UNIVERSAL_PROTECTED_PATHS.map((p) => ({
     id: `path.${p.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '')}`,
-    source: p.split('/').map(diskName).join(PATH_SEP),
+    source: diskPath(p),
     ignoreCase: true,
+    sequence: true,
     severity: 'block' as const,
     reason: `Shell command references the governance-protected path ${p}`,
-    matches: [` rm -rf ${p} `, ` printf x > ${p} `, ` mv ${p} /tmp/x `, ` del ${p.replaceAll('/', '\\')} `, ` rm ${p.replaceAll('/', '//')} `, ` rm ${p.toUpperCase()} `, ` rm ${p.replace(/fi/g, '\ufb01').replace(/st/g, '\ufb06').replace(/s/g, '\u017f').replace(/k/g, '\u212a')} `],
-    notMatches: [' ls -la . ', ' git status ', ' npm run build '],
+    matches: [` rm -rf ${p} `, ` printf x > ${p} `, ` mv ${p} /tmp/x `, ` del ${p.replaceAll('/', '\\')} `, ` rm ${p.replaceAll('/', '//')} `, ` rm ${p.toUpperCase()} `, ` rm ${p.replaceAll('/', '/./')} `, ` del ${p.replaceAll('/', '.\\')} `, ` rm ${p.replaceAll('/', '/x/../')} `, ` rm ${p.replaceAll('/', '/x/./y/..//../')} `, ` rm ${p.replace(/fi/g, '\ufb01').replace(/st/g, '\ufb06').replace(/s/g, '\u017f').replace(/k/g, '\u212a')} `],
+    // The last is another file: one folder further up.
+    notMatches: [' ls -la . ', ' git status ', ' npm run build ', ` cat ${p.replace(/\/(?=[^/]*$)/, '/../')} `],
   }))
 }
 

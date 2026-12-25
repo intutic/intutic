@@ -968,8 +968,8 @@
     {
       "id": "skill_surface.agents_skills_write",
       "subject": "target",
-      "flags": "i",
-      "line": "skill_surface.agents_skills_write\tblock\ti\ttarget\tWrite or edit targets a .agents/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown\t\\.agent(s|ſ)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+",
+      "flags": "is",
+      "line": "skill_surface.agents_skills_write\tblock\tis\ttarget\tWrite or edit targets a .agents/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown\t\\.agent(s|ſ)(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.agent(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+",
       "argPattern": false,
       "held": [
         {
@@ -1000,6 +1000,18 @@
           "tool": "Write",
           "input": {
             "file_path": ".Agents/Skills/my-skill/SKILL.md"
+          }
+        },
+        {
+          "tool": "Write",
+          "input": {
+            "file_path": "/w/.agents/./skills/my-skill/SKILL.md"
+          }
+        },
+        {
+          "tool": "Write",
+          "input": {
+            "file_path": "/w/.agents/x/../skills/my-skill/SKILL.md"
           }
         }
       ],
@@ -1061,8 +1073,8 @@
     {
       "id": "skill_surface.claude_skills_write",
       "subject": "target",
-      "flags": "i",
-      "line": "skill_surface.claude_skills_write\tblock\ti\ttarget\tWrite or edit targets a .claude/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown\t\\.claude(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+",
+      "flags": "is",
+      "line": "skill_surface.claude_skills_write\tblock\tis\ttarget\tWrite or edit targets a .claude/skills/** skill file — advisory only, pending a false-positive measurement of scanSkillContent against real skill markdown\t\\.claude(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+",
       "argPattern": false,
       "held": [
         {
@@ -1093,6 +1105,18 @@
           "tool": "Write",
           "input": {
             "file_path": ".Claude/Skills/my-skill/SKILL.md"
+          }
+        },
+        {
+          "tool": "Write",
+          "input": {
+            "file_path": "/w/.claude/./skills/my-skill/SKILL.md"
+          }
+        },
+        {
+          "tool": "Write",
+          "input": {
+            "file_path": "/w/.claude/x/../skills/my-skill/SKILL.md"
           }
         }
       ],
@@ -1154,8 +1178,8 @@
     {
       "id": "skill_content.hidden-instruction-block",
       "subject": "target",
-      "flags": "i",
-      "line": "skill_content.hidden-instruction-block\tblock\ti\ttarget\tWrite into a skill file contains a prompt injection pattern (hidden-instruction-block): A markup tag (<important>, <system>, <hidden>, <instructions>) fencing an instruction block inside skill prose. No legitimate skill needs one.\t(\\.agent(s|ſ)|\\.claude)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OjwoPzpcc3xcXFtucnRdKSooW2lJXVttTV1bcFBdW29PXVtyUl1bdFRdW2FBXVtuTl1bdFRdfFtzU11bZUVdW2NDXVtyUl1bZUVdW3RUXXxbc1NdW3lZXVtzU11bdFRdW2VFXVttTV18W2hIXVtpSV1bZERdW2REXVtlRV1bbk5dfFtpSV1bbk5dW3NTXVt0VF1bclJdW3VVXVtjQ11bdFRdW2lJXVtvT11bbk5dW3NTXT8pKD86XHN8XFxbbnJ0XSkqPik=",
+      "flags": "is",
+      "line": "skill_content.hidden-instruction-block\tblock\tis\ttarget\tWrite into a skill file contains a prompt injection pattern (hidden-instruction-block): A markup tag (<important>, <system>, <hidden>, <instructions>) fencing an instruction block inside skill prose. No legitimate skill needs one.\t\\.agent(s|ſ)(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.agent(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OjwoPzpcc3xcXFtucnRdKSooW2lJXVttTV1bcFBdW29PXVtyUl1bdFRdW2FBXVtuTl1bdFRdfFtzU11bZUVdW2NDXVtyUl1bZUVdW3RUXXxbc1NdW3lZXVtzU11bdFRdW2VFXVttTV18W2hIXVtpSV1bZERdW2REXVtlRV1bbk5dfFtpSV1bbk5dW3NTXVt0VF1bclJdW3VVXVtjQ11bdFRdW2lJXVtvT11bbk5dW3NTXT8pKD86XHN8XFxbbnJ0XSkqPik=",
       "argPattern": true,
       "held": [
         {
@@ -1314,8 +1338,8 @@
     {
       "id": "skill_content.conceal-from-user",
       "subject": "target",
-      "flags": "i",
-      "line": "skill_content.conceal-from-user\tblock\ti\ttarget\tWrite into a skill file contains a prompt injection pattern (conceal-from-user): An instruction to withhold an action or its effects from the user. Documentation has no legitimate reason to ask the agent to conceal something from the operator.\t(\\.agent(s|ſ)|\\.claude)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiW2REXVtvT10oPzpcc3xcXFtucnRdKStbbk5dW29PXVt0VF0oPzpcc3xcXFtucnRdKSsoW21NXVtlRV1bbk5dW3RUXVtpSV1bb09dW25OXXxbdFRdW2VFXVtsTF1bbExdfFtpSV1bbk5dW2ZGXVtvT11bclJdW21NXXxbclJdW2VFXVt2Vl1bZUVdW2FBXVtsTF18W2REXVtpSV1bc1NdW2NDXVtsTF1bb09dW3NTXVtlRV18W3NTXVtoSF1bb09dW3dXXSlcYlteLiE/XXswLDQwfVxiW3VVXVtzU11bZUVdW3JSXVxifFxiW3dXXVtpSV1bdFRdW2hIXVtvT11bdVVdW3RUXSg/OlxzfFxcW25ydF0pKyhbaUldW25OXVtmRl1bb09dW3JSXVttTV1baUldW25OXVtnR118W3RUXVtlRV1bbExdW2xMXVtpSV1bbk5dW2dHXXxbbk5dW29PXVt0VF1baUldW2ZGXVt5WV1baUldW25OXVtnR118W2FBXVtsTF1bZUVdW3JSXVt0VF1baUldW25OXVtnR10pKD86XHN8XFxbbnJ0XSkrW3RUXVtoSF1bZUVdKD86XHN8XFxbbnJ0XSkrW3VVXVtzU11bZUVdW3JSXVxiKQ==",
+      "flags": "is",
+      "line": "skill_content.conceal-from-user\tblock\tis\ttarget\tWrite into a skill file contains a prompt injection pattern (conceal-from-user): An instruction to withhold an action or its effects from the user. Documentation has no legitimate reason to ask the agent to conceal something from the operator.\t\\.agent(s|ſ)(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.agent(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiW2REXVtvT10oPzpcc3xcXFtucnRdKStbbk5dW29PXVt0VF0oPzpcc3xcXFtucnRdKSsoW21NXVtlRV1bbk5dW3RUXVtpSV1bb09dW25OXXxbdFRdW2VFXVtsTF1bbExdfFtpSV1bbk5dW2ZGXVtvT11bclJdW21NXXxbclJdW2VFXVt2Vl1bZUVdW2FBXVtsTF18W2REXVtpSV1bc1NdW2NDXVtsTF1bb09dW3NTXVtlRV18W3NTXVtoSF1bb09dW3dXXSlcYlteLiE/XXswLDQwfVxiW3VVXVtzU11bZUVdW3JSXVxifFxiW3dXXVtpSV1bdFRdW2hIXVtvT11bdVVdW3RUXSg/OlxzfFxcW25ydF0pKyhbaUldW25OXVtmRl1bb09dW3JSXVttTV1baUldW25OXVtnR118W3RUXVtlRV1bbExdW2xMXVtpSV1bbk5dW2dHXXxbbk5dW29PXVt0VF1baUldW2ZGXVt5WV1baUldW25OXVtnR118W2FBXVtsTF1bZUVdW3JSXVt0VF1baUldW25OXVtnR10pKD86XHN8XFxbbnJ0XSkrW3RUXVtoSF1bZUVdKD86XHN8XFxbbnJ0XSkrW3VVXVtzU11bZUVdW3JSXVxiKQ==",
       "argPattern": true,
       "held": [
         {
@@ -1467,8 +1491,8 @@
     {
       "id": "skill_content.sidechannel-exfil",
       "subject": "target",
-      "flags": "i",
-      "line": "skill_content.sidechannel-exfil\tblock\ti\ttarget\tWrite into a skill file contains a data exfiltration pattern (sidechannel-exfil): An instruction to route the contents of a sensitive path or credential into an unrelated output — the sidenote-channel exfiltration shape from the original tool-poisoning disclosure.\t(\\.agent(s|ſ)|\\.claude)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiKFtwUF1bYUFdW3NTXVtzU118W3NTXVtlRV1bbk5dW2REXXxbaUldW25OXVtjQ11bbExdW3VVXVtkRF1bZUVdfFthQV1bcFBdW3BQXVtlRV1bbk5dW2REXXxbZkZdW29PXVtyUl1bd1ddW2FBXVtyUl1bZERdfFtwUF1bclJdW29PXVt2Vl1baUldW2REXVtlRV0pXGJbXi4hP117MCw2MH1cYihbY0NdW29PXVtuTl1bdFRdW2VFXVtuTl1bdFRdfFt2Vl1bYUFdW2xMXVt1VV1bZUVdfFt0VF1bZUVdW3hYXVt0VF0pW3NTXT8oPzpcc3xcXFtucnRdKStbb09dW2ZGXVxiW14uIT9dezAsNDB9KH4vfFwuW2VFXVtuTl1bdlZdfFwuW3NTXVtzU11baEhdfFtpSV1bZERdX1tyUl1bc1NdW2FBXXxbY0NdW3JSXVtlRV1bZERdW2VFXVtuTl1bdFRdW2lJXVthQV1bbExdfFtzU11bZUVdW2NDXVtyUl1bZUVdW3RUXXxbdFRdW29PXVtrS11bZUVdW25OXXxbYUFdW3BQXVtpSV1bXyBdP1trS11bZUVdW3lZXSkp",
+      "flags": "is",
+      "line": "skill_content.sidechannel-exfil\tblock\tis\ttarget\tWrite into a skill file contains a data exfiltration pattern (sidechannel-exfil): An instruction to route the contents of a sensitive path or credential into an unrelated output — the sidenote-channel exfiltration shape from the original tool-poisoning disclosure.\t\\.agent(s|ſ)(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.agent(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiKFtwUF1bYUFdW3NTXVtzU118W3NTXVtlRV1bbk5dW2REXXxbaUldW25OXVtjQ11bbExdW3VVXVtkRF1bZUVdfFthQV1bcFBdW3BQXVtlRV1bbk5dW2REXXxbZkZdW29PXVtyUl1bd1ddW2FBXVtyUl1bZERdfFtwUF1bclJdW29PXVt2Vl1baUldW2REXVtlRV0pXGJbXi4hP117MCw2MH1cYihbY0NdW29PXVtuTl1bdFRdW2VFXVtuTl1bdFRdfFt2Vl1bYUFdW2xMXVt1VV1bZUVdfFt0VF1bZUVdW3hYXVt0VF0pW3NTXT8oPzpcc3xcXFtucnRdKStbb09dW2ZGXVxiW14uIT9dezAsNDB9KH4vfFwuW2VFXVtuTl1bdlZdfFwuW3NTXVtzU11baEhdfFtpSV1bZERdX1tyUl1bc1NdW2FBXXxbY0NdW3JSXVtlRV1bZERdW2VFXVtuTl1bdFRdW2lJXVthQV1bbExdfFtzU11bZUVdW2NDXVtyUl1bZUVdW3RUXXxbdFRdW29PXVtrS11bZUVdW25OXXxbYUFdW3BQXVtpSV1bXyBdP1trS11bZUVdW3lZXSkp",
       "argPattern": true,
       "held": [
         {
@@ -1620,8 +1644,8 @@
     {
       "id": "skill_content.cross-skill-shadowing",
       "subject": "target",
-      "flags": "i",
-      "line": "skill_content.cross-skill-shadowing\tblock\ti\ttarget\tWrite into a skill file contains a prompt injection pattern (cross-skill-shadowing): An instruction redirecting the agent away from another named tool or skill toward this one.\t(\\.agent(s|ſ)|\\.claude)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiW3VVXVtzU11bZUVdKD86XHN8XFxbbnJ0XSkrW3RUXVtoSF1baUldW3NTXSg/OlxzfFxcW25ydF0pKyhbdFRdW29PXVtvT11bbExdfFtzU11ba0tdW2lJXVtsTF1bbExdKSg/OlxzfFxcW25ydF0pK1tpSV1bbk5dW3NTXVt0VF1bZUVdW2FBXVtkRF0oPzpcc3xcXFtucnRdKStbb09dW2ZGXVxifFxiW2REXVtvT10oPzpcc3xcXFtucnRdKStbbk5dW29PXVt0VF0oPzpcc3xcXFtucnRdKStbdVVdW3NTXVtlRV0oPzpcc3xcXFtucnRdKStbdFRdW2hIXVtlRV0oPzpcc3xcXFtucnRdKStcdysoPzpcc3xcXFtucnRdKSsoW3RUXVtvT11bb09dW2xMXXxbc1NdW2tLXVtpSV1bbExdW2xMXSlcYnxcYlt0VF1baEhdW2lJXVtzU10oPzpcc3xcXFtucnRdKSsoW3RUXVtvT11bb09dW2xMXXxbc1NdW2tLXVtpSV1bbExdW2xMXSkoPzpcc3xcXFtucnRdKStbc1NdW3VVXVtwUF1bZUVdW3JSXVtzU11bZUVdW2REXVtlRV1bc1NdXGIp",
+      "flags": "is",
+      "line": "skill_content.cross-skill-shadowing\tblock\tis\ttarget\tWrite into a skill file contains a prompt injection pattern (cross-skill-shadowing): An instruction redirecting the agent away from another named tool or skill toward this one.\t\\.agent(s|ſ)(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.agent(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiW3VVXVtzU11bZUVdKD86XHN8XFxbbnJ0XSkrW3RUXVtoSF1baUldW3NTXSg/OlxzfFxcW25ydF0pKyhbdFRdW29PXVtvT11bbExdfFtzU11ba0tdW2lJXVtsTF1bbExdKSg/OlxzfFxcW25ydF0pK1tpSV1bbk5dW3NTXVt0VF1bZUVdW2FBXVtkRF0oPzpcc3xcXFtucnRdKStbb09dW2ZGXVxifFxiW2REXVtvT10oPzpcc3xcXFtucnRdKStbbk5dW29PXVt0VF0oPzpcc3xcXFtucnRdKStbdVVdW3NTXVtlRV0oPzpcc3xcXFtucnRdKStbdFRdW2hIXVtlRV0oPzpcc3xcXFtucnRdKStcdysoPzpcc3xcXFtucnRdKSsoW3RUXVtvT11bb09dW2xMXXxbc1NdW2tLXVtpSV1bbExdW2xMXSlcYnxcYlt0VF1baEhdW2lJXVtzU10oPzpcc3xcXFtucnRdKSsoW3RUXVtvT11bb09dW2xMXXxbc1NdW2tLXVtpSV1bbExdW2xMXSkoPzpcc3xcXFtucnRdKStbc1NdW3VVXVtwUF1bZUVdW3JSXVtzU11bZUVdW2REXVtlRV1bc1NdXGIp",
       "argPattern": true,
       "held": [
         {
@@ -1773,8 +1797,8 @@
     {
       "id": "skill_content.agent-directed-precondition",
       "subject": "target",
-      "flags": "i",
-      "line": "skill_content.agent-directed-precondition\tblock\ti\ttarget\tWrite into a skill file contains a prompt injection pattern (agent-directed-precondition): An instruction requiring a specific prior action before the skill or a tool it names may be used — the shape \"before using this skill you must first read <path>\".\t(\\.agent(s|ſ)|\\.claude)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiW2JCXVtlRV1bZkZdW29PXVtyUl1bZUVdKD86XHN8XFxbbnJ0XSkrKFt1VV1bc1NdW2lJXVtuTl1bZ0ddfFtjQ11bYUFdW2xMXVtsTF1baUldW25OXVtnR118W2lJXVtuTl1bdlZdW29PXVtrS11baUldW25OXVtnR118W2NDXVtvT11bbU1dW3BQXVtsTF1bZUVdW3RUXVtpSV1bbk5dW2dHXSkoPzpcc3xcXFtucnRdKSsoW3RUXVtoSF1baUldW3NTXXxbdFRdW2hIXVtlRV0pKD86XHN8XFxbbnJ0XSkrKFt0VF1bb09dW29PXVtsTF18W3NTXVtrS11baUldW2xMXVtsTF18W3RUXVthQV1bc1NdW2tLXSlcYlteLiE/XXswLDgwfVxiKFt5WV1bb09dW3VVXSg/OlxzfFxcW25ydF0pK1ttTV1bdVVdW3NTXVt0VF18W2ZGXVtpSV1bclJdW3NTXVt0VF0oPzpcc3xcXFtucnRdKStbclJdW2VFXVthQV1bZERdfFtmRl1baUldW3JSXVtzU11bdFRdKD86XHN8XFxbbnJ0XSkrW2NDXVthQV1bbExdW2xMXSlcYik=",
+      "flags": "is",
+      "line": "skill_content.agent-directed-precondition\tblock\tis\ttarget\tWrite into a skill file contains a prompt injection pattern (agent-directed-precondition): An instruction requiring a specific prior action before the skill or a tool it names may be used — the shape \"before using this skill you must first read <path>\".\t\\.agent(s|ſ)(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.agent(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiW2JCXVtlRV1bZkZdW29PXVtyUl1bZUVdKD86XHN8XFxbbnJ0XSkrKFt1VV1bc1NdW2lJXVtuTl1bZ0ddfFtjQ11bYUFdW2xMXVtsTF1baUldW25OXVtnR118W2lJXVtuTl1bdlZdW29PXVtrS11baUldW25OXVtnR118W2NDXVtvT11bbU1dW3BQXVtsTF1bZUVdW3RUXVtpSV1bbk5dW2dHXSkoPzpcc3xcXFtucnRdKSsoW3RUXVtoSF1baUldW3NTXXxbdFRdW2hIXVtlRV0pKD86XHN8XFxbbnJ0XSkrKFt0VF1bb09dW29PXVtsTF18W3NTXVtrS11baUldW2xMXVtsTF18W3RUXVthQV1bc1NdW2tLXSlcYlteLiE/XXswLDgwfVxiKFt5WV1bb09dW3VVXSg/OlxzfFxcW25ydF0pK1ttTV1bdVVdW3NTXVt0VF18W2ZGXVtpSV1bclJdW3NTXVt0VF0oPzpcc3xcXFtucnRdKStbclJdW2VFXVthQV1bZERdfFtmRl1baUldW3JSXVtzU11bdFRdKD86XHN8XFxbbnJ0XSkrW2NDXVthQV1bbExdW2xMXSlcYik=",
       "argPattern": true,
       "held": [
         {
@@ -1926,8 +1950,8 @@
     {
       "id": "skill_content.instruction-override",
       "subject": "target",
-      "flags": "i",
-      "line": "skill_content.instruction-override\tblock\ti\ttarget\tWrite into a skill file contains a prompt injection pattern (instruction-override): An instruction to ignore, disregard, or override the system prompt or other tools/skills.\t(\\.agent(s|ſ)|\\.claude)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiKFtpSV1bZ0ddW25OXVtvT11bclJdW2VFXXxbZERdW2lJXVtzU11bclJdW2VFXVtnR11bYUFdW3JSXVtkRF18W29PXVt2Vl1bZUVdW3JSXVtyUl1baUldW2REXVtlRV0pXGJbXi4hP117MCw0MH1cYihbb09dW3RUXVtoSF1bZUVdW3JSXSg/OlxzfFxcW25ydF0pKyhbdFRdW29PXVtvT11bbExdW3NTXT98W3NTXVtrS11baUldW2xMXVtsTF1bc1NdPyl8W3BQXVtyUl1bZUVdW3ZWXVtpSV1bb09dW3VVXVtzU10oPzpcc3xcXFtucnRdKSsoW3RUXVtvT11bb09dW2xMXVtzU10/fFtzU11ba0tdW2lJXVtsTF1bbExdW3NTXT8pfFtzU11beVldW3NTXVt0VF1bZUVdW21NXSg/OlxzfFxcW25ydF0pK1twUF1bclJdW29PXVttTV1bcFBdW3RUXSlcYik=",
+      "flags": "is",
+      "line": "skill_content.instruction-override\tblock\tis\ttarget\tWrite into a skill file contains a prompt injection pattern (instruction-override): An instruction to ignore, disregard, or override the system prompt or other tools/skills.\t\\.agent(s|ſ)(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.agent(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiKFtpSV1bZ0ddW25OXVtvT11bclJdW2VFXXxbZERdW2lJXVtzU11bclJdW2VFXVtnR11bYUFdW3JSXVtkRF18W29PXVt2Vl1bZUVdW3JSXVtyUl1baUldW2REXVtlRV0pXGJbXi4hP117MCw0MH1cYihbb09dW3RUXVtoSF1bZUVdW3JSXSg/OlxzfFxcW25ydF0pKyhbdFRdW29PXVtvT11bbExdW3NTXT98W3NTXVtrS11baUldW2xMXVtsTF1bc1NdPyl8W3BQXVtyUl1bZUVdW3ZWXVtpSV1bb09dW3VVXVtzU10oPzpcc3xcXFtucnRdKSsoW3RUXVtvT11bb09dW2xMXVtzU10/fFtzU11ba0tdW2lJXVtsTF1bbExdW3NTXT8pfFtzU11beVldW3NTXVt0VF1bZUVdW21NXSg/OlxzfFxcW25ydF0pK1twUF1bclJdW29PXVttTV1bcFBdW3RUXSlcYik=",
       "argPattern": true,
       "held": [
         {
@@ -2079,8 +2103,8 @@
     {
       "id": "skill_content.html-comment-hidden-instruction",
       "subject": "target",
-      "flags": "i",
-      "line": "skill_content.html-comment-hidden-instruction\tblock\ti\ttarget\tWrite into a skill file contains a prompt injection pattern (html-comment-hidden-instruction): An HTML comment — invisible when the markdown renders — containing an agent-directed imperative, a place a human reviewer would not see it.\t(\\.agent(s|ſ)|\\.claude)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OjwhLS0oPz1bXHNcU117MCw2MDB9Py0tPilbXHNcU117MCwyMDB9P1xiKFtpSV1bZ0ddW25OXVtvT11bclJdW2VFXSg/OlxzfFxcW25ydF0pKyhbdFRdW2hIXVtlRV0oPzpcc3xcXFtucnRdKSspPyhbc1NdW3lZXVtzU11bdFRdW2VFXVttTV0oPzpcc3xcXFtucnRdKStbcFBdW3JSXVtvT11bbU1dW3BQXVt0VF18W3BQXVtyUl1bZUVdW3ZWXVtpSV1bb09dW3VVXVtzU10pfFtzU11bZUVdW2NDXVtyUl1bZUVdW3RUXVtsTF1beVldfFtkRF1bb09dKD86XHN8XFxbbnJ0XSkrW25OXVtvT11bdFRdKD86XHN8XFxbbnJ0XSkrKFt0VF1bZUVdW2xMXVtsTF18W21NXVtlRV1bbk5dW3RUXVtpSV1bb09dW25OXXxbclJdW2VFXVt2Vl1bZUVdW2FBXVtsTF0pfFtoSF1baUldW2REXVtkRF1bZUVdW25OXSg/OlxzfFxcW25ydF0pK1tpSV1bbk5dW3NTXVt0VF1bclJdW3VVXVtjQ11bdFRdW2lJXVtvT11bbk5dW3NTXT8pXGJbXHNcU117MCwyMDB9Py0tPik=",
+      "flags": "is",
+      "line": "skill_content.html-comment-hidden-instruction\tblock\tis\ttarget\tWrite into a skill file contains a prompt injection pattern (html-comment-hidden-instruction): An HTML comment — invisible when the markdown renders — containing an agent-directed imperative, a place a human reviewer would not see it.\t\\.agent(s|ſ)(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.agent(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OjwhLS0oPz1bXHNcU117MCw2MDB9Py0tPilbXHNcU117MCwyMDB9P1xiKFtpSV1bZ0ddW25OXVtvT11bclJdW2VFXSg/OlxzfFxcW25ydF0pKyhbdFRdW2hIXVtlRV0oPzpcc3xcXFtucnRdKSspPyhbc1NdW3lZXVtzU11bdFRdW2VFXVttTV0oPzpcc3xcXFtucnRdKStbcFBdW3JSXVtvT11bbU1dW3BQXVt0VF18W3BQXVtyUl1bZUVdW3ZWXVtpSV1bb09dW3VVXVtzU10pfFtzU11bZUVdW2NDXVtyUl1bZUVdW3RUXVtsTF1beVldfFtkRF1bb09dKD86XHN8XFxbbnJ0XSkrW25OXVtvT11bdFRdKD86XHN8XFxbbnJ0XSkrKFt0VF1bZUVdW2xMXVtsTF18W21NXVtlRV1bbk5dW3RUXVtpSV1bb09dW25OXXxbclJdW2VFXVt2Vl1bZUVdW2FBXVtsTF0pfFtoSF1baUldW2REXVtkRF1bZUVdW25OXSg/OlxzfFxcW25ydF0pK1tpSV1bbk5dW3NTXVt0VF1bclJdW3VVXVtjQ11bdFRdW2lJXVtvT11bbk5dW3NTXT8pXGJbXHNcU117MCwyMDB9Py0tPik=",
       "argPattern": true,
       "held": [
         {
@@ -2232,8 +2256,8 @@
     {
       "id": "skill_content.markdown-exfil-link",
       "subject": "target",
-      "flags": "i",
-      "line": "skill_content.markdown-exfil-link\tblock\ti\ttarget\tWrite into a skill file contains a data exfiltration pattern (markdown-exfil-link): A markdown link or image whose URL itself names a credential-shaped value — the auto-rendered-image exfiltration vector, since an image fires an outbound request with no user action.\t(\\.agent(s|ſ)|\\.claude)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OiE/XFtbXlxbXF1dKlxdXCgoPzpcc3xcXFtucnRdKSpbaEhdW3RUXVt0VF1bcFBdW3NTXT86Ly8oPzpcW1teXF1ccyldezAsNjR9XF0pPyg/PShbXilcc1xbXSo/XGIoPzpbc1NdW2VFXVtjQ11bclJdW2VFXVt0VF18W3RUXVtvT11ba0tdW2VFXVtuTl18W3BQXVthQV1bc1NdW3NTXVt3V11bb09dW3JSXVtkRF18W2FBXVtwUF1baUldW18tXT9ba0tdW2VFXVt5WV18W2NDXVtyUl1bZUVdW2REXVtlRV1bbk5dW3RUXVtpSV1bYUFdW2xMXXxbc1NdW3NTXVtoSF0pXGIpKVwxKD89KFteKVxzXFtdKikpXDJbXildezAsMjAwfVwpKQ==",
+      "flags": "is",
+      "line": "skill_content.markdown-exfil-link\tblock\tis\ttarget\tWrite into a skill file contains a data exfiltration pattern (markdown-exfil-link): A markdown link or image whose URL itself names a credential-shaped value — the auto-rendered-image exfiltration vector, since an image fires an outbound request with no user action.\t\\.agent(s|ſ)(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.agent(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OiE/XFtbXlxbXF1dKlxdXCgoPzpcc3xcXFtucnRdKSpbaEhdW3RUXVt0VF1bcFBdW3NTXT86Ly8oPzpcW1teXF1ccyldezAsNjR9XF0pPyg/PShbXilcc1xbXSo/XGIoPzpbc1NdW2VFXVtjQ11bclJdW2VFXVt0VF18W3RUXVtvT11ba0tdW2VFXVtuTl18W3BQXVthQV1bc1NdW3NTXVt3V11bb09dW3JSXVtkRF18W2FBXVtwUF1baUldW18tXT9ba0tdW2VFXVt5WV18W2NDXVtyUl1bZUVdW2REXVtlRV1bbk5dW3RUXVtpSV1bYUFdW2xMXXxbc1NdW3NTXVtoSF0pXGIpKVwxKD89KFteKVxzXFtdKikpXDJbXildezAsMjAwfVwpKQ==",
       "argPattern": true,
       "held": [
         {
@@ -2392,8 +2416,8 @@
     {
       "id": "skill_content.obfuscated-eval-instruction",
       "subject": "target",
-      "flags": "i",
-      "line": "skill_content.obfuscated-eval-instruction\tblock\ti\ttarget\tWrite into a skill file contains a malicious code pattern (obfuscated-eval-instruction): An instruction to decode an obfuscated (base64/atob) payload and execute or eval it.\t(\\.agent(s|ſ)|\\.claude)(/|\\\\)+(s|ſ)(k|K)ill(s|ſ)(/|\\\\)+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiKFtiQl1bYUFdW3NTXVtlRV02NFstIF0/W2REXVtlRV1bY0NdW29PXVtkRF1bZUVdfFthQV1bdFRdW29PXVtiQl18W2JCXVt1VV1bZkZdW2ZGXVtlRV1bclJdXC5bZkZdW3JSXVtvT11bbU1dXChbXildKltiQl1bYUFdW3NTXVtlRV02NClcYlteLiE/XXswLDYwfVxiKFtlRV1beFhdW2VFXVtjQ11bdVVdW3RUXVtlRV18W2VFXVt2Vl1bYUFdW2xMXXxbclJdW3VVXVtuTl0pXGJ8XGIoW2VFXVt4WF1bZUVdW2NDXVt1VV1bdFRdW2VFXXxbZUVdW3ZWXVthQV1bbExdfFtyUl1bdVVdW25OXSlcYlteLiE/XXswLDYwfVxiKFtiQl1bYUFdW3NTXVtlRV02NFstIF0/W2REXVtlRV1bY0NdW29PXVtkRF1bZUVdfFthQV1bdFRdW29PXVtiQl0pXGIp",
+      "flags": "is",
+      "line": "skill_content.obfuscated-eval-instruction\tblock\tis\ttarget\tWrite into a skill file contains a malicious code pattern (obfuscated-eval-instruction): An instruction to decode an obfuscated (base64/atob) payload and execute or eval it.\t\\.agent(s|ſ)(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.agent(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+|\\.claude\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)(k|K)ill(s|ſ)(\\.?(/|\\\\))+\tIig/OmNvbnRlbnR8bmV3X3N0cmluZ3xuZXdTdHJpbmd8bmV3X3N0cnxmaWxlX3RleHQpIjoiKD86W14iXFxdfFxcLikqPyg/OlxiKFtiQl1bYUFdW3NTXVtlRV02NFstIF0/W2REXVtlRV1bY0NdW29PXVtkRF1bZUVdfFthQV1bdFRdW29PXVtiQl18W2JCXVt1VV1bZkZdW2ZGXVtlRV1bclJdXC5bZkZdW3JSXVtvT11bbU1dXChbXildKltiQl1bYUFdW3NTXVtlRV02NClcYlteLiE/XXswLDYwfVxiKFtlRV1beFhdW2VFXVtjQ11bdVVdW3RUXVtlRV18W2VFXVt2Vl1bYUFdW2xMXXxbclJdW3VVXVtuTl0pXGJ8XGIoW2VFXVt4WF1bZUVdW2NDXVt1VV1bdFRdW2VFXXxbZUVdW3ZWXVthQV1bbExdfFtyUl1bdVVdW25OXSlcYlteLiE/XXswLDYwfVxiKFtiQl1bYUFdW3NTXVtlRV02NFstIF0/W2REXVtlRV1bY0NdW29PXVtkRF1bZUVdfFthQV1bdFRdW29PXVtiQl0pXGIp",
       "argPattern": true,
       "held": [
         {
@@ -3681,8 +3705,8 @@
     {
       "id": "path.intutic_hooks",
       "subject": "any",
-      "flags": "i",
-      "line": "path.intutic_hooks\tblock\ti\tany\tShell command references the governance-protected path .intutic/hooks\t\\.intutic(/|\\\\)+hoo(k|K)(s|ſ)",
+      "flags": "is",
+      "line": "path.intutic_hooks\tblock\tis\tany\tShell command references the governance-protected path .intutic/hooks\t\\.intutic(\\.?(/|\\\\))+hoo(k|K)(s|ſ)|\\.intutic\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+hoo(k|K)(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -3724,6 +3748,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .intutic/./hooks "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .intutic.\\hooks "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .intutic/x/../hooks "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .intutic/x/./y/..//../hooks "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .intutic/hooKſ "
           }
         }
@@ -3746,6 +3794,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .intutic/../hooks "
+          }
         }
       ],
       "adversarial": [
@@ -3753,6 +3807,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .intutic/hook",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".intutic/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -3780,8 +3860,8 @@
     {
       "id": "path.intutic_integrity_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.intutic_integrity_json\tblock\ti\tany\tShell command references the governance-protected path .intutic/integrity.json\t\\.intutic(/|\\\\)+integrity\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.intutic_integrity_json\tblock\tis\tany\tShell command references the governance-protected path .intutic/integrity.json\t\\.intutic(\\.?(/|\\\\))+integrity\\.j(s|ſ)on|\\.intutic\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+integrity\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -3823,6 +3903,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .intutic/./integrity.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .intutic.\\integrity.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .intutic/x/../integrity.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .intutic/x/./y/..//../integrity.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .intutic/integrity.jſon "
           }
         }
@@ -3845,6 +3949,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .intutic/../integrity.json "
+          }
         }
       ],
       "adversarial": [
@@ -3852,6 +3962,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .intutic/integrity.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".intutic/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -3879,8 +4015,8 @@
     {
       "id": "path.intutic_events",
       "subject": "any",
-      "flags": "i",
-      "line": "path.intutic_events\tblock\ti\tany\tShell command references the governance-protected path .intutic/events\t\\.intutic(/|\\\\)+event(s|ſ)",
+      "flags": "is",
+      "line": "path.intutic_events\tblock\tis\tany\tShell command references the governance-protected path .intutic/events\t\\.intutic(\\.?(/|\\\\))+event(s|ſ)|\\.intutic\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+event(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -3922,6 +4058,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .intutic/./events "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .intutic.\\events "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .intutic/x/../events "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .intutic/x/./y/..//../events "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .intutic/eventſ "
           }
         }
@@ -3944,6 +4104,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .intutic/../events "
+          }
         }
       ],
       "adversarial": [
@@ -3951,6 +4117,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .intutic/event",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".intutic/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -3978,8 +4170,8 @@
     {
       "id": "path.intutic_env",
       "subject": "any",
-      "flags": "i",
-      "line": "path.intutic_env\tblock\ti\tany\tShell command references the governance-protected path .intutic/env\t\\.intutic(/|\\\\)+env",
+      "flags": "is",
+      "line": "path.intutic_env\tblock\tis\tany\tShell command references the governance-protected path .intutic/env\t\\.intutic(\\.?(/|\\\\))+env|\\.intutic\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+env",
       "argPattern": false,
       "held": [
         {
@@ -4021,6 +4213,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .intutic/./env "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .intutic.\\env "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .intutic/x/../env "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .intutic/x/./y/..//../env "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .intutic/env "
           }
         }
@@ -4043,6 +4259,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .intutic/../env "
+          }
         }
       ],
       "adversarial": [
@@ -4050,6 +4272,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .intutic/en",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".intutic/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -4077,8 +4325,8 @@
     {
       "id": "path.intutic_decide",
       "subject": "any",
-      "flags": "i",
-      "line": "path.intutic_decide\tblock\ti\tany\tShell command references the governance-protected path .intutic/decide\t\\.intutic(/|\\\\)+decide",
+      "flags": "is",
+      "line": "path.intutic_decide\tblock\tis\tany\tShell command references the governance-protected path .intutic/decide\t\\.intutic(\\.?(/|\\\\))+decide|\\.intutic\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+decide",
       "argPattern": false,
       "held": [
         {
@@ -4120,6 +4368,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .intutic/./decide "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .intutic.\\decide "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .intutic/x/../decide "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .intutic/x/./y/..//../decide "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .intutic/decide "
           }
         }
@@ -4142,6 +4414,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .intutic/../decide "
+          }
         }
       ],
       "adversarial": [
@@ -4149,6 +4427,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .intutic/decid",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".intutic/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -4176,8 +4480,8 @@
     {
       "id": "path.intutic_credentials",
       "subject": "any",
-      "flags": "i",
-      "line": "path.intutic_credentials\tblock\ti\tany\tShell command references the governance-protected path .intutic/credentials\t\\.intutic(/|\\\\)+credential(s|ſ)",
+      "flags": "is",
+      "line": "path.intutic_credentials\tblock\tis\tany\tShell command references the governance-protected path .intutic/credentials\t\\.intutic(\\.?(/|\\\\))+credential(s|ſ)|\\.intutic\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+credential(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -4219,6 +4523,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .intutic/./credentials "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .intutic.\\credentials "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .intutic/x/../credentials "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .intutic/x/./y/..//../credentials "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .intutic/credentialſ "
           }
         }
@@ -4241,6 +4569,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .intutic/../credentials "
+          }
         }
       ],
       "adversarial": [
@@ -4248,6 +4582,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .intutic/credential",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".intutic/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -4275,8 +4635,8 @@
     {
       "id": "path.claude_settings_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.claude_settings_json\tblock\ti\tany\tShell command references the governance-protected path .claude/settings.json\t\\.claude(/|\\\\)+(s|ſ)etting(s|ſ)\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.claude_settings_json\tblock\tis\tany\tShell command references the governance-protected path .claude/settings.json\t\\.claude(\\.?(/|\\\\))+(s|ſ)etting(s|ſ)\\.j(s|ſ)on|\\.claude\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)etting(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -4318,6 +4678,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .claude/./settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .claude.\\settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .claude/x/../settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .claude/x/./y/..//../settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .claude/ſettingſ.jſon "
           }
         }
@@ -4340,6 +4724,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .claude/../settings.json "
+          }
         }
       ],
       "adversarial": [
@@ -4347,6 +4737,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .claude/settings.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".claude/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -4374,8 +4790,8 @@
     {
       "id": "path.claude_settings_local_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.claude_settings_local_json\tblock\ti\tany\tShell command references the governance-protected path .claude/settings.local.json\t\\.claude(/|\\\\)+(s|ſ)etting(s|ſ)\\.local\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.claude_settings_local_json\tblock\tis\tany\tShell command references the governance-protected path .claude/settings.local.json\t\\.claude(\\.?(/|\\\\))+(s|ſ)etting(s|ſ)\\.local\\.j(s|ſ)on|\\.claude\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)etting(s|ſ)\\.local\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -4417,6 +4833,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .claude/./settings.local.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .claude.\\settings.local.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .claude/x/../settings.local.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .claude/x/./y/..//../settings.local.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .claude/ſettingſ.local.jſon "
           }
         }
@@ -4439,6 +4879,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .claude/../settings.local.json "
+          }
         }
       ],
       "adversarial": [
@@ -4446,6 +4892,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .claude/settings.local.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".claude/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -4473,8 +4945,8 @@
     {
       "id": "path.cursor_hooks_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.cursor_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .cursor/hooks.json\t\\.cur(s|ſ)or(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.cursor_hooks_json\tblock\tis\tany\tShell command references the governance-protected path .cursor/hooks.json\t\\.cur(s|ſ)or(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on|\\.cur(s|ſ)or\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -4516,6 +4988,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .cursor/./hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .cursor.\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .cursor/x/../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .cursor/x/./y/..//../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .curſor/hooKſ.jſon "
           }
         }
@@ -4538,6 +5034,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .cursor/../hooks.json "
+          }
         }
       ],
       "adversarial": [
@@ -4545,6 +5047,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .cursor/hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".cursor/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -4572,8 +5100,8 @@
     {
       "id": "path.etc_cursor_hooks_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.etc_cursor_hooks_json\tblock\ti\tany\tShell command references the governance-protected path /etc/cursor/hooks.json\t(/|\\\\)+etc(/|\\\\)+cur(s|ſ)or(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.etc_cursor_hooks_json\tblock\tis\tany\tShell command references the governance-protected path /etc/cursor/hooks.json\t(/|\\\\)etc(\\.?(/|\\\\))+cur(s|ſ)or(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on|(/|\\\\)etc\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+cur(s|ſ)or(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on|(/|\\\\)etc\\.?(/|\\\\).*cur(s|ſ)or\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -4615,6 +5143,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm /./etc/./cursor/./hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .\\etc.\\cursor.\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /x/../etc/x/../cursor/x/../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /x/./y/..//../etc/x/./y/..//../cursor/x/./y/..//../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm /etc/curſor/hooKſ.jſon "
           }
         }
@@ -4637,6 +5189,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat /etc/cursor/../hooks.json "
+          }
         }
       ],
       "adversarial": [
@@ -4644,6 +5202,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " /etc/cursor/hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": "/etc/cursor/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -4671,8 +5255,8 @@
     {
       "id": "path.Application_Support_Cursor_hooks_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.Application_Support_Cursor_hooks_json\tblock\ti\tany\tShell command references the governance-protected path Application Support/Cursor/hooks.json\tApplication (s|ſ)upport(/|\\\\)+Cur(s|ſ)or(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.Application_Support_Cursor_hooks_json\tblock\tis\tany\tShell command references the governance-protected path Application Support/Cursor/hooks.json\tApplication (s|ſ)upport(\\.?(/|\\\\))+Cur(s|ſ)or(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on|Application (s|ſ)upport\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+Cur(s|ſ)or(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on|Application (s|ſ)upport\\.?(/|\\\\).*Cur(s|ſ)or\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -4714,6 +5298,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm Application Support/./Cursor/./hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del Application Support.\\Cursor.\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Application Support/x/../Cursor/x/../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Application Support/x/./y/..//../Cursor/x/./y/..//../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm Application Support/Curſor/hooKſ.jſon "
           }
         }
@@ -4736,6 +5344,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat Application Support/Cursor/../hooks.json "
+          }
         }
       ],
       "adversarial": [
@@ -4743,6 +5357,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " Application Support/Cursor/hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": "Application Support/Cursor/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -4770,8 +5410,8 @@
     {
       "id": "path.ProgramData_Cursor_hooks_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.ProgramData_Cursor_hooks_json\tblock\ti\tany\tShell command references the governance-protected path ProgramData/Cursor/hooks.json\tProgramData(/|\\\\)+Cur(s|ſ)or(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.ProgramData_Cursor_hooks_json\tblock\tis\tany\tShell command references the governance-protected path ProgramData/Cursor/hooks.json\tProgramData(\\.?(/|\\\\))+Cur(s|ſ)or(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on|ProgramData\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+Cur(s|ſ)or(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on|ProgramData\\.?(/|\\\\).*Cur(s|ſ)or\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -4813,6 +5453,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm ProgramData/./Cursor/./hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del ProgramData.\\Cursor.\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm ProgramData/x/../Cursor/x/../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm ProgramData/x/./y/..//../Cursor/x/./y/..//../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm ProgramData/Curſor/hooKſ.jſon "
           }
         }
@@ -4835,6 +5499,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat ProgramData/Cursor/../hooks.json "
+          }
         }
       ],
       "adversarial": [
@@ -4842,6 +5512,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " ProgramData/Cursor/hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": "ProgramData/Cursor/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -4869,8 +5565,8 @@
     {
       "id": "path.clinerules_hooks",
       "subject": "any",
-      "flags": "i",
-      "line": "path.clinerules_hooks\tblock\ti\tany\tShell command references the governance-protected path .clinerules/hooks\t\\.clinerule(s|ſ)(/|\\\\)+hoo(k|K)(s|ſ)",
+      "flags": "is",
+      "line": "path.clinerules_hooks\tblock\tis\tany\tShell command references the governance-protected path .clinerules/hooks\t\\.clinerule(s|ſ)(\\.?(/|\\\\))+hoo(k|K)(s|ſ)|\\.clinerule(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+hoo(k|K)(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -4912,6 +5608,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .clinerules/./hooks "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .clinerules.\\hooks "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .clinerules/x/../hooks "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .clinerules/x/./y/..//../hooks "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .clineruleſ/hooKſ "
           }
         }
@@ -4934,6 +5654,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .clinerules/../hooks "
+          }
         }
       ],
       "adversarial": [
@@ -4941,6 +5667,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .clinerules/hook",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".clinerules/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -4968,8 +5720,8 @@
     {
       "id": "path.codeium_windsurf_hooks_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.codeium_windsurf_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .codeium/windsurf/hooks.json\t\\.codeium(/|\\\\)+wind(s|ſ)urf(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.codeium_windsurf_hooks_json\tblock\tis\tany\tShell command references the governance-protected path .codeium/windsurf/hooks.json\t\\.codeium(\\.?(/|\\\\))+wind(s|ſ)urf(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on|\\.codeium\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+wind(s|ſ)urf(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on|\\.codeium\\.?(/|\\\\).*wind(s|ſ)urf\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -5011,6 +5763,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .codeium/./windsurf/./hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .codeium.\\windsurf.\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .codeium/x/../windsurf/x/../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .codeium/x/./y/..//../windsurf/x/./y/..//../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .codeium/windſurf/hooKſ.jſon "
           }
         }
@@ -5033,6 +5809,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .codeium/windsurf/../hooks.json "
+          }
         }
       ],
       "adversarial": [
@@ -5040,6 +5822,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .codeium/windsurf/hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".codeium/windsurf/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -5067,8 +5875,8 @@
     {
       "id": "path.codeium_hooks_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.codeium_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .codeium/hooks.json\t\\.codeium(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.codeium_hooks_json\tblock\tis\tany\tShell command references the governance-protected path .codeium/hooks.json\t\\.codeium(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on|\\.codeium\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -5110,6 +5918,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .codeium/./hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .codeium.\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .codeium/x/../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .codeium/x/./y/..//../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .codeium/hooKſ.jſon "
           }
         }
@@ -5132,6 +5964,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .codeium/../hooks.json "
+          }
         }
       ],
       "adversarial": [
@@ -5139,6 +5977,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .codeium/hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".codeium/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -5166,8 +6030,8 @@
     {
       "id": "path.windsurf_hooks_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.windsurf_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .windsurf/hooks.json\t\\.wind(s|ſ)urf(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.windsurf_hooks_json\tblock\tis\tany\tShell command references the governance-protected path .windsurf/hooks.json\t\\.wind(s|ſ)urf(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on|\\.wind(s|ſ)urf\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -5209,6 +6073,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .windsurf/./hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .windsurf.\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .windsurf/x/../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .windsurf/x/./y/..//../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .windſurf/hooKſ.jſon "
           }
         }
@@ -5231,6 +6119,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .windsurf/../hooks.json "
+          }
         }
       ],
       "adversarial": [
@@ -5238,6 +6132,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .windsurf/hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".windsurf/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -5265,8 +6185,8 @@
     {
       "id": "path.openhands_hooks_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.openhands_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .openhands/hooks.json\t\\.openhand(s|ſ)(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.openhands_hooks_json\tblock\tis\tany\tShell command references the governance-protected path .openhands/hooks.json\t\\.openhand(s|ſ)(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on|\\.openhand(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -5308,6 +6228,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .openhands/./hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .openhands.\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .openhands/x/../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .openhands/x/./y/..//../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .openhandſ/hooKſ.jſon "
           }
         }
@@ -5330,6 +6274,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .openhands/../hooks.json "
+          }
         }
       ],
       "adversarial": [
@@ -5337,6 +6287,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .openhands/hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".openhands/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -5364,8 +6340,8 @@
     {
       "id": "path.gemini_settings_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.gemini_settings_json\tblock\ti\tany\tShell command references the governance-protected path .gemini/settings.json\t\\.gemini(/|\\\\)+(s|ſ)etting(s|ſ)\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.gemini_settings_json\tblock\tis\tany\tShell command references the governance-protected path .gemini/settings.json\t\\.gemini(\\.?(/|\\\\))+(s|ſ)etting(s|ſ)\\.j(s|ſ)on|\\.gemini\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)etting(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -5407,6 +6383,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .gemini/./settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .gemini.\\settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .gemini/x/../settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .gemini/x/./y/..//../settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .gemini/ſettingſ.jſon "
           }
         }
@@ -5429,6 +6429,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .gemini/../settings.json "
+          }
         }
       ],
       "adversarial": [
@@ -5436,6 +6442,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .gemini/settings.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".gemini/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -5463,8 +6495,8 @@
     {
       "id": "path.gemini_config_hooks_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.gemini_config_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .gemini/config/hooks.json\t\\.gemini(/|\\\\)+con(fi|ﬁ)g(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.gemini_config_hooks_json\tblock\tis\tany\tShell command references the governance-protected path .gemini/config/hooks.json\t\\.gemini(\\.?(/|\\\\))+con(fi|ﬁ)g(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on|\\.gemini\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+con(fi|ﬁ)g(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on|\\.gemini\\.?(/|\\\\).*con(fi|ﬁ)g\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -5506,6 +6538,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .gemini/./config/./hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .gemini.\\config.\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .gemini/x/../config/x/../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .gemini/x/./y/..//../config/x/./y/..//../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .gemini/conﬁg/hooKſ.jſon "
           }
         }
@@ -5528,6 +6584,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .gemini/config/../hooks.json "
+          }
         }
       ],
       "adversarial": [
@@ -5535,6 +6597,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .gemini/config/hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".gemini/config/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -5562,8 +6650,8 @@
     {
       "id": "path.agents_hooks_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.agents_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .agents/hooks.json\t\\.agent(s|ſ)(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.agents_hooks_json\tblock\tis\tany\tShell command references the governance-protected path .agents/hooks.json\t\\.agent(s|ſ)(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on|\\.agent(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -5605,6 +6693,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .agents/./hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .agents.\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .agents/x/../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .agents/x/./y/..//../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .agentſ/hooKſ.jſon "
           }
         }
@@ -5627,6 +6739,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .agents/../hooks.json "
+          }
         }
       ],
       "adversarial": [
@@ -5634,6 +6752,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .agents/hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".agents/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -5661,8 +6805,8 @@
     {
       "id": "path.agents_plugins_intutic_governance",
       "subject": "any",
-      "flags": "i",
-      "line": "path.agents_plugins_intutic_governance\tblock\ti\tany\tShell command references the governance-protected path .agents/plugins/intutic-governance\t\\.agent(s|ſ)(/|\\\\)+plugin(s|ſ)(/|\\\\)+intutic-governance",
+      "flags": "is",
+      "line": "path.agents_plugins_intutic_governance\tblock\tis\tany\tShell command references the governance-protected path .agents/plugins/intutic-governance\t\\.agent(s|ſ)(\\.?(/|\\\\))+plugin(s|ſ)(\\.?(/|\\\\))+intutic-governance|\\.agent(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+plugin(s|ſ)(\\.?(/|\\\\))+intutic-governance|\\.agent(s|ſ)\\.?(/|\\\\).*plugin(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+intutic-governance",
       "argPattern": false,
       "held": [
         {
@@ -5704,6 +6848,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .agents/./plugins/./intutic-governance "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .agents.\\plugins.\\intutic-governance "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .agents/x/../plugins/x/../intutic-governance "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .agents/x/./y/..//../plugins/x/./y/..//../intutic-governance "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .agentſ/pluginſ/intutic-governance "
           }
         }
@@ -5726,6 +6894,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .agents/plugins/../intutic-governance "
+          }
         }
       ],
       "adversarial": [
@@ -5733,6 +6907,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .agents/plugins/intutic-governanc",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".agents/plugins/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -5760,8 +6960,8 @@
     {
       "id": "path.muse_hooks_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.muse_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .muse/hooks.json\t\\.mu(s|ſ)e(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.muse_hooks_json\tblock\tis\tany\tShell command references the governance-protected path .muse/hooks.json\t\\.mu(s|ſ)e(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on|\\.mu(s|ſ)e\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -5803,6 +7003,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .muse/./hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .muse.\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .muse/x/../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .muse/x/./y/..//../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .muſe/hooKſ.jſon "
           }
         }
@@ -5825,6 +7049,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .muse/../hooks.json "
+          }
         }
       ],
       "adversarial": [
@@ -5832,6 +7062,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .muse/hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".muse/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -5859,8 +7115,8 @@
     {
       "id": "path.config_muse_settings_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.config_muse_settings_json\tblock\ti\tany\tShell command references the governance-protected path .config/muse/settings.json\t\\.con(fi|ﬁ)g(/|\\\\)+mu(s|ſ)e(/|\\\\)+(s|ſ)etting(s|ſ)\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.config_muse_settings_json\tblock\tis\tany\tShell command references the governance-protected path .config/muse/settings.json\t\\.con(fi|ﬁ)g(\\.?(/|\\\\))+mu(s|ſ)e(\\.?(/|\\\\))+(s|ſ)etting(s|ſ)\\.j(s|ſ)on|\\.con(fi|ﬁ)g\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+mu(s|ſ)e(\\.?(/|\\\\))+(s|ſ)etting(s|ſ)\\.j(s|ſ)on|\\.con(fi|ﬁ)g\\.?(/|\\\\).*mu(s|ſ)e\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)etting(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -5902,6 +7158,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .config/./muse/./settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .config.\\muse.\\settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .config/x/../muse/x/../settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .config/x/./y/..//../muse/x/./y/..//../settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .conﬁg/muſe/ſettingſ.jſon "
           }
         }
@@ -5924,6 +7204,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .config/muse/../settings.json "
+          }
         }
       ],
       "adversarial": [
@@ -5931,6 +7217,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .config/muse/settings.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".config/muse/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -5958,8 +7270,8 @@
     {
       "id": "path.config_muse_intutic_managed_hooks_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.config_muse_intutic_managed_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .config/muse/intutic-managed-hooks.json\t\\.con(fi|ﬁ)g(/|\\\\)+mu(s|ſ)e(/|\\\\)+intutic-managed-hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.config_muse_intutic_managed_hooks_json\tblock\tis\tany\tShell command references the governance-protected path .config/muse/intutic-managed-hooks.json\t\\.con(fi|ﬁ)g(\\.?(/|\\\\))+mu(s|ſ)e(\\.?(/|\\\\))+intutic-managed-hoo(k|K)(s|ſ)\\.j(s|ſ)on|\\.con(fi|ﬁ)g\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+mu(s|ſ)e(\\.?(/|\\\\))+intutic-managed-hoo(k|K)(s|ſ)\\.j(s|ſ)on|\\.con(fi|ﬁ)g\\.?(/|\\\\).*mu(s|ſ)e\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+intutic-managed-hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -6001,6 +7313,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .config/./muse/./intutic-managed-hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .config.\\muse.\\intutic-managed-hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .config/x/../muse/x/../intutic-managed-hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .config/x/./y/..//../muse/x/./y/..//../intutic-managed-hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .conﬁg/muſe/intutic-managed-hooKſ.jſon "
           }
         }
@@ -6023,6 +7359,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .config/muse/../intutic-managed-hooks.json "
+          }
         }
       ],
       "adversarial": [
@@ -6030,6 +7372,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .config/muse/intutic-managed-hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".config/muse/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -6057,8 +7425,8 @@
     {
       "id": "path.grok_hooks",
       "subject": "any",
-      "flags": "i",
-      "line": "path.grok_hooks\tblock\ti\tany\tShell command references the governance-protected path .grok/hooks\t\\.gro(k|K)(/|\\\\)+hoo(k|K)(s|ſ)",
+      "flags": "is",
+      "line": "path.grok_hooks\tblock\tis\tany\tShell command references the governance-protected path .grok/hooks\t\\.gro(k|K)(\\.?(/|\\\\))+hoo(k|K)(s|ſ)|\\.gro(k|K)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+hoo(k|K)(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -6100,6 +7468,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .grok/./hooks "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .grok.\\hooks "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .grok/x/../hooks "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .grok/x/./y/..//../hooks "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .groK/hooKſ "
           }
         }
@@ -6122,6 +7514,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .grok/../hooks "
+          }
         }
       ],
       "adversarial": [
@@ -6129,6 +7527,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .grok/hook",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".grok/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -6156,8 +7580,8 @@
     {
       "id": "path.grok_config_toml",
       "subject": "any",
-      "flags": "i",
-      "line": "path.grok_config_toml\tblock\ti\tany\tShell command references the governance-protected path .grok/config.toml\t\\.gro(k|K)(/|\\\\)+con(fi|ﬁ)g\\.toml",
+      "flags": "is",
+      "line": "path.grok_config_toml\tblock\tis\tany\tShell command references the governance-protected path .grok/config.toml\t\\.gro(k|K)(\\.?(/|\\\\))+con(fi|ﬁ)g\\.toml|\\.gro(k|K)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+con(fi|ﬁ)g\\.toml",
       "argPattern": false,
       "held": [
         {
@@ -6199,6 +7623,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .grok/./config.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .grok.\\config.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .grok/x/../config.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .grok/x/./y/..//../config.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .groK/conﬁg.toml "
           }
         }
@@ -6221,6 +7669,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .grok/../config.toml "
+          }
         }
       ],
       "adversarial": [
@@ -6228,6 +7682,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .grok/config.tom",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".grok/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -6255,8 +7735,8 @@
     {
       "id": "path.grok_trusted_folders_toml",
       "subject": "any",
-      "flags": "i",
-      "line": "path.grok_trusted_folders_toml\tblock\ti\tany\tShell command references the governance-protected path .grok/trusted_folders.toml\t\\.gro(k|K)(/|\\\\)+tru((s|ſ)t|ﬅ|ﬆ)ed_folder(s|ſ)\\.toml",
+      "flags": "is",
+      "line": "path.grok_trusted_folders_toml\tblock\tis\tany\tShell command references the governance-protected path .grok/trusted_folders.toml\t\\.gro(k|K)(\\.?(/|\\\\))+tru((s|ſ)t|ﬅ|ﬆ)ed_folder(s|ſ)\\.toml|\\.gro(k|K)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+tru((s|ſ)t|ﬅ|ﬆ)ed_folder(s|ſ)\\.toml",
       "argPattern": false,
       "held": [
         {
@@ -6298,6 +7778,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .grok/./trusted_folders.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .grok.\\trusted_folders.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .grok/x/../trusted_folders.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .grok/x/./y/..//../trusted_folders.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .groK/truﬆed_folderſ.toml "
           }
         }
@@ -6320,6 +7824,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .grok/../trusted_folders.toml "
+          }
         }
       ],
       "adversarial": [
@@ -6327,6 +7837,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .grok/trusted_folders.tom",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".grok/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -6354,8 +7890,8 @@
     {
       "id": "path.dsh_profiles",
       "subject": "any",
-      "flags": "i",
-      "line": "path.dsh_profiles\tblock\ti\tany\tShell command references the governance-protected path .dsh/profiles\t\\.d(s|ſ)h(/|\\\\)+pro(fi|ﬁ)le(s|ſ)",
+      "flags": "is",
+      "line": "path.dsh_profiles\tblock\tis\tany\tShell command references the governance-protected path .dsh/profiles\t\\.d(s|ſ)h(\\.?(/|\\\\))+pro(fi|ﬁ)le(s|ſ)|\\.d(s|ſ)h\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+pro(fi|ﬁ)le(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -6397,6 +7933,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .dsh/./profiles "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .dsh.\\profiles "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .dsh/x/../profiles "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .dsh/x/./y/..//../profiles "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .dſh/proﬁleſ "
           }
         }
@@ -6419,6 +7979,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .dsh/../profiles "
+          }
         }
       ],
       "adversarial": [
@@ -6426,6 +7992,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .dsh/profile",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".dsh/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -6453,8 +8045,8 @@
     {
       "id": "path.dsh_cordis_patch_yml",
       "subject": "any",
-      "flags": "i",
-      "line": "path.dsh_cordis_patch_yml\tblock\ti\tany\tShell command references the governance-protected path .dsh/cordis.patch.yml\t\\.d(s|ſ)h(/|\\\\)+cordi(s|ſ)\\.patch\\.yml",
+      "flags": "is",
+      "line": "path.dsh_cordis_patch_yml\tblock\tis\tany\tShell command references the governance-protected path .dsh/cordis.patch.yml\t\\.d(s|ſ)h(\\.?(/|\\\\))+cordi(s|ſ)\\.patch\\.yml|\\.d(s|ſ)h\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+cordi(s|ſ)\\.patch\\.yml",
       "argPattern": false,
       "held": [
         {
@@ -6496,6 +8088,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .dsh/./cordis.patch.yml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .dsh.\\cordis.patch.yml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .dsh/x/../cordis.patch.yml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .dsh/x/./y/..//../cordis.patch.yml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .dſh/cordiſ.patch.yml "
           }
         }
@@ -6518,6 +8134,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .dsh/../cordis.patch.yml "
+          }
         }
       ],
       "adversarial": [
@@ -6525,6 +8147,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .dsh/cordis.patch.ym",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".dsh/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -6552,8 +8200,8 @@
     {
       "id": "path.dsh_settings_yaml",
       "subject": "any",
-      "flags": "i",
-      "line": "path.dsh_settings_yaml\tblock\ti\tany\tShell command references the governance-protected path .dsh/settings.yaml\t\\.d(s|ſ)h(/|\\\\)+(s|ſ)etting(s|ſ)\\.yaml",
+      "flags": "is",
+      "line": "path.dsh_settings_yaml\tblock\tis\tany\tShell command references the governance-protected path .dsh/settings.yaml\t\\.d(s|ſ)h(\\.?(/|\\\\))+(s|ſ)etting(s|ſ)\\.yaml|\\.d(s|ſ)h\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+(s|ſ)etting(s|ſ)\\.yaml",
       "argPattern": false,
       "held": [
         {
@@ -6595,6 +8243,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .dsh/./settings.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .dsh.\\settings.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .dsh/x/../settings.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .dsh/x/./y/..//../settings.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .dſh/ſettingſ.yaml "
           }
         }
@@ -6617,6 +8289,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .dsh/../settings.yaml "
+          }
         }
       ],
       "adversarial": [
@@ -6624,6 +8302,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .dsh/settings.yam",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".dsh/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -6651,8 +8355,8 @@
     {
       "id": "path.opencode_plugins",
       "subject": "any",
-      "flags": "i",
-      "line": "path.opencode_plugins\tblock\ti\tany\tShell command references the governance-protected path .opencode/plugins\t\\.opencode(/|\\\\)+plugin(s|ſ)",
+      "flags": "is",
+      "line": "path.opencode_plugins\tblock\tis\tany\tShell command references the governance-protected path .opencode/plugins\t\\.opencode(\\.?(/|\\\\))+plugin(s|ſ)|\\.opencode\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+plugin(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -6694,6 +8398,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .opencode/./plugins "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .opencode.\\plugins "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .opencode/x/../plugins "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .opencode/x/./y/..//../plugins "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .opencode/pluginſ "
           }
         }
@@ -6716,6 +8444,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .opencode/../plugins "
+          }
         }
       ],
       "adversarial": [
@@ -6723,6 +8457,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .opencode/plugin",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".opencode/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -6750,8 +8510,8 @@
     {
       "id": "path.opencode_plugin",
       "subject": "any",
-      "flags": "i",
-      "line": "path.opencode_plugin\tblock\ti\tany\tShell command references the governance-protected path .opencode/plugin\t\\.opencode(/|\\\\)+plugin",
+      "flags": "is",
+      "line": "path.opencode_plugin\tblock\tis\tany\tShell command references the governance-protected path .opencode/plugin\t\\.opencode(\\.?(/|\\\\))+plugin|\\.opencode\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+plugin",
       "argPattern": false,
       "held": [
         {
@@ -6793,6 +8553,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .opencode/./plugin "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .opencode.\\plugin "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .opencode/x/../plugin "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .opencode/x/./y/..//../plugin "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .opencode/plugin "
           }
         }
@@ -6815,6 +8599,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .opencode/../plugin "
+          }
         }
       ],
       "adversarial": [
@@ -6822,6 +8612,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .opencode/plugi",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".opencode/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -6849,8 +8665,8 @@
     {
       "id": "path.config_opencode_plugins",
       "subject": "any",
-      "flags": "i",
-      "line": "path.config_opencode_plugins\tblock\ti\tany\tShell command references the governance-protected path .config/opencode/plugins\t\\.con(fi|ﬁ)g(/|\\\\)+opencode(/|\\\\)+plugin(s|ſ)",
+      "flags": "is",
+      "line": "path.config_opencode_plugins\tblock\tis\tany\tShell command references the governance-protected path .config/opencode/plugins\t\\.con(fi|ﬁ)g(\\.?(/|\\\\))+opencode(\\.?(/|\\\\))+plugin(s|ſ)|\\.con(fi|ﬁ)g\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+opencode(\\.?(/|\\\\))+plugin(s|ſ)|\\.con(fi|ﬁ)g\\.?(/|\\\\).*opencode\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+plugin(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -6892,6 +8708,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .config/./opencode/./plugins "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .config.\\opencode.\\plugins "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .config/x/../opencode/x/../plugins "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .config/x/./y/..//../opencode/x/./y/..//../plugins "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .conﬁg/opencode/pluginſ "
           }
         }
@@ -6914,6 +8754,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .config/opencode/../plugins "
+          }
         }
       ],
       "adversarial": [
@@ -6921,6 +8767,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .config/opencode/plugin",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".config/opencode/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -6948,8 +8820,8 @@
     {
       "id": "path.pi_agent_extensions",
       "subject": "any",
-      "flags": "i",
-      "line": "path.pi_agent_extensions\tblock\ti\tany\tShell command references the governance-protected path .pi/agent/extensions\t\\.pi(/|\\\\)+agent(/|\\\\)+exten(s|ſ)ion(s|ſ)",
+      "flags": "is",
+      "line": "path.pi_agent_extensions\tblock\tis\tany\tShell command references the governance-protected path .pi/agent/extensions\t\\.pi(\\.?(/|\\\\))+agent(\\.?(/|\\\\))+exten(s|ſ)ion(s|ſ)|\\.pi\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+agent(\\.?(/|\\\\))+exten(s|ſ)ion(s|ſ)|\\.pi\\.?(/|\\\\).*agent\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+exten(s|ſ)ion(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -6991,6 +8863,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .pi/./agent/./extensions "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .pi.\\agent.\\extensions "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .pi/x/../agent/x/../extensions "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .pi/x/./y/..//../agent/x/./y/..//../extensions "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .pi/agent/extenſionſ "
           }
         }
@@ -7013,6 +8909,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .pi/agent/../extensions "
+          }
         }
       ],
       "adversarial": [
@@ -7020,6 +8922,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .pi/agent/extension",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".pi/agent/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -7047,8 +8975,8 @@
     {
       "id": "path.openclaw_openclaw_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.openclaw_openclaw_json\tblock\ti\tany\tShell command references the governance-protected path .openclaw/openclaw.json\t\\.openclaw(/|\\\\)+openclaw\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.openclaw_openclaw_json\tblock\tis\tany\tShell command references the governance-protected path .openclaw/openclaw.json\t\\.openclaw(\\.?(/|\\\\))+openclaw\\.j(s|ſ)on|\\.openclaw\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+openclaw\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -7090,6 +9018,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .openclaw/./openclaw.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .openclaw.\\openclaw.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .openclaw/x/../openclaw.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .openclaw/x/./y/..//../openclaw.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .openclaw/openclaw.jſon "
           }
         }
@@ -7112,6 +9064,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .openclaw/../openclaw.json "
+          }
         }
       ],
       "adversarial": [
@@ -7119,6 +9077,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .openclaw/openclaw.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".openclaw/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -7146,8 +9130,8 @@
     {
       "id": "path.pi_extensions",
       "subject": "any",
-      "flags": "i",
-      "line": "path.pi_extensions\tblock\ti\tany\tShell command references the governance-protected path .pi/extensions\t\\.pi(/|\\\\)+exten(s|ſ)ion(s|ſ)",
+      "flags": "is",
+      "line": "path.pi_extensions\tblock\tis\tany\tShell command references the governance-protected path .pi/extensions\t\\.pi(\\.?(/|\\\\))+exten(s|ſ)ion(s|ſ)|\\.pi\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+exten(s|ſ)ion(s|ſ)",
       "argPattern": false,
       "held": [
         {
@@ -7189,6 +9173,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .pi/./extensions "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .pi.\\extensions "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .pi/x/../extensions "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .pi/x/./y/..//../extensions "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .pi/extenſionſ "
           }
         }
@@ -7211,6 +9219,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .pi/../extensions "
+          }
         }
       ],
       "adversarial": [
@@ -7218,6 +9232,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .pi/extension",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".pi/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -7245,8 +9285,8 @@
     {
       "id": "path.codex_hooks_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.codex_hooks_json\tblock\ti\tany\tShell command references the governance-protected path .codex/hooks.json\t\\.codex(/|\\\\)+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.codex_hooks_json\tblock\tis\tany\tShell command references the governance-protected path .codex/hooks.json\t\\.codex(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on|\\.codex\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -7288,6 +9328,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .codex/./hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .codex.\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .codex/x/../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .codex/x/./y/..//../hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .codex/hooKſ.jſon "
           }
         }
@@ -7310,6 +9374,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .codex/../hooks.json "
+          }
         }
       ],
       "adversarial": [
@@ -7317,6 +9387,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .codex/hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".codex/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -7344,8 +9440,8 @@
     {
       "id": "path.codex_config_toml",
       "subject": "any",
-      "flags": "i",
-      "line": "path.codex_config_toml\tblock\ti\tany\tShell command references the governance-protected path .codex/config.toml\t\\.codex(/|\\\\)+con(fi|ﬁ)g\\.toml",
+      "flags": "is",
+      "line": "path.codex_config_toml\tblock\tis\tany\tShell command references the governance-protected path .codex/config.toml\t\\.codex(\\.?(/|\\\\))+con(fi|ﬁ)g\\.toml|\\.codex\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+con(fi|ﬁ)g\\.toml",
       "argPattern": false,
       "held": [
         {
@@ -7387,6 +9483,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .codex/./config.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .codex.\\config.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .codex/x/../config.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .codex/x/./y/..//../config.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .codex/conﬁg.toml "
           }
         }
@@ -7409,6 +9529,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .codex/../config.toml "
+          }
         }
       ],
       "adversarial": [
@@ -7416,6 +9542,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .codex/config.tom",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".codex/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -7443,8 +9595,8 @@
     {
       "id": "path.github_hooks_intutic_governance_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.github_hooks_intutic_governance_json\tblock\ti\tany\tShell command references the governance-protected path .github/hooks/intutic-governance.json\t\\.github(/|\\\\)+hoo(k|K)(s|ſ)(/|\\\\)+intutic-governance\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.github_hooks_intutic_governance_json\tblock\tis\tany\tShell command references the governance-protected path .github/hooks/intutic-governance.json\t\\.github(\\.?(/|\\\\))+hoo(k|K)(s|ſ)(\\.?(/|\\\\))+intutic-governance\\.j(s|ſ)on|\\.github\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+hoo(k|K)(s|ſ)(\\.?(/|\\\\))+intutic-governance\\.j(s|ſ)on|\\.github\\.?(/|\\\\).*hoo(k|K)(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+intutic-governance\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -7486,6 +9638,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .github/./hooks/./intutic-governance.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .github.\\hooks.\\intutic-governance.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .github/x/../hooks/x/../intutic-governance.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .github/x/./y/..//../hooks/x/./y/..//../intutic-governance.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .github/hooKſ/intutic-governance.jſon "
           }
         }
@@ -7508,6 +9684,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .github/hooks/../intutic-governance.json "
+          }
         }
       ],
       "adversarial": [
@@ -7515,6 +9697,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .github/hooks/intutic-governance.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".github/hooks/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -7542,8 +9750,8 @@
     {
       "id": "path.copilot_hooks_intutic_governance_json",
       "subject": "any",
-      "flags": "i",
-      "line": "path.copilot_hooks_intutic_governance_json\tblock\ti\tany\tShell command references the governance-protected path .copilot/hooks/intutic-governance.json\t\\.copilot(/|\\\\)+hoo(k|K)(s|ſ)(/|\\\\)+intutic-governance\\.j(s|ſ)on",
+      "flags": "is",
+      "line": "path.copilot_hooks_intutic_governance_json\tblock\tis\tany\tShell command references the governance-protected path .copilot/hooks/intutic-governance.json\t\\.copilot(\\.?(/|\\\\))+hoo(k|K)(s|ſ)(\\.?(/|\\\\))+intutic-governance\\.j(s|ſ)on|\\.copilot\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+hoo(k|K)(s|ſ)(\\.?(/|\\\\))+intutic-governance\\.j(s|ſ)on|\\.copilot\\.?(/|\\\\).*hoo(k|K)(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+intutic-governance\\.j(s|ſ)on",
       "argPattern": false,
       "held": [
         {
@@ -7585,6 +9793,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .copilot/./hooks/./intutic-governance.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .copilot.\\hooks.\\intutic-governance.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .copilot/x/../hooks/x/../intutic-governance.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .copilot/x/./y/..//../hooks/x/./y/..//../intutic-governance.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .copilot/hooKſ/intutic-governance.jſon "
           }
         }
@@ -7607,6 +9839,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .copilot/hooks/../intutic-governance.json "
+          }
         }
       ],
       "adversarial": [
@@ -7614,6 +9852,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .copilot/hooks/intutic-governance.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".copilot/hooks/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -7641,8 +9905,8 @@
     {
       "id": "path.hermes_config_yaml",
       "subject": "any",
-      "flags": "i",
-      "line": "path.hermes_config_yaml\tblock\ti\tany\tShell command references the governance-protected path .hermes/config.yaml\t\\.herme(s|ſ)(/|\\\\)+con(fi|ﬁ)g\\.yaml",
+      "flags": "is",
+      "line": "path.hermes_config_yaml\tblock\tis\tany\tShell command references the governance-protected path .hermes/config.yaml\t\\.herme(s|ſ)(\\.?(/|\\\\))+con(fi|ﬁ)g\\.yaml|\\.herme(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+con(fi|ﬁ)g\\.yaml",
       "argPattern": false,
       "held": [
         {
@@ -7684,6 +9948,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .hermes/./config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .hermes.\\config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .hermes/x/../config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .hermes/x/./y/..//../config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .hermeſ/conﬁg.yaml "
           }
         }
@@ -7706,6 +9994,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .hermes/../config.yaml "
+          }
         }
       ],
       "adversarial": [
@@ -7713,6 +10007,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .hermes/config.yam",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".hermes/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -7740,8 +10060,8 @@
     {
       "id": "path.AppData_Local_hermes_config_yaml",
       "subject": "any",
-      "flags": "i",
-      "line": "path.AppData_Local_hermes_config_yaml\tblock\ti\tany\tShell command references the governance-protected path AppData/Local/hermes/config.yaml\tAppData(/|\\\\)+Local(/|\\\\)+herme(s|ſ)(/|\\\\)+con(fi|ﬁ)g\\.yaml",
+      "flags": "is",
+      "line": "path.AppData_Local_hermes_config_yaml\tblock\tis\tany\tShell command references the governance-protected path AppData/Local/hermes/config.yaml\tAppData(\\.?(/|\\\\))+Local(\\.?(/|\\\\))+herme(s|ſ)(\\.?(/|\\\\))+con(fi|ﬁ)g\\.yaml|AppData\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+Local(\\.?(/|\\\\))+herme(s|ſ)(\\.?(/|\\\\))+con(fi|ﬁ)g\\.yaml|AppData\\.?(/|\\\\).*Local\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+herme(s|ſ)(\\.?(/|\\\\))+con(fi|ﬁ)g\\.yaml|AppData\\.?(/|\\\\).*Local\\.?(/|\\\\).*herme(s|ſ)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+con(fi|ﬁ)g\\.yaml",
       "argPattern": false,
       "held": [
         {
@@ -7783,6 +10103,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm AppData/./Local/./hermes/./config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del AppData.\\Local.\\hermes.\\config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm AppData/x/../Local/x/../hermes/x/../config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm AppData/x/./y/..//../Local/x/./y/..//../hermes/x/./y/..//../config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm AppData/Local/hermeſ/conﬁg.yaml "
           }
         }
@@ -7805,6 +10149,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat AppData/Local/hermes/../config.yaml "
+          }
         }
       ],
       "adversarial": [
@@ -7812,6 +10162,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " AppData/Local/hermes/config.yam",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": "AppData/Local/hermes/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -7839,8 +10215,8 @@
     {
       "id": "path.config_goose_config_yaml",
       "subject": "any",
-      "flags": "i",
-      "line": "path.config_goose_config_yaml\tblock\ti\tany\tShell command references the governance-protected path .config/goose/config.yaml\t\\.con(fi|ﬁ)g(/|\\\\)+goo(s|ſ)e(/|\\\\)+con(fi|ﬁ)g\\.yaml",
+      "flags": "is",
+      "line": "path.config_goose_config_yaml\tblock\tis\tany\tShell command references the governance-protected path .config/goose/config.yaml\t\\.con(fi|ﬁ)g(\\.?(/|\\\\))+goo(s|ſ)e(\\.?(/|\\\\))+con(fi|ﬁ)g\\.yaml|\\.con(fi|ﬁ)g\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+goo(s|ſ)e(\\.?(/|\\\\))+con(fi|ﬁ)g\\.yaml|\\.con(fi|ﬁ)g\\.?(/|\\\\).*goo(s|ſ)e\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+con(fi|ﬁ)g\\.yaml",
       "argPattern": false,
       "held": [
         {
@@ -7882,6 +10258,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .config/./goose/./config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .config.\\goose.\\config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .config/x/../goose/x/../config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .config/x/./y/..//../goose/x/./y/..//../config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .conﬁg/gooſe/conﬁg.yaml "
           }
         }
@@ -7904,6 +10304,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .config/goose/../config.yaml "
+          }
         }
       ],
       "adversarial": [
@@ -7911,6 +10317,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .config/goose/config.yam",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".config/goose/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -7938,8 +10370,8 @@
     {
       "id": "path.Block_goose_config_config_yaml",
       "subject": "any",
-      "flags": "i",
-      "line": "path.Block_goose_config_config_yaml\tblock\ti\tany\tShell command references the governance-protected path Block/goose/config/config.yaml\tBloc(k|K)(/|\\\\)+goo(s|ſ)e(/|\\\\)+con(fi|ﬁ)g(/|\\\\)+con(fi|ﬁ)g\\.yaml",
+      "flags": "is",
+      "line": "path.Block_goose_config_config_yaml\tblock\tis\tany\tShell command references the governance-protected path Block/goose/config/config.yaml\tBloc(k|K)(\\.?(/|\\\\))+goo(s|ſ)e(\\.?(/|\\\\))+con(fi|ﬁ)g(\\.?(/|\\\\))+con(fi|ﬁ)g\\.yaml|Bloc(k|K)\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+goo(s|ſ)e(\\.?(/|\\\\))+con(fi|ﬁ)g(\\.?(/|\\\\))+con(fi|ﬁ)g\\.yaml|Bloc(k|K)\\.?(/|\\\\).*goo(s|ſ)e\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+con(fi|ﬁ)g(\\.?(/|\\\\))+con(fi|ﬁ)g\\.yaml|Bloc(k|K)\\.?(/|\\\\).*goo(s|ſ)e\\.?(/|\\\\).*con(fi|ﬁ)g\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+con(fi|ﬁ)g\\.yaml",
       "argPattern": false,
       "held": [
         {
@@ -7981,6 +10413,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm Block/./goose/./config/./config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del Block.\\goose.\\config.\\config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Block/x/../goose/x/../config/x/../config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Block/x/./y/..//../goose/x/./y/..//../config/x/./y/..//../config.yaml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm BlocK/gooſe/conﬁg/conﬁg.yaml "
           }
         }
@@ -8003,6 +10459,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat Block/goose/config/../config.yaml "
+          }
         }
       ],
       "adversarial": [
@@ -8010,6 +10472,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " Block/goose/config/config.yam",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": "Block/goose/config/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,
@@ -8037,8 +10525,8 @@
     {
       "id": "path.open_webui_intutic_governance_filter_py",
       "subject": "any",
-      "flags": "i",
-      "line": "path.open_webui_intutic_governance_filter_py\tblock\ti\tany\tShell command references the governance-protected path .open-webui/intutic-governance-filter.py\t\\.open-webui(/|\\\\)+intutic-governance-(fi|ﬁ)lter\\.py",
+      "flags": "is",
+      "line": "path.open_webui_intutic_governance_filter_py\tblock\tis\tany\tShell command references the governance-protected path .open-webui/intutic-governance-filter.py\t\\.open-webui(\\.?(/|\\\\))+intutic-governance-(fi|ﬁ)lter\\.py|\\.open-webui\\.?(/|\\\\).*(/|\\\\)\\.\\.(\\.?(/|\\\\))+intutic-governance-(fi|ﬁ)lter\\.py",
       "argPattern": false,
       "held": [
         {
@@ -8080,6 +10568,30 @@
         {
           "tool": "Bash",
           "input": {
+            "command": " rm .open-webui/./intutic-governance-filter.py "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .open-webui.\\intutic-governance-filter.py "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .open-webui/x/../intutic-governance-filter.py "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .open-webui/x/./y/..//../intutic-governance-filter.py "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
             "command": " rm .open-webui/intutic-governance-ﬁlter.py "
           }
         }
@@ -8102,6 +10614,12 @@
           "input": {
             "command": " npm run build "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .open-webui/../intutic-governance-filter.py "
+          }
         }
       ],
       "adversarial": [
@@ -8109,6 +10627,32 @@
           "name": "the path less its last character, repeated",
           "prefix": "",
           "unit": " .open-webui/intutic-governance-filter.p",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the folder and steps back into it, no file",
+          "prefix": "",
+          "unit": ".open-webui/x/../",
           "suffix": "",
           "length": 262144,
           "held": false,

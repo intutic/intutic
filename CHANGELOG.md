@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **The hook gates recognise the files they protect more reliably, on every system.** Update, then run `intutic gates install` again in each project to update its gates.
+
 ## [3.3.2] - 2026-12-24
 
 ### Security
