@@ -920,6 +920,17 @@ describe('intutic disconnect, the command', () => {
     expect(await snapshot()).not.toEqual(before)
   })
 
+  it.skipIf(win32)('says so when it cannot tell whether one is running, and goes on', async () => {
+    await seedUser()
+    await connectAs(['cursor'])
+    const before = await snapshot()
+    await put(psOut, '')
+    await runDisconnect({ keepLogin: true })
+    expect(process.exitCode).toBeUndefined()
+    expect(await snapshot()).not.toEqual(before)
+    expect(output.join('\n')).toContain('Could not list the running programs')
+  })
+
   it('rejects a harness it does not know', async () => {
     await runDisconnect({ harness: 'no-such-harness' })
     expect(process.exitCode).toBe(1)

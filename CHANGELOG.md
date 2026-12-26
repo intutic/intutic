@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **In `intutic exec --sandbox` and `intutic chaos run`, the project's gates and the settings that load them are read-only,** those that do not exist yet included: they are there as empty files while the sandbox runs, so `git status` can show them. The rest of the project stays writable. An agent that has to change, for example, `.claude/settings.json` in the sandbox now gets an error.
-- **`intutic disconnect` refuses while another command keeps the gates,** as it does for `intutic connect`: the running command would write them back.
+- **`intutic disconnect` refuses while another command keeps the gates,** as it does for `intutic connect`: the running command would write them back. When it cannot list the running programs, as on a very busy Windows machine, it says so instead of going on silently.
 
 ### Fixed
 

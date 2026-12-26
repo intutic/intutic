@@ -244,8 +244,8 @@ intutic gates watch
 It does what [`intutic start`](#intutic-start) does for the gates: refreshes them, again whenever
 `.intutic/sops/` changes, and puts them back within about a second when anything other than Intutic
 changes them, naming the file. `Ctrl+C` stops it. To have it run from login on, install it as a service with
-[`intutic daemon install --gates`](#intutic-daemon-install). To change one of these files yourself, stop it
-first.
+[`intutic daemon install --gates`](#intutic-daemon-install), on macOS and Linux; on Windows, keep it running in
+a terminal. To change one of these files yourself, stop it first.
 
 Where no local gates are installed it waits for them, and on a machine with a login it leaves them to
 `intutic connect`. It notices either change within 30 seconds.
@@ -881,7 +881,7 @@ Without `--harness` it also removes the services [`intutic daemon install`](#int
 
 **The control plane is told** (with a login; with none there is no control plane, and nothing is sent): before it removes the credentials, a real run reports the disconnect (`POST /api/v1/devices/disconnect`, with the machine's fingerprint and the harnesses), so the control plane stops expecting the machine's gates instead of alerting that they went [silent](/guide/settings), the devices list and the [AI inventory](/guide/ai-inventory) show the machine or harness as disconnected rather than stale or newly ungoverned, and the disconnect is recorded for [SIEM export](/guide/siem-export) (`device_disconnects`). If the control plane cannot be reached within five seconds, the disconnect goes ahead and says so. Running `intutic connect` again reconnects.
 
-**While connect runs:** a running `intutic connect` would write everything straight back. A real run stops the services first, then exits with status `1` before changing any file if an `intutic connect` you started yourself is still running, or, with no login, an `intutic start` (without `--no-gates`), `intutic exec` or `intutic gates watch`. `--dry-run` only warns.
+**While connect runs:** a running `intutic connect` would write everything straight back. A real run stops the services first, then exits with status `1` before changing any file if an `intutic connect` you started yourself is still running, or, with no login, an `intutic start` (without `--no-gates`), `intutic exec` or `intutic gates watch`. `--dry-run` only warns. When it cannot list the running programs, it says so and goes on.
 
 **One harness:** `--harness` leaves a file another connected harness also writes (`AGENTS.md` is shared by Codex, Muse Code, Grok Build, OpenCode, Pi, Hermes, Roo Code and dsh; `.env.intutic` by Codex and the SDK frameworks). It removes the harness from `~/.intutic/config.json`, so connect stops writing its config and stops wrapping its MCP servers; run `intutic init` to manage it again.
 

@@ -215,6 +215,10 @@ function windowsNodeProcesses(): Array<{ pid: number; command: string }> {
  */
 function runningWriters(loggedIn: boolean): string | null {
   const running = process.platform === 'win32' ? windowsNodeProcesses() : getRawProcessList()
+  // This command is in every list there is.
+  if (running.length === 0) {
+    log.warn('Could not list the running programs. If intutic connect, start, exec or gates watch still runs, it writes everything back: stop it, then run intutic disconnect again.')
+  }
   const found = running.flatMap(({ pid, command }) => {
     const verb = /(?:(?:^|[\\/\s])intutic(?:\.js|\.cjs|\.mjs)?|cli\.js"?)\s+(connect|start|exec|gates\s+watch)\b/.exec(command)?.[1]
     if (pid === process.pid || !verb || (verb !== 'connect' && loggedIn) || (verb === 'start' && command.includes('--no-gates'))) return []
