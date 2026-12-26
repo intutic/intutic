@@ -79,13 +79,14 @@ describe('buildOciArgs', () => {
   it('mounts the files the gates depend on read-only, and pins the directories above them', () => {
     const args = buildOciArgs('docker', spec(), ['.intutic/hooks', '.claude/settings.json', '.claude/settings.local.json'])
     const mounts = args.flatMap((a, i) => (a === '-v' ? [args[i + 1]] : []))
+    const host = (file: string) => join('/home/dev/project', file)
     expect(mounts).toEqual([
       '/home/dev/project:/work',
-      '/home/dev/project/.intutic:/work/.intutic',
-      '/home/dev/project/.claude:/work/.claude',
-      '/home/dev/project/.intutic/hooks:/work/.intutic/hooks:ro',
-      '/home/dev/project/.claude/settings.json:/work/.claude/settings.json:ro',
-      '/home/dev/project/.claude/settings.local.json:/work/.claude/settings.local.json:ro',
+      `${host('.intutic')}:/work/.intutic`,
+      `${host('.claude')}:/work/.claude`,
+      `${host('.intutic/hooks')}:/work/.intutic/hooks:ro`,
+      `${host('.claude/settings.json')}:/work/.claude/settings.json:ro`,
+      `${host('.claude/settings.local.json')}:/work/.claude/settings.local.json:ro`,
     ])
   })
 

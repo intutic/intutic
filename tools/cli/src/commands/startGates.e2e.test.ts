@@ -231,12 +231,14 @@ describe('intutic exec keeps the local gates in force while the agent runs', () 
 describe('intutic gates watch', () => {
   it('waits for gates to be installed, then keeps them, and stops when told to', async () => {
     const stopping = new AbortController()
-    const aside = `${snapshot}.aside`
-    await fs.rename(snapshot, aside)
+    // The part of the snapshot that says who wrote it.
+    const source = snapshot.replace(/rules$/, 'json')
+    await fs.rename(source, `${source}.aside`)
     const done = runGatesWatch({ signal: stopping.signal, everyMs: 200 })
     try {
       await new Promise((r) => setTimeout(r, 500))
-      await fs.rename(aside, snapshot)
+      expect(said).toEqual([expect.stringContaining('waiting for `intutic gates install`')])
+      await fs.rename(`${source}.aside`, source)
       await until('the start of the watch', async () => said.some((line) => line.includes('Keeping the gates')))
       await put(settings, {})
       await until('the registration', async () => ((await read(settings)) ?? '').includes('claude-code-check.js'))

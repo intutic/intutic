@@ -116,7 +116,7 @@ describe.runIf(canLock)('lockGates', () => {
 
 describe('lockGates where it cannot', () => {
   it('says why, and leaves nothing behind', async () => {
-    await expect(lockGates(join(base, 'src'))).rejects.toThrow(/gate/)
+    await expect(lockGates(join(base, 'src'))).rejects.toThrow(process.platform === 'win32' ? /Windows/ : /gate/)
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
     Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
     try {

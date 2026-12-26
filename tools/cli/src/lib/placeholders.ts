@@ -65,7 +65,8 @@ export async function holdPlaces(files: readonly string[], text?: string | null)
   }
   for (const file of files) {
     try {
-      const made = await mkdir(dirname(file), { recursive: true })
+      // Windows: Node returns the path with `\\?\` before it.
+      const made = (await mkdir(dirname(file), { recursive: true }))?.replace(/^\\\\\?\\/, '')
       if (made) {
         undo.unshift(async () => {
           for (let dir = dirname(file); dir.length >= made.length; dir = dirname(dir)) await removeFolder(dir)
