@@ -233,10 +233,9 @@ export async function runExec(
   }
 
   const proxyEnv = buildProxyEnv(creds?.apiKey, identity)
-  const childEnv = { ...process.env, ...proxyEnv }
-
   const [exe, ...args] = commandAndArgs
   const lock = opts.lockGates ? await lockOrExit() : null
+  const childEnv = { ...lock?.env, ...process.env, ...proxyEnv }
 
   // Print info
   log.info(`Launching: ${pc.bold(exe)} ${args.join(' ')}`)

@@ -58,6 +58,11 @@ const ALLOWED: ReadonlyArray<{ file: string; line: string; why: string }> = [
     why: 'Emits gate source as text; its writeFileSync calls run inside the gate (rollback copies), not in the daemon.',
   },
   {
+    file: 'harness/systemGates.ts',
+    line: '',
+    why: 'Emits gate source as text too: the `fs` a gate only an administrator can change uses for its own logs.',
+  },
+  {
     file: 'cli:commands/policy.ts',
     line: 'candidate.source',
     why: 'Writes a candidate rule\'s source of record into the rule project for compiling; nothing reads it live.',

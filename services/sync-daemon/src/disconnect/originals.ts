@@ -37,7 +37,7 @@ import * as node_fs from 'node:fs/promises'
 import * as node_path from 'node:path'
 import * as node_os from 'node:os'
 import * as node_crypto from 'node:crypto'
-import { lastWritten, writeFileAtomic } from '../lib/atomicWrite.js'
+import { lastWritten, trustsOnlyOwnWrites, writeFileAtomic } from '../lib/atomicWrite.js'
 
 export interface OriginalRecord {
   /** Absolute path of the file this record is for. */
@@ -219,9 +219,17 @@ export async function gateFileState(filePath: string, workspaceRoot: string): Pr
     return 'missing'
   }
   const here = lastWritten(filePath)
+  if (trustsOnlyOwnWrites()) return here !== undefined && raw.equals(Buffer.from(here)) ? 'intact' : 'changed'
   const recorded = (await readRecord(recordBase(filePath, workspaceRoot)))?.writtenSha256
   if (here === undefined && recorded === undefined) return raw.includes(GATE_BODY_MARKER) ? 'intact' : 'changed'
   return sha256(raw) === recorded || (here !== undefined && raw.equals(Buffer.from(here))) ? 'intact' : 'changed'
+}
+
+/** The digest of what Intutic last wrote to `filePath`, or undefined when it never did. */
+export async function writtenDigest(filePath: string, workspaceRoot: string): Promise<string | undefined> {
+  if (!trustsOnlyOwnWrites()) return (await readRecord(recordBase(filePath, workspaceRoot)))?.writtenSha256
+  const here = lastWritten(filePath)
+  return here === undefined ? undefined : sha256(here)
 }
 
 /** The record for `filePath`, with the saved bytes when the file existed. */

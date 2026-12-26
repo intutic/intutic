@@ -55,7 +55,7 @@ const log = createLogger('sync-github-copilot-hooks')
  * The pre-tool gate script — receives Copilot's PreToolUse JSON on stdin,
  * exits 0 to allow or 2 to block.
  */
-function buildHookScript(proxyUrl: string, workspaceRoot: string, workspaceId: string): string {
+export function buildCopilotGate(proxyUrl: string, workspaceRoot: string, workspaceId: string): string {
   const hookEventsLog = path.join(workspaceRoot, '.intutic', 'events', 'hook-events.jsonl')
   return `#!/usr/bin/env node
 /**
@@ -170,7 +170,7 @@ process.stdin.on('end', async () => {
 /** The hook definition Copilot loads. One file wholly owned by Intutic — the
  *  `.github/hooks/` directory is per-file, so no merge is needed and user hook
  *  files are never touched. */
-function buildHookConfig(hookScriptPath: string) {
+export function buildCopilotHookConfig(command: string) {
   return {
     _comment:
       'Intutic governance hook — auto-generated. DO NOT EDIT. ' +
@@ -183,7 +183,7 @@ function buildHookConfig(hookScriptPath: string) {
           // nobody anticipated is still evaluated.
           matcher: '.*',
           // \`timeout\` is VS Code's key and the Copilot CLI's alias for \`timeoutSec\`.
-          hooks: [{ type: 'command', command: `node "${hookScriptPath}"`, timeout: HOOK_TIMEOUT_SECONDS }],
+          hooks: [{ type: 'command', command, timeout: HOOK_TIMEOUT_SECONDS }],
         },
       ],
     },
@@ -212,9 +212,9 @@ export async function writeGithubCopilotHooks(
   await fs.mkdir(path.join(workspaceRoot, '.intutic', 'events'), { recursive: true })
 
   const hookScriptPath = path.join(hookScriptDir, 'github-copilot-check.js')
-  await writeGateFile(hookScriptPath, workspaceRoot, buildHookScript(proxyUrl, workspaceRoot, workspaceId), 0o755)
+  await writeGateFile(hookScriptPath, workspaceRoot, buildCopilotGate(proxyUrl, workspaceRoot, workspaceId), 0o755)
 
-  const config = buildHookConfig(hookScriptPath)
+  const config = buildCopilotHookConfig(`node "${hookScriptPath}"`)
 
   // 1. Workspace-level: .github/hooks/intutic-governance.json
   const projectHooksDir = path.join(workspaceRoot, '.github', 'hooks')

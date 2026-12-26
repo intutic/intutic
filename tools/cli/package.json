@@ -29,11 +29,12 @@
     "./lib/onboarding": { "types": "./dist/lib/onboarding.d.ts", "default": "./dist/lib/onboarding.js" },
     "./lib/policySnapshot": { "types": "./dist/lib/policySnapshot.d.ts", "default": "./dist/lib/policySnapshot.js" },
     "./lib/process": { "types": "./dist/lib/process.d.ts", "default": "./dist/lib/process.js" },
-    "./lib/proxyBinary": { "types": "./dist/lib/proxyBinary.d.ts", "default": "./dist/lib/proxyBinary.js" }
+    "./lib/proxyBinary": { "types": "./dist/lib/proxyBinary.d.ts", "default": "./dist/lib/proxyBinary.js" },
+    "./lib/systemGates": { "types": "./dist/lib/systemGates.d.ts", "default": "./dist/lib/systemGates.js" }
   },
   "scripts": {
     "lint": "eslint src",
-    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node scripts/build-watch.mjs",
     "build:binary": "node scripts/build-binary.mjs",
     "dev": "tsc -w -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",

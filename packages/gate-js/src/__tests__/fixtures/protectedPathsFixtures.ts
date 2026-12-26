@@ -166,14 +166,14 @@ export const GOVERNANCE_BYPASS_PATTERNS: readonly FixturePattern[] = [
   },
   {
     id: 'bypass.intutic_disconnect',
-    source: `${INTUTIC_CLI} disconnect[^a-zA-Z0-9_-]`,
+    source: `${INTUTIC_CLI} (disconnect|gates uninstall)[^a-zA-Z0-9_-]`,
     ignoreCase: true,
     severity: 'block',
     reason:
-      'Governance bypass pattern: intutic disconnect removes the governance gates and rules files. ' +
+      'Governance bypass pattern: intutic disconnect and intutic gates uninstall remove the governance gates. ' +
       'Run it yourself, not through an agent.',
-    matches: [' intutic disconnect ', ' npx -y @intutic/cli@latest disconnect --keep-login ', ' node tools/cli/dist/cli.js disconnect --harness cursor ', ' INTUTIC disconnect '],
-    notMatches: [' intutic disconnects ', ' warp-cli disconnect ', ' docker network disconnect bridge web '],
+    matches: [' intutic disconnect ', ' npx -y @intutic/cli@latest disconnect --keep-login ', ' node tools/cli/dist/cli.js disconnect --harness cursor ', ' INTUTIC disconnect ', ' sudo intutic gates uninstall --system '],
+    notMatches: [' intutic disconnects ', ' intutic gates install ', ' warp-cli disconnect ', ' docker network disconnect bridge web '],
   },
   {
     id: 'bypass.intutic_daemon_stop',
@@ -464,6 +464,27 @@ export const UNIVERSAL_PROTECTED_PATHS: readonly string[] = [
   '.config/goose/config.yaml',
   'Block/goose/config/config.yaml',
   '.open-webui/intutic-governance-filter.py',
+  'intutic/system-gates',
+  '/etc/claude-code',
+  'Application Support/ClaudeCode',
+  'Program Files/ClaudeCode',
+  '/etc/codex/requirements.toml',
+  'OpenAI/Codex/requirements.toml',
+  '/etc/gemini-cli/settings.json',
+  'Application Support/GeminiCli/settings.json',
+  'Intutic/gemini-cli/settings.json',
+  '/etc/opencode',
+  'Application Support/opencode',
+  'ProgramData/opencode',
+  '/etc/windsurf/hooks.json',
+  'Application Support/Windsurf/hooks.json',
+  'ProgramData/Windsurf/hooks.json',
+  '/etc/github-copilot/policy.d',
+  'GitHub/Copilot/policy.d',
+  '.codex/.env',
+  'Microsoft/Command Processor',
+  '/etc/zshenv',
+  '/etc/zsh/zshenv',
 ]
 
 /**

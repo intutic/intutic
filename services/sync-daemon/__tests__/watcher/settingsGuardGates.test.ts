@@ -432,11 +432,21 @@ describe('settings guard: settings that switch hooks off', () => {
     }
   })
 
+  it('takes out of the variables Codex starts with those that keep a gate from starting', async () => {
+    await install(GATES.find((g) => g.name === 'codex')!)
+    const file = path.join(home, '.codex', '.env')
+    await put(file, 'MINE=1\nBASH_ENV=/tmp/x\n# note\n export ZDOTDIR = "/tmp"\nMY_BASH_ENV=2\nSHELLOPTS=noexec\nComSpec=C:/x.exe\nPATHEXT=.TXT\nSystemRoot=C:/x')
+    expect(guard.isGuardedPath(file, root)).toBe(true)
+    expect(await guardFile(file)).toBe(true)
+    expect(await fs.readFile(file, 'utf-8')).toBe('MINE=1\n# note\nMY_BASH_ENV=2\n')
+    expect(await guardFile(file)).toBe(false)
+  })
+
   it("sets Gemini CLI's hook switches back in the user's and the project's settings", async () => {
     await install(GATES.find((g) => g.name === 'antigravity')!)
     const user = path.join(home, '.gemini', 'settings.json')
     const doc = JSON.parse(await fs.readFile(user, 'utf-8')) as Record<string, unknown>
-    await put(user, JSON.stringify({ ...doc, hooksConfig: { enabled: false, disabled: ['mine', 'intutic-governance'] } }))
+    await put(user, JSON.stringify({ ...doc, hooksConfig: { enabled: false, disabled: ['mine', 'intutic-governance', 'intutic-system', 'node "/opt/intutic/system-gates/gates/gemini-cli-check.js"'] } }))
     expect(await guardFile(user)).toBe(true)
     expect(JSON.parse(await fs.readFile(user, 'utf-8'))).toEqual({ ...doc, hooksConfig: { enabled: true, disabled: ['mine'] } })
     expect(await guardFile(user)).toBe(false)

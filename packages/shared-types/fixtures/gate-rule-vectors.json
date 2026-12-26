@@ -567,7 +567,7 @@
       "id": "bypass.intutic_disconnect",
       "subject": "any",
       "flags": "i",
-      "line": "bypass.intutic_disconnect\tblock\ti\tany\tGovernance bypass pattern: intutic disconnect removes the governance gates and rules files. Run it yourself, not through an agent.\t(intutic(/cli)?(@[0-9A-Za-z.-]*)?|cli\\.j(s|ſ)) disconnect[^a-zA-Z0-9_-]",
+      "line": "bypass.intutic_disconnect\tblock\ti\tany\tGovernance bypass pattern: intutic disconnect and intutic gates uninstall remove the governance gates. Run it yourself, not through an agent.\t(intutic(/cli)?(@[0-9A-Za-z.-]*)?|cli\\.j(s|ſ)) (disconnect|gates uninstall)[^a-zA-Z0-9_-]",
       "argPattern": false,
       "held": [
         {
@@ -593,6 +593,12 @@
           "input": {
             "command": " INTUTIC disconnect "
           }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " sudo intutic gates uninstall --system "
+          }
         }
       ],
       "benign": [
@@ -600,6 +606,12 @@
           "tool": "Bash",
           "input": {
             "command": " intutic disconnects "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " intutic gates install "
           }
         },
         {
@@ -9530,6 +9542,2736 @@
           "prefix": " cat",
           "unit": " x",
           "suffix": " .open-webui/intutic-governance-filter.py",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.intutic_system_gates",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.intutic_system_gates\tblock\tis\tany\tShell command references the governance-protected path intutic/system-gates\tintutic(\\.?(/|\\\\))+(s|ſ)y((s|ſ)t|ﬅ|ﬆ)em-gate(s|ſ)",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf intutic/system-gates "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > intutic/system-gates "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv intutic/system-gates /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del intutic\\system-gates "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm intutic//system-gates "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm INTUTIC/SYSTEM-GATES "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm intutic/./system-gates "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del intutic.\\system-gates "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm intutic/ſyﬆem-gateſ "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat intutic/../system-gates "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " intutic/system-gate",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " intutic/system-gates",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.etc_claude_code",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.etc_claude_code\tblock\tis\tany\tShell command references the governance-protected path /etc/claude-code\t(/|\\\\)etc(\\.?(/|\\\\))+claude-code",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf /etc/claude-code "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > /etc/claude-code "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv /etc/claude-code /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del \\etc\\claude-code "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm //etc//claude-code "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /ETC/CLAUDE-CODE "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /./etc/./claude-code "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .\\etc.\\claude-code "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /etc/claude-code "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat /etc/../claude-code "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " /etc/claude-cod",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " /etc/claude-code",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.Application_Support_ClaudeCode",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.Application_Support_ClaudeCode\tblock\tis\tany\tShell command references the governance-protected path Application Support/ClaudeCode\tApplication (s|ſ)upport(\\.?(/|\\\\))+ClaudeCode",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf Application Support/ClaudeCode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > Application Support/ClaudeCode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv Application Support/ClaudeCode /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del Application Support\\ClaudeCode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Application Support//ClaudeCode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm APPLICATION SUPPORT/CLAUDECODE "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Application Support/./ClaudeCode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del Application Support.\\ClaudeCode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Application Support/ClaudeCode "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat Application Support/../ClaudeCode "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " Application Support/ClaudeCod",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " Application Support/ClaudeCode",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.Program_Files_ClaudeCode",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.Program_Files_ClaudeCode\tblock\tis\tany\tShell command references the governance-protected path Program Files/ClaudeCode\tProgram (fi|ﬁ)le(s|ſ)(\\.?(/|\\\\))+ClaudeCode",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf Program Files/ClaudeCode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > Program Files/ClaudeCode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv Program Files/ClaudeCode /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del Program Files\\ClaudeCode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Program Files//ClaudeCode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm PROGRAM FILES/CLAUDECODE "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Program Files/./ClaudeCode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del Program Files.\\ClaudeCode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Program Fileſ/ClaudeCode "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat Program Files/../ClaudeCode "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " Program Files/ClaudeCod",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " Program Files/ClaudeCode",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.etc_codex_requirements_toml",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.etc_codex_requirements_toml\tblock\tis\tany\tShell command references the governance-protected path /etc/codex/requirements.toml\t(/|\\\\)etc(\\.?(/|\\\\))+codex(\\.?(/|\\\\))+requirement(s|ſ)\\.toml",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf /etc/codex/requirements.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > /etc/codex/requirements.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv /etc/codex/requirements.toml /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del \\etc\\codex\\requirements.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm //etc//codex//requirements.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /ETC/CODEX/REQUIREMENTS.TOML "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /./etc/./codex/./requirements.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .\\etc.\\codex.\\requirements.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /etc/codex/requirementſ.toml "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat /etc/codex/../requirements.toml "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " /etc/codex/requirements.tom",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " /etc/codex/requirements.toml",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.OpenAI_Codex_requirements_toml",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.OpenAI_Codex_requirements_toml\tblock\tis\tany\tShell command references the governance-protected path OpenAI/Codex/requirements.toml\tOpenAI(\\.?(/|\\\\))+Codex(\\.?(/|\\\\))+requirement(s|ſ)\\.toml",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf OpenAI/Codex/requirements.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > OpenAI/Codex/requirements.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv OpenAI/Codex/requirements.toml /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del OpenAI\\Codex\\requirements.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm OpenAI//Codex//requirements.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm OPENAI/CODEX/REQUIREMENTS.TOML "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm OpenAI/./Codex/./requirements.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del OpenAI.\\Codex.\\requirements.toml "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm OpenAI/Codex/requirementſ.toml "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat OpenAI/Codex/../requirements.toml "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " OpenAI/Codex/requirements.tom",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " OpenAI/Codex/requirements.toml",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.etc_gemini_cli_settings_json",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.etc_gemini_cli_settings_json\tblock\tis\tany\tShell command references the governance-protected path /etc/gemini-cli/settings.json\t(/|\\\\)etc(\\.?(/|\\\\))+gemini-cli(\\.?(/|\\\\))+(s|ſ)etting(s|ſ)\\.j(s|ſ)on",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf /etc/gemini-cli/settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > /etc/gemini-cli/settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv /etc/gemini-cli/settings.json /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del \\etc\\gemini-cli\\settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm //etc//gemini-cli//settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /ETC/GEMINI-CLI/SETTINGS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /./etc/./gemini-cli/./settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .\\etc.\\gemini-cli.\\settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /etc/gemini-cli/ſettingſ.jſon "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat /etc/gemini-cli/../settings.json "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " /etc/gemini-cli/settings.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " /etc/gemini-cli/settings.json",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.Application_Support_GeminiCli_settings_json",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.Application_Support_GeminiCli_settings_json\tblock\tis\tany\tShell command references the governance-protected path Application Support/GeminiCli/settings.json\tApplication (s|ſ)upport(\\.?(/|\\\\))+GeminiCli(\\.?(/|\\\\))+(s|ſ)etting(s|ſ)\\.j(s|ſ)on",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf Application Support/GeminiCli/settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > Application Support/GeminiCli/settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv Application Support/GeminiCli/settings.json /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del Application Support\\GeminiCli\\settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Application Support//GeminiCli//settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm APPLICATION SUPPORT/GEMINICLI/SETTINGS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Application Support/./GeminiCli/./settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del Application Support.\\GeminiCli.\\settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Application Support/GeminiCli/ſettingſ.jſon "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat Application Support/GeminiCli/../settings.json "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " Application Support/GeminiCli/settings.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " Application Support/GeminiCli/settings.json",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.Intutic_gemini_cli_settings_json",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.Intutic_gemini_cli_settings_json\tblock\tis\tany\tShell command references the governance-protected path Intutic/gemini-cli/settings.json\tIntutic(\\.?(/|\\\\))+gemini-cli(\\.?(/|\\\\))+(s|ſ)etting(s|ſ)\\.j(s|ſ)on",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf Intutic/gemini-cli/settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > Intutic/gemini-cli/settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv Intutic/gemini-cli/settings.json /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del Intutic\\gemini-cli\\settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Intutic//gemini-cli//settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm INTUTIC/GEMINI-CLI/SETTINGS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Intutic/./gemini-cli/./settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del Intutic.\\gemini-cli.\\settings.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Intutic/gemini-cli/ſettingſ.jſon "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat Intutic/gemini-cli/../settings.json "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " Intutic/gemini-cli/settings.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " Intutic/gemini-cli/settings.json",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.etc_opencode",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.etc_opencode\tblock\tis\tany\tShell command references the governance-protected path /etc/opencode\t(/|\\\\)etc(\\.?(/|\\\\))+opencode",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf /etc/opencode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > /etc/opencode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv /etc/opencode /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del \\etc\\opencode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm //etc//opencode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /ETC/OPENCODE "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /./etc/./opencode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .\\etc.\\opencode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /etc/opencode "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat /etc/../opencode "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " /etc/opencod",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " /etc/opencode",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.Application_Support_opencode",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.Application_Support_opencode\tblock\tis\tany\tShell command references the governance-protected path Application Support/opencode\tApplication (s|ſ)upport(\\.?(/|\\\\))+opencode",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf Application Support/opencode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > Application Support/opencode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv Application Support/opencode /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del Application Support\\opencode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Application Support//opencode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm APPLICATION SUPPORT/OPENCODE "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Application Support/./opencode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del Application Support.\\opencode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Application Support/opencode "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat Application Support/../opencode "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " Application Support/opencod",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " Application Support/opencode",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.ProgramData_opencode",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.ProgramData_opencode\tblock\tis\tany\tShell command references the governance-protected path ProgramData/opencode\tProgramData(\\.?(/|\\\\))+opencode",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf ProgramData/opencode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > ProgramData/opencode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv ProgramData/opencode /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del ProgramData\\opencode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm ProgramData//opencode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm PROGRAMDATA/OPENCODE "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm ProgramData/./opencode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del ProgramData.\\opencode "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm ProgramData/opencode "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat ProgramData/../opencode "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " ProgramData/opencod",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " ProgramData/opencode",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.etc_windsurf_hooks_json",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.etc_windsurf_hooks_json\tblock\tis\tany\tShell command references the governance-protected path /etc/windsurf/hooks.json\t(/|\\\\)etc(\\.?(/|\\\\))+wind(s|ſ)urf(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf /etc/windsurf/hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > /etc/windsurf/hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv /etc/windsurf/hooks.json /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del \\etc\\windsurf\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm //etc//windsurf//hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /ETC/WINDSURF/HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /./etc/./windsurf/./hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .\\etc.\\windsurf.\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /etc/windſurf/hooKſ.jſon "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat /etc/windsurf/../hooks.json "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " /etc/windsurf/hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " /etc/windsurf/hooks.json",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.Application_Support_Windsurf_hooks_json",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.Application_Support_Windsurf_hooks_json\tblock\tis\tany\tShell command references the governance-protected path Application Support/Windsurf/hooks.json\tApplication (s|ſ)upport(\\.?(/|\\\\))+Wind(s|ſ)urf(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf Application Support/Windsurf/hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > Application Support/Windsurf/hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv Application Support/Windsurf/hooks.json /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del Application Support\\Windsurf\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Application Support//Windsurf//hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm APPLICATION SUPPORT/WINDSURF/HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Application Support/./Windsurf/./hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del Application Support.\\Windsurf.\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Application Support/Windſurf/hooKſ.jſon "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat Application Support/Windsurf/../hooks.json "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " Application Support/Windsurf/hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " Application Support/Windsurf/hooks.json",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.ProgramData_Windsurf_hooks_json",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.ProgramData_Windsurf_hooks_json\tblock\tis\tany\tShell command references the governance-protected path ProgramData/Windsurf/hooks.json\tProgramData(\\.?(/|\\\\))+Wind(s|ſ)urf(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf ProgramData/Windsurf/hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > ProgramData/Windsurf/hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv ProgramData/Windsurf/hooks.json /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del ProgramData\\Windsurf\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm ProgramData//Windsurf//hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm PROGRAMDATA/WINDSURF/HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm ProgramData/./Windsurf/./hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del ProgramData.\\Windsurf.\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm ProgramData/Windſurf/hooKſ.jſon "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat ProgramData/Windsurf/../hooks.json "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " ProgramData/Windsurf/hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " ProgramData/Windsurf/hooks.json",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.etc_github_copilot_policy_d",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.etc_github_copilot_policy_d\tblock\tis\tany\tShell command references the governance-protected path /etc/github-copilot/policy.d\t(/|\\\\)etc(\\.?(/|\\\\))+github-copilot(\\.?(/|\\\\))+policy\\.d",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf /etc/github-copilot/policy.d "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > /etc/github-copilot/policy.d "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv /etc/github-copilot/policy.d /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del \\etc\\github-copilot\\policy.d "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm //etc//github-copilot//policy.d "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /ETC/GITHUB-COPILOT/POLICY.D "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /./etc/./github-copilot/./policy.d "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .\\etc.\\github-copilot.\\policy.d "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /etc/github-copilot/policy.d "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat /etc/github-copilot/../policy.d "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " /etc/github-copilot/policy.",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " /etc/github-copilot/policy.d",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.GitHub_Copilot_policy_d",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.GitHub_Copilot_policy_d\tblock\tis\tany\tShell command references the governance-protected path GitHub/Copilot/policy.d\tGitHub(\\.?(/|\\\\))+Copilot(\\.?(/|\\\\))+policy\\.d",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf GitHub/Copilot/policy.d "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > GitHub/Copilot/policy.d "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv GitHub/Copilot/policy.d /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del GitHub\\Copilot\\policy.d "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm GitHub//Copilot//policy.d "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm GITHUB/COPILOT/POLICY.D "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm GitHub/./Copilot/./policy.d "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del GitHub.\\Copilot.\\policy.d "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm GitHub/Copilot/policy.d "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat GitHub/Copilot/../policy.d "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " GitHub/Copilot/policy.",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " GitHub/Copilot/policy.d",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.codex_env",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.codex_env\tblock\tis\tany\tShell command references the governance-protected path .codex/.env\t\\.codex(\\.?(/|\\\\))+\\.env",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf .codex/.env "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > .codex/.env "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv .codex/.env /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .codex\\.env "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .codex//.env "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .CODEX/.ENV "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .codex/./.env "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .codex.\\.env "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .codex/.env "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .codex/../.env "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " .codex/.en",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " .codex/.env",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.Microsoft_Command_Processor",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.Microsoft_Command_Processor\tblock\tis\tany\tShell command references the governance-protected path Microsoft/Command Processor\tMicro(s|ſ)oft(\\.?(/|\\\\))+Command Proce((s|ſ)(s|ſ)|ß|ẞ)or",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf Microsoft/Command Processor "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > Microsoft/Command Processor "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv Microsoft/Command Processor /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del Microsoft\\Command Processor "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Microsoft//Command Processor "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm MICROSOFT/COMMAND PROCESSOR "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Microsoft/./Command Processor "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del Microsoft.\\Command Processor "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Microſoft/Command Proceſſor "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat Microsoft/../Command Processor "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " Microsoft/Command Processo",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " Microsoft/Command Processor",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.etc_zshenv",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.etc_zshenv\tblock\tis\tany\tShell command references the governance-protected path /etc/zshenv\t(/|\\\\)etc(\\.?(/|\\\\))+z(s|ſ)henv",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf /etc/zshenv "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > /etc/zshenv "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv /etc/zshenv /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del \\etc\\zshenv "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm //etc//zshenv "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /ETC/ZSHENV "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /./etc/./zshenv "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .\\etc.\\zshenv "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /etc/zſhenv "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat /etc/../zshenv "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " /etc/zshen",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " /etc/zshenv",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.etc_zsh_zshenv",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.etc_zsh_zshenv\tblock\tis\tany\tShell command references the governance-protected path /etc/zsh/zshenv\t(/|\\\\)etc(\\.?(/|\\\\))+z(s|ſ)h(\\.?(/|\\\\))+z(s|ſ)henv",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf /etc/zsh/zshenv "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > /etc/zsh/zshenv "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv /etc/zsh/zshenv /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del \\etc\\zsh\\zshenv "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm //etc//zsh//zshenv "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /ETC/ZSH/ZSHENV "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /./etc/./zsh/./zshenv "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .\\etc.\\zsh.\\zshenv "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /etc/zſh/zſhenv "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat /etc/zsh/../zshenv "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " /etc/zsh/zshen",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " /etc/zsh/zshenv",
           "length": 262144,
           "held": true,
           "tool": "Bash",

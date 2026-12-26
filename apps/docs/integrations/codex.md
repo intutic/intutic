@@ -134,7 +134,7 @@ it or turns the hook off.
 
 An agent cannot remove the registration or turn hooks off: the Intutic gate refuses a tool call that names `.codex/hooks.json` or `.codex/config.toml`, reading them included, under Codex and under every other harness with a hook gate. If a `hooks.json` loses the gate anyway, `intutic start`, `intutic exec` and `intutic gates watch` put the entry back while they run, and `intutic gates install` does at any time<!-- ENTERPRISE_ONLY_START -->; under `intutic connect` the sync daemon puts it back on its own<!-- ENTERPRISE_ONLY_END -->. Change the Codex config yourself.
 
-Codex has a sandbox of its own, which cannot start under [`intutic exec --lock-gates`](/reference/cli#lock-gates). Turn it off there: `intutic exec --lock-gates -- codex --sandbox danger-full-access`.
+Codex has a sandbox of its own, which cannot start under [`intutic exec --lock-gates`](/reference/cli#lock-gates). Turn it off there: `intutic exec --lock-gates -- codex --sandbox danger-full-access`. To keep it, install the gates as an administrator instead: [`intutic gates install --system`](/reference/cli#system-gates) registers the gate in Codex's `requirements.toml`, where it needs no trust and nothing in your own Codex settings turns it off.
 
 Codex invokes the hook before each tool call with JSON on stdin
 (`{tool_name, tool_use_id, tool_input}`); the gate evaluates the compiled

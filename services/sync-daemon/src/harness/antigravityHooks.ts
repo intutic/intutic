@@ -130,6 +130,13 @@ exit 0
 }
 
 /**
+ * What bash reads before the first word of a command. Gemini CLI takes
+ * variables from a project's `.env` file, and with one of these the gate would
+ * never start; what its entry says wins.
+ */
+export const GEMINI_SHELL_ENV = { BASH_ENV: '', SHELLOPTS: '' }
+
+/**
  * The `BeforeTool` entry that registers the gate: a catch-all matcher, since
  * the gate decides from the arguments and a tool name nobody anticipated is
  * still evaluated. Shared with the MDM manifest, so the two cannot drift.
@@ -144,6 +151,7 @@ export function buildGeminiBeforeToolEntry(hookScriptPath: string): Record<strin
       type: 'command',
       command: geminiGateCommand(hookScriptPath),
       timeout: HOOK_TIMEOUT_SECONDS * 1000,
+      ...(process.platform === 'win32' ? {} : { env: GEMINI_SHELL_ENV }),
     }],
   }
 }

@@ -53,6 +53,21 @@ export function lastWritten(file: string): string | undefined {
   return written.get(file)
 }
 
+let ownWritesOnly = false
+
+/**
+ * For the watcher an administrator's service runs: the ledger and the verified
+ * snapshot are files of the user it guards against, so from now on only what
+ * this process wrote itself says how a file should read.
+ */
+export function trustOnlyOwnWrites(): void {
+  ownWritesOnly = true
+}
+
+export function trustsOnlyOwnWrites(): boolean {
+  return ownWritesOnly
+}
+
 /**
  * Replaces `file` with `content` atomically: a unique temp file in the same
  * directory (a rename is only atomic within one filesystem), written, given
@@ -125,7 +140,8 @@ async function renameOver(tmp: string, target: string, content: string | Uint8Ar
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code ?? ''
       if (process.platform !== 'win32' || !WINDOWS_RENAME_CODES.has(code)) throw err
-      if (attempt === 1) await fs.chmod(target, 0o666).catch(() => undefined)
+      // Each time: another writer may have put a read-only one there since.
+      await fs.chmod(target, 0o666).catch(() => undefined)
       if (attempt >= WINDOWS_RENAME_ATTEMPTS) break
       await new Promise((resolve) => setTimeout(resolve, 25 * 2 ** attempt))
     }

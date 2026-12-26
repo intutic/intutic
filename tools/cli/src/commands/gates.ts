@@ -18,6 +18,9 @@
  * whose agents do not all run under `intutic exec`. `intutic daemon install
  * --gates` runs it as a service.
  *
+ * With `--system`, an administrator installs a copy no program of the user's
+ * can change (lib/systemGates.ts).
+ *
  * @module
  */
 
@@ -31,8 +34,12 @@ import { DECIDE_RECORD_TAG, decideRuleHash, decodeDecideRecord, HarnessType, val
 import { SNAPSHOT_RULES, writeBundledSkills } from '@intutic/sync-daemon'
 import { log } from '../lib/logger.js'
 import { loadConfig, loadCredentials, saveConfig } from '../config/store.js'
-import { installLocalGates, type LocalGate } from '../lib/localGates.js'
+import { gatesSource, installLocalGates, type LocalGate } from '../lib/localGates.js'
 import { gatesNotInForce, governedHarnesses, keepLocalGates } from '../lib/keepGates.js'
+import { applySystemGates, claudePolicy, makeFolder, readSystemJob, uninstallSystemGates, type SystemInstall, type SystemJob } from '../lib/installSystemGates.js'
+import { asAdministrator, keptByService, sha256, SYSTEM_REFUSAL, systemCommand, systemGates, systemGatesDir, WATCH_SCRIPT, type GatedUser } from '../lib/systemGates.js'
+import { elevated, runElevated } from '../lib/windowsTask.js'
+import { installSystemGatesService, serviceSettings, thisCli, uninstallStandaloneService, type ServiceSettings } from './install-daemon.js'
 
 export interface GatesInstallOptions {
   harness?: string
@@ -92,6 +99,15 @@ export function decideSummary(rulesPath: string): string | null {
 }
 
 export async function runGatesInstall(opts: GatesInstallOptions): Promise<void> {
+  if (!opts.dryRun && keptByService()) {
+    log.error(SYSTEM_REFUSAL)
+    process.exitCode = 1
+    return
+  }
+  await installUserGates(opts)
+}
+
+async function installUserGates(opts: GatesInstallOptions): Promise<void> {
   if ((await loadCredentials()) !== null) {
     log.error(CONNECTED_REFUSAL)
     process.exitCode = 1
@@ -191,6 +207,137 @@ export async function runGatesInstall(opts: GatesInstallOptions): Promise<void> 
   log.success('Undo with `intutic disconnect`.')
 }
 
+const failed = (err: unknown): void => {
+  log.error(err instanceof Error ? err.message : String(err))
+  process.exitCode = 1
+}
+
+type Job = SystemJob & { user: GatedUser; settings: ServiceSettings }
+
+/** What `gates install --system` does as an administrator. */
+async function applySystem(job: Job): Promise<SystemInstall> {
+  const before = systemGates()
+  const done = await applySystemGates(job)
+  try {
+    if (job.service) await installSystemGatesService({ ...job, ...done, script: node_path.join(done.dir, WATCH_SCRIPT) })
+  } catch (err) {
+    if (!before) await removeSystem(job.service)
+    throw err
+  }
+  return done
+}
+
+/** What came of a job, for the process that asked for it. */
+const resultFile = () => node_path.join(systemGatesDir(), 'result.json')
+
+/**
+ * On Windows, has an administrator do the job in another process, once
+ * Windows has asked for one. The answer is in the administrator's folder: a
+ * file of the user's could be a link to anything.
+ */
+async function handOver(job: Job): Promise<SystemInstall> {
+  const dir = node_fs.mkdtempSync(node_path.join(node_os.tmpdir(), 'intutic-gates-'))
+  const text = JSON.stringify(job)
+  try {
+    node_fs.writeFileSync(node_path.join(dir, 'job.json'), text)
+    log.info('Windows now asks for an administrator, who writes them.')
+    const code = runElevated([...thisCli(), 'gates', 'install', '--system', '--job', node_path.join(dir, 'job.json'), sha256(text)])
+    const said = node_fs.existsSync(resultFile()) ? JSON.parse(node_fs.readFileSync(resultFile(), 'utf-8')) : {}
+    if (said.job !== sha256(text)) throw new Error(`the administrator's part ended with ${code}; somebody else may own ${node_path.dirname(systemGatesDir())}`)
+    if (said.error) throw new Error(said.error)
+    return said.done
+  } finally {
+    node_fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/** The administrator's side of {@link handOver}. */
+export async function runSystemGatesJob(job: Job, digest: string): Promise<void> {
+  const answer: { job: string; done?: SystemInstall; error?: string } = { job: digest }
+  try {
+    answer.done = await applySystem(job)
+  } catch (err) {
+    answer.error = err instanceof Error ? err.message : String(err)
+    process.exitCode = 1
+  }
+  try {
+    makeFolder(systemGatesDir())
+    node_fs.writeFileSync(resultFile(), JSON.stringify(answer))
+  } catch {
+    // Somebody else's folder: the exit code has to do.
+  }
+}
+
+async function removeSystem(service: boolean): Promise<ReturnType<typeof uninstallSystemGates>> {
+  if (service) await uninstallStandaloneService('gates', { system: true })
+  return uninstallSystemGates()
+}
+
+/**
+ * `intutic gates install --system`: the user's own gates, then a second copy
+ * only an administrator can change, and the service that keeps the first
+ * (lib/systemGates.ts).
+ */
+export async function runSystemGatesInstall(opts: GatesInstallOptions, user: GatedUser): Promise<void> {
+  if ((await gatesSource()) === 'connect') return failed(CONNECTED_REFUSAL)
+  await installUserGates(opts)
+  const config = loadConfig()
+  if (process.exitCode || !config || opts.dryRun) return
+  const workspaceRoot = opts.workspace ? node_path.resolve(opts.workspace) : config.workspaceRoot
+  const harnesses = governedHarnesses(config)
+  try {
+    const windows = process.platform === 'win32'
+    const service = windows || process.platform === 'darwin' || node_fs.existsSync('/run/systemd/system')
+    const settings = serviceSettings()
+    if (settings.autoRun) log.warn(`Windows runs this before each command of yours, and can then skip the command: ${settings.autoRun}. It stays as it is; take it out of HKCU\\Software\\Microsoft\\Command Processor if it is not yours.`)
+    const job = { ...(await readSystemJob({ workspaceRoot, harnesses, user, service })), user, settings }
+    const done = windows && !elevated() ? await handOver(job) : await asAdministrator(() => applySystem(job))
+    log.header('Intutic — gates only an administrator can change')
+    log.field('Folder', done.dir)
+    for (const f of done.registered) console.log(`  ${pc.green('✔')} ${f.harness}: ${f.file}`)
+    const policy = done.registered.some((f) => f.harness === HarnessType.CLAUDE_CODE) ? claudePolicy() : null
+    if (policy) log.warn(`Your organisation manages Claude Code in ${policy}, so it does not read this file: have the same hooks added there.`)
+    for (const f of done.notOurs) {
+      log.warn(`${f.file} is there already and is not Intutic's, so ${f.harness} runs no administrator's gate. Add this to it:`)
+      console.log(f.content)
+    }
+    const without = harnesses.filter((h) => ![...done.registered, ...done.notOurs].some((f) => f.harness === h))
+    if (without.length > 0) log.info(`No administrator's settings for hooks: ${without.join(', ')}. ${service ? 'The service puts their gates back when something changes them.' : 'Their gates stay the user\'s.'}`)
+    if (service) {
+      log.info(`A service keeps the gates of ${workspaceRoot} in force, as ${user.name}.`)
+    } else {
+      const vars = Object.entries({ HOME: user.home, UV_USE_IO_URING: '0', ...done.env }).map(([k, v]) => `${k}=${v}`)
+      log.warn(`This machine does not run systemd, so nothing keeps the user's own gates. Have your init system run, as root: env -i ${vars.join(' ')} ${done.node} ${node_path.join(done.dir, WATCH_SCRIPT)}`)
+    }
+    log.success(`Run it again after a change to .intutic/sops or the harnesses. Undo with \`${systemCommand('uninstall')}\`.`)
+  } catch (err) {
+    failed(new Error(`The administrator's gates are not installed: ${err instanceof Error ? err.message : String(err)}`))
+  }
+}
+
+/** `intutic gates uninstall --system`: the user's own gates stay, until `intutic disconnect`. */
+export async function runSystemGatesUninstall(): Promise<void> {
+  try {
+    await asAdministrator(async () => {
+      const installed = systemGates()
+      if (!installed) return log.info('No administrator\'s gates are installed.')
+      if (process.platform === 'win32' && !elevated()) {
+        log.info('Windows now asks for an administrator, who removes them.')
+        const code = runElevated([...thisCli(), 'gates', 'uninstall', '--system'])
+        if (systemGates()) throw new Error(`They are still installed: the administrator's part ended with ${code}.`)
+        for (const file of Object.keys(installed.files)) if (node_fs.existsSync(file)) log.warn(`Left ${file}: it was changed after Intutic wrote it. Take Intutic's part out yourself.`)
+        return log.success('Removed. The user\'s own gates stay: `intutic disconnect` removes those.')
+      }
+      const { removed, changed } = await removeSystem(installed.service)
+      for (const file of removed) console.log(`  removed ${file}`)
+      for (const file of changed) log.warn(`Left ${file}: it was changed after Intutic wrote it. Take Intutic's part out yourself.`)
+      log.success('Removed. The user\'s own gates stay: `intutic disconnect` removes those.')
+    })
+  } catch (err) {
+    failed(err)
+  }
+}
+
 /**
  * `intutic gates watch`: keeps the local gates in force until it is stopped.
  * With none to keep yet it waits for them, so as a service it can be there
@@ -214,7 +361,7 @@ export async function runGatesWatch(opts: { signal?: AbortSignal; everyMs?: numb
       stop = await keepLocalGates({ command: 'intutic gates watch' })
       kept = now
       if (stop) log.info(`Keeping the gates of ${config?.workspaceRoot} in force.`)
-      else if (!waiting) log.info('No local gates to keep: waiting for `intutic gates install`.')
+      else if (!waiting) log.info(keptByService() ? 'An administrator\'s service keeps the gates.' : 'No local gates to keep: waiting for `intutic gates install`.')
       waiting = !stop
     }
     await sleep(opts.everyMs ?? 30_000, undefined, { signal: stopping }).catch(() => undefined)

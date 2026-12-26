@@ -19,7 +19,7 @@
  * as whatever `node` the harness invokes, in whatever directory. So the function
  * below is serialised into it with `String()`. That is also why it must be
  * **entirely self-contained**: no imports, no closure captures, no references to
- * anything outside its own body — `emitRedactor` declares every module-level
+ * anything outside its own body — `REDACTOR_JS_SOURCE` declares every module-level
  * name these two reach, and a test evaluates the emitted text to prove it.
  *
  * Serialising the function instead of pasting a source string is deliberate.
@@ -48,7 +48,7 @@ export const MAX_SNAPSHOT_BYTES = 32_768
  * `Infinity`, because a captured file is uploaded whole or not at all.
  *
  * Self-contained by contract — see the module docstring. Do not add imports or
- * outer-scope references to this function; `emitRedactor()` asserts it stays
+ * outer-scope references to this function; `REDACTOR_JS_SOURCE` asserts it stays
  * closed over nothing.
  */
 export function redactSecrets(value: unknown, depth = 0, maxString = MAX_STRING): unknown {
@@ -179,39 +179,39 @@ export function redactSecrets(value: unknown, depth = 0, maxString = MAX_STRING)
 }
 
 /**
- * Emits both functions as standalone JavaScript for the generated hook.
+ * Both functions as standalone JavaScript for the generated hook. Named `*_JS_SOURCE` because a
+ * bundle of the CLI keeps such a constant as it is here (tools/cli/scripts/bundle.mjs).
  *
  * The caps are declared ahead of the functions rather than substituted into
  * their bodies, so one definition serves the emitted hook and the unit tests.
+ *
+ * Bound under their SOURCE names first, then aliased.
+ *
+ * `buildContextSnapshot` calls `redactSecrets` by name, and a named function
+ * expression only supplies a binding for its own recursion — not for its
+ * siblings. Emitting solely as `__intuticSnapshot` produced a body calling a
+ * `redactSecrets` that did not exist in the hook, which threw inside the
+ * hold-write catch and silently produced no snapshot at all. The structural
+ * assertions did not catch it; evaluating the emitted text did, which is why
+ * that test exists.
  */
-export function emitRedactor(): string {
-  // Bound under their SOURCE names first, then aliased.
-  //
-  // `buildContextSnapshot` calls `redactSecrets` by name, and a named function
-  // expression only supplies a binding for its own recursion — not for its
-  // siblings. Emitting solely as `__intuticSnapshot` produced a body calling a
-  // `redactSecrets` that did not exist in the hook, which threw inside the
-  // hold-write catch and silently produced no snapshot at all. The structural
-  // assertions did not catch it; evaluating the emitted text did, which is why
-  // that test exists.
-  return [
-    '// ── Intutic hold redaction ───────────────────────────────────────────',
-    '// Serialised from harness/holdRedaction.ts. Do not edit here.',
-    `const MAX_STRING = ${MAX_STRING};`,
-    `const MAX_DEPTH = ${MAX_DEPTH};`,
-    `const MAX_ARRAY = ${MAX_ARRAY};`,
-    `const MAX_SNAPSHOT_BYTES = ${MAX_SNAPSHOT_BYTES};`,
-    `const redactSecrets = ${String(redactSecrets)};`,
-    `const buildContextSnapshot = ${String(buildContextSnapshot)};`,
-    'const __intuticRedact = redactSecrets;',
-    'const __intuticSnapshot = buildContextSnapshot;',
-  ].join('\n')
-}
+export const REDACTOR_JS_SOURCE = [
+  '// ── Intutic hold redaction ───────────────────────────────────────────',
+  '// Serialised from harness/holdRedaction.ts. Do not edit here.',
+  `const MAX_STRING = ${MAX_STRING};`,
+  `const MAX_DEPTH = ${MAX_DEPTH};`,
+  `const MAX_ARRAY = ${MAX_ARRAY};`,
+  `const MAX_SNAPSHOT_BYTES = ${MAX_SNAPSHOT_BYTES};`,
+  `const redactSecrets = ${String(redactSecrets)};`,
+  `const buildContextSnapshot = ${String(buildContextSnapshot)};`,
+  'const __intuticRedact = redactSecrets;',
+  'const __intuticSnapshot = buildContextSnapshot;',
+].join('\n')
 
 /**
  * Builds the snapshot the hook writes, redacted and under the byte ceiling.
  *
- * Serialised into the hook by `emitRedactor` and imported directly by the
+ * Serialised into the hook by `REDACTOR_JS_SOURCE` and imported directly by the
  * tests, so what the tests exercise is what runs.
  */
 export function buildContextSnapshot(input: {

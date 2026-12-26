@@ -23,11 +23,11 @@
  *     `.opencode/plugins/<name>/index.{js,ts}` — while 1.x globs FILES —
  *     `.opencode/{plugin,plugins}/*.{js,ts}` — so each line sees only its
  *     own layout. The same module is therefore written twice: the flat file
- *     for 1.x and `<name>/index.js` for 2.x. Its default export is the 1.x
- *     plugin function, which also carries `id`, `server` and `setup` so a
- *     2.x loader reading `default.setup()` finds the same gate. The 1.x
- *     loader accepts a function (or an object with a `.server` function) and
- *     rejects anything else, which is why the file exports exactly one value.
+ *     for 1.x and `<name>/index.js` for 2.x. Its default export is a plain
+ *     object with `id`, `server` and `setup`: 2.x refuses to load anything
+ *     else ("Expected object", 2.6.7), and 1.x takes an object with a
+ *     `.server` function as well as a bare function, and rejects any other
+ *     export, which is why the file exports exactly one value.
  *
  * The typed 1.x `permission.ask` hook is NOT used: it has had no trigger site
  * since v1.0.182 and would be a gate that never fires.
@@ -340,11 +340,7 @@ async function intuticSetup(ctx) {
   });
 }
 
-const plugin = intuticServer;
-plugin.id = 'intutic-governance';
-plugin.server = intuticServer;
-plugin.setup = intuticSetup;
-export default plugin;
+export default { id: 'intutic-governance', server: intuticServer, setup: intuticSetup };
 `
 }
 

@@ -37,6 +37,7 @@ import { linuxConnectCaRemoval, removeLinuxConnectCaTrust } from '../lib/caTrust
 import { getRawProcessList, parseProcessOutput } from '../lib/process.js'
 import { clearCredentials, loadConfig, loadCredentials, saveConfig } from '../config/store.js'
 import { getCredentialsPath, getIntuticDir } from '../config/paths.js'
+import { keptByService, systemCommand } from '../lib/systemGates.js'
 import { getServicePaths, uninstallDaemon, uninstallMcpDaemon, uninstallStandaloneService, type ServiceTarget } from './install-daemon.js'
 
 export interface DisconnectOptions {
@@ -80,7 +81,8 @@ async function planServices(plan: DisconnectPlan): Promise<void> {
     const system = getServicePaths(true, target)
     try {
       await node_fs.access(system.targetPath)
-      plan.note(system.targetPath, `a system-wide service; remove it with \`sudo intutic daemon uninstall --system${target === 'sync' ? '' : ` --${target}`}\``)
+      const uninstall = target === 'gates' ? systemCommand('uninstall') : `sudo intutic daemon uninstall --system${target === 'sync' ? '' : ` --${target}`}`
+      plan.note(system.targetPath, `a system-wide service; remove it with \`${uninstall}\``)
     } catch {
       // Not installed system-wide.
     }
@@ -255,6 +257,11 @@ export async function runDisconnect(opts: DisconnectOptions): Promise<void> {
   const known: string[] = [...new Set([...Object.values(HarnessType), ...Object.keys(HARNESS_REVERSERS)])]
   if (opts.harness !== undefined && !known.includes(opts.harness)) {
     log.error(`Unknown harness "${opts.harness}". Known harnesses: ${known.sort().join(', ')}`)
+    process.exitCode = 1
+    return
+  }
+  if (keptByService() && !opts.dryRun) {
+    log.error(`An administrator's service keeps these gates and would put them back. Run \`${systemCommand('uninstall')}\` first.`)
     process.exitCode = 1
     return
   }

@@ -1,6 +1,7 @@
 /**
  * `intutic exec --lock-gates`, with the system's own programs doing the
- * refusing: sandbox-exec on macOS, bubblewrap on Linux where it can run.
+ * refusing: sandbox-exec on macOS, bubblewrap on Linux where it can run. For
+ * Windows see lockWindows.test.ts.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { spawnSync } from 'node:child_process'
@@ -12,7 +13,7 @@ const base = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'intutic-lock-'))
 const home = () => join(base, 'home')
 const ws = () => join(base, 'ws')
 // Before the import: the paths under the home directory are worked out once.
-process.env.HOME = home()
+process.env.HOME = process.env.USERPROFILE = home()
 delete process.env.CODEX_HOME
 
 const { lockGates } = await import('./lockGates.js')
@@ -77,7 +78,7 @@ describe.runIf(canLock)('lockGates', () => {
   }, 60_000)
 
   it('refuses a new file that would switch a gate off, or sign this machine in, and leaves none behind', async () => {
-    for (const file of ['.claude/settings.local.json', '.codex/config.toml', '"$HOME/.intutic/credentials.json"']) {
+    for (const file of ['.claude/settings.local.json', '.codex/config.toml', '"$HOME/.codex/.env"', '"$HOME/.zshenv"', '"$HOME/.intutic/credentials.json"']) {
       expect(await locked(`(echo x > ${file}) 2>/dev/null && echo DONE || echo REFUSED`), file).toBe('REFUSED\n')
     }
     // No gate for it: the person's own business.
@@ -97,7 +98,7 @@ describe.runIf(canLock)('lockGates', () => {
     expect(await fs.readFile(join(ws(), 'src', 'index.ts'), 'utf8')).toBe('new\n')
   }, 30_000)
 
-  it.runIf(process.platform === 'darwin')('follows links: the file a link leads to is locked, and so is the link', async () => {
+  it('follows links: the file a link leads to is locked, and so is the link', async () => {
     const dotfiles = join(base, 'dotfiles')
     await fs.rename(join(home(), '.claude'), dotfiles)
     await fs.symlink(dotfiles, join(home(), '.claude'))
@@ -106,6 +107,35 @@ describe.runIf(canLock)('lockGates', () => {
     await refused('echo x > "$HOME/.claude/settings.json"', settings)
     await refused('ln -sfn /tmp "$HOME/.claude"', settings)
     await refused(`mv ${dotfiles} ${base}/aside`, settings)
+    await refused('mv "$HOME/.claude" "$HOME/aside"', settings)
+    await refused('unshare -rm sh -c \'umount -l "$HOME/.claude" && rm "$HOME/.claude"\'', settings)
+    const lock = await lockGates(ws())
+    await lock.release()
+    expect(lock.openLinks).toEqual([])
+    expect(await fs.readlink(join(home(), '.claude'))).toBe(dotfiles)
+  }, 30_000)
+
+  it.runIf(process.platform === 'linux')('names a link it cannot hold, and locks the rest', async () => {
+    const dotfiles = join(base, 'dotfiles')
+    await fs.rename(join(home(), '.claude'), dotfiles)
+    await fs.symlink(dotfiles, join(home(), '.claude'))
+    await put(join(base, 'bin', 'perl'), '#!/bin/sh\nexit 1\n')
+    await fs.chmod(join(base, 'bin', 'perl'), 0o755)
+    const path = process.env.PATH
+    process.env.PATH = `${join(base, 'bin')}:${path}`
+    try {
+      const lock = await lockGates(ws())
+      await lock.release()
+      expect(lock.openLinks).toEqual([join(home(), '.claude')])
+      await refused(`echo x > ${join(dotfiles, 'settings.json')}`, join(dotfiles, 'settings.json'))
+    } finally {
+      process.env.PATH = path
+    }
+  }, 30_000)
+
+  it.runIf(process.platform === 'linux')('leaves the agent no more rights than it had', async () => {
+    await fs.symlink('settings.json', join(ws(), '.claude', 'settings.local.json'))
+    expect(await locked('grep -c "^CapEff:.*0000000000000000$" /proc/self/status; id -u')).toBe(`1\n${process.getuid!()}\n`)
   }, 30_000)
 
   it.runIf(process.platform === 'darwin')('refuses to have another program act for the agent', async () => {
@@ -116,11 +146,11 @@ describe.runIf(canLock)('lockGates', () => {
 
 describe('lockGates where it cannot', () => {
   it('says why, and leaves nothing behind', async () => {
-    await expect(lockGates(join(base, 'src'))).rejects.toThrow(process.platform === 'win32' ? /Windows/ : /gate/)
+    await expect(lockGates(join(base, 'src'))).rejects.toThrow(/gate/)
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
-    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+    Object.defineProperty(process, 'platform', { ...platform, value: 'freebsd' })
     try {
-      await expect(lockGates(ws())).rejects.toThrow(/Windows/)
+      await expect(lockGates(ws())).rejects.toThrow(/freebsd/)
     } finally {
       Object.defineProperty(process, 'platform', platform)
     }

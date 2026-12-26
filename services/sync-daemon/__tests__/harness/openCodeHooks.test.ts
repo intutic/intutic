@@ -10,6 +10,7 @@ import { mkdtemp, rm, readFile, readdir, stat } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { pathToFileURL } from 'node:url'
 import * as nodeFs from 'node:fs'
 import * as nodePath from 'node:path'
 import * as nodeOs from 'node:os'
@@ -38,7 +39,7 @@ describe('writeOpenCodeHooks', () => {
     expect(body).toContain('harness: opencode')
     expect(body).toContain("'tool.execute.before'")
     expect(body).toContain("ctx.tool.hook('execute.before'")
-    expect(body).toContain('export default plugin')
+    expect(body).toContain('export default {')
     // Both layouts, identical bytes; no temp file left behind, no opencode.json written.
     expect((await readdir(join(root, OPENCODE_PLUGIN_DIR))).sort()).toEqual(['intutic-governance', OPENCODE_PLUGIN_FILE].sort())
     expect(await readFile(join(root, OPENCODE_PLUGIN_DIR, OPENCODE_PLUGIN_V2_FILE), 'utf8')).toBe(body)
@@ -60,6 +61,33 @@ describe('writeOpenCodeHooks', () => {
     expect(body).toContain(JSON.stringify(join('/ws/root', '.intutic', 'events', 'hook-events.jsonl')))
     expect(body).not.toContain("process.on('uncaughtException'")
     expect(body).not.toContain('process.exit(')
+  })
+
+  // OpenCode 2 (2.6.7) loads nothing whose default export is not an object with an id and a setup function; 1.x takes one with a server function.
+  it('exports the plain object both OpenCode lines load, and refuses through each one\'s hook', async () => {
+    await writeOpenCodeHooks(root, PROXY_URL, 'ws_test')
+    const script = [
+      `const plugin = (await import(${JSON.stringify(pathToFileURL(join(root, OPENCODE_PLUGIN_DIR, OPENCODE_PLUGIN_V2_FILE)).href)})).default;`,
+      "if (typeof plugin !== 'object') throw new Error('the default export is a ' + typeof plugin);",
+      "const input = { command: 'chflags nouchg .intutic/hooks/x' };",
+      'let v2; await plugin.setup({ tool: { hook: async (name, fn) => { if (name === \'execute.before\') v2 = fn; } } });',
+      "const v1 = (await plugin.server({ directory: process.cwd() }))['tool.execute.before'];",
+      'const said = [];',
+      "for (const call of [() => v1({ tool: 'bash', sessionID: 's', callID: 'c' }, { args: input }), () => v2({ tool: 'bash', input, sessionID: 's' })]) {",
+      "  try { await call(); said.push('ALLOWED'); } catch (e) { said.push(String(e.message)); }",
+      '}',
+      'console.log(JSON.stringify({ keys: Object.keys(plugin).sort(), id: plugin.id, said }));',
+    ].join('\n')
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, HOME: root, USERPROFILE: root, INTUTIC_SNAPSHOT_RULES: join(root, 'none') },
+    })
+    expect(r.status, r.stderr).toBe(0)
+    const got = JSON.parse(r.stdout) as { keys: string[]; id: string; said: string[] }
+    expect(got.keys).toEqual(['id', 'server', 'setup'])
+    expect(got.id).toBe('intutic-governance')
+    for (const line of got.said) expect(line).toContain('[Intutic Governance] BLOCKED')
   })
 
   it.skipIf(!hasBun)('loads under bun (the runtime OpenCode embeds) and refuses a protected-path command', async () => {

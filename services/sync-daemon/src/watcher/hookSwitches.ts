@@ -6,7 +6,8 @@
  * Gemini CLI `hooksConfig`, OpenClaw `plugins.enabled`, `plugins.deny` and the
  * plugin's own `enabled`, VS Code two settings of its own
  * (vscodeHookSettings.ts), and Codex a record of the hooks a person trusts
- * (codexTrust.ts). Each is documented by its product. The gates refuse
+ * (codexTrust.ts), and a file of variables for all it starts. Each is
+ * documented by its product. The gates refuse
  * an agent's edit of these files; this is the settings guard's half for a
  * change that reaches one another way. Only the value that switches the gate
  * off is changed; every other byte of the person's settings stays.
@@ -51,7 +52,7 @@ const geminiSwitches = (text: string) =>
   repairJsonc(text, (at, node) => {
     if (at.length !== 2 || at[0] !== 'hooksConfig') return null
     if (at[1] === 'enabled') return isLiteral(node, 'false') ? 'true' : null
-    return at[1] === 'disabled' ? without(node, (entry) => entry === 'intutic-governance' || entry.includes('antigravity-check.sh')) : null
+    return at[1] === 'disabled' ? without(node, (entry) => /^intutic-(governance|system)$|antigravity-check\.sh|gemini-cli-check\.js/.test(entry)) : null
   })
 
 const openclawSwitches = (text: string) =>
@@ -93,6 +94,18 @@ function codexSwitches(text: string): Repair | null {
   return keys.length > 0 ? { text: out, keys } : null
 }
 
+/**
+ * What a shell or the system's loader reads before the first word of a
+ * command, so that the gate in it may never start.
+ */
+const SHELL_VARIABLE = /^[ \t]*(?:export[ \t]+)?(BASH_ENV|SHELLOPTS|ZDOTDIR|LD_\w+|DYLD_\w+|COMSPEC|PATHEXT|SystemRoot)[ \t]*=.*(?:\r?\n|$)/gim
+
+/** `~/.codex/.env`, which Codex reads as it starts. */
+function codexVariables(text: string): Repair | null {
+  const keys = [...text.matchAll(SHELL_VARIABLE)].map((m) => m[1]!)
+  return keys.length > 0 ? { text: text.replace(SHELL_VARIABLE, ''), keys } : null
+}
+
 /** The user's config.toml holds the trust record besides. */
 function codexUserSwitches(text: string, workspaceRoot: string): Repair | null {
   const feature = codexSwitches(text)
@@ -123,6 +136,7 @@ export function hookSwitches(workspaceRoot: string): HookSwitch[] {
     { ...claude, file: path.join(workspaceRoot, '.claude', 'settings.json'), switchesOnly: false },
     { ...claude, file: path.join(workspaceRoot, '.claude', 'settings.local.json'), switchesOnly: true },
     { ...codex, file: path.join(workspaceRoot, '.codex', 'config.toml') },
+    { ...codex, file: path.join(codexUserDir(), '.env'), repair: codexVariables },
     {
       ...codex,
       file: path.join(codexUserDir(), 'config.toml'),

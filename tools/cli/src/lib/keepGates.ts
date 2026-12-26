@@ -22,6 +22,7 @@ import { findGateFile, gateNotInForce, guardSettingsFile, hookSwitches, isGuarde
 import { log } from './logger.js'
 import { loadConfig, loadCredentials } from '../config/store.js'
 import { installLocalGates, localGatesInstalled } from './localGates.js'
+import { keptByService } from './systemGates.js'
 
 /** How long `.intutic/sops` must be quiet before the gates are refreshed. */
 const SOPS_DEBOUNCE_MS = 500
@@ -71,17 +72,43 @@ export interface KeepOptions {
 /**
  * Keeps the local gates in force until the function it returns is called,
  * which looks once more before it stops. Null when there is nothing to keep: a
- * login, no `intutic init`, or local gates not installed.
+ * login, no `intutic init`, local gates not installed, or an administrator's
+ * service that keeps them already.
  */
 export async function keepLocalGates(opts: KeepOptions): Promise<(() => Promise<void>) | null> {
-  if ((await loadCredentials()) !== null) return null
+  if ((await loadCredentials()) !== null || keptByService()) return null
   const config = loadConfig()
   if (!config || !(await localGatesInstalled())) return null
-  const root = config.workspaceRoot
-  const harnesses = governedHarnesses(config)
+  return keepGates({
+    ...opts,
+    root: config.workspaceRoot,
+    harnesses: governedHarnesses(config),
+    toChange: `stop \`${opts.command}\``,
+    // A login since start: connect owns the gates now.
+    paused: async () => (await loadCredentials()) !== null,
+  })
+}
+
+export interface KeepGatesOptions extends Omit<KeepOptions, 'command'> {
+  root: string
+  harnesses: readonly HarnessType[]
+  /** What a person does first to change one of the files themself. */
+  toChange: string
+  paused?: () => Promise<boolean>
+  /** See {@link LocalGatesOptions.policyFrom}. With it, a change to the workspace's `.intutic/sops` refreshes nothing. */
+  policyFrom?: string
+  /** Runs before a file is looked at or put back. */
+  before?: () => Promise<void>
+  /** Runs once it has been dealt with. */
+  after?: () => void
+}
+
+/** {@link keepLocalGates}, for gates known to be there. */
+export async function keepGates(opts: KeepGatesOptions): Promise<() => Promise<void>> {
+  const { root, harnesses, policyFrom } = opts
   const warn = opts.warn ?? ((line: string) => log.warn(line))
 
-  const install = () => installLocalGates({ workspaceRoot: root, harnesses, routing: false, warn })
+  const install = () => installLocalGates({ workspaceRoot: root, harnesses, routing: false, policyFrom, warn })
   const refresh = async (why: string): Promise<void> => {
     try {
       const result = await install()
@@ -104,7 +131,7 @@ export async function keepLocalGates(opts: KeepOptions): Promise<(() => Promise<
 
   let timer: NodeJS.Timeout | null = null
   let running: Promise<void> = Promise.resolve()
-  const sops = opts.guardOnly ? null : watch(join(root, '.intutic', 'sops'), { ignoreInitial: true })
+  const sops = opts.guardOnly || policyFrom ? null : watch(join(root, '.intutic', 'sops'), { ignoreInitial: true })
   sops?.on('all', () => {
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => {
@@ -116,8 +143,8 @@ export async function keepLocalGates(opts: KeepOptions): Promise<(() => Promise<
 
   const notOurs = new Set<string>(Object.values(HarnessType).filter((h) => !harnesses.includes(h)))
   const keepInForce = async (file: string): Promise<void> => {
-    // A login since start: connect owns the gates now.
-    if ((await loadCredentials()) !== null) return
+    if (await opts.paused?.()) return
+    await opts.before?.()
     // With a gate go the settings that switch it off, which only the guard writes.
     const files = [...new Set([file, ...hookSwitches(root).filter((s) => s.switchesOnly).map((s) => s.file)])]
     const before = await Promise.all(files.map(stamp))
@@ -125,13 +152,13 @@ export async function keepLocalGates(opts: KeepOptions): Promise<(() => Promise<
     const after = await Promise.all(files.map(stamp))
     const back = files.filter((_, i) => after[i] !== before[i])
     if (back.length === 0) return warnNotInForce()
-    for (const f of back) warn(`Put back ${f}: something other than Intutic changed it, and the gates depend on it. To change it yourself, stop \`${opts.command}\` first.`)
+    for (const f of back) warn(`Put back ${f}: something other than Intutic changed it, and the gates depend on it. To change it yourself, ${opts.toChange} first.`)
   }
   const guard = startWatcher(root, [], (file) => {
     if (!isGuardedPath(file, root)) return Promise.resolve()
     running = running.then(() => keepInForce(file)).catch((err: unknown) => {
       warn(`Could not check ${file}: ${err instanceof Error ? err.message : String(err)}`)
-    })
+    }).finally(() => opts.after?.())
     return running
   })
   return async () => {

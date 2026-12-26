@@ -8,6 +8,7 @@
  * Platform support:
  *   - macOS : LaunchAgent/LaunchDaemon (LaunchDaemon requires root/system flag)
  *   - Linux : systemd user/system service (system service requires root/system flag)
+ *   - Windows: `intutic gates watch` only, as a scheduled task
  *
  * WS-5 — Q3 Layer 4 (LaunchAgent / systemd persistence) & WS-5MCP
  *
@@ -17,12 +18,16 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as os from 'node:os'
-import { realpathSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { loadConfig } from '../config/store.js'
 import { resolveControlPlaneUrl } from '../config/paths.js'
 import { localProxyBinary } from '../lib/proxyBinary.js'
 import { localProxyPort } from '../lib/localProxy.js'
+import { compile } from '../lib/lockWindows.js'
+import { systemGates, type GatedUser } from '../lib/systemGates.js'
+import { KEEPER } from '../lib/watchWindows.js'
+import { addTask, endTask, hasTask, ownSid, removeTask, startTask, stopTask, system32, SYSTEM_SID } from '../lib/windowsTask.js'
 
 // ── Error definitions ──────────────────────────────────────────────────
 
@@ -142,6 +147,19 @@ export function getServicePaths(system: boolean, target: ServiceTarget, platform
       logsDir,
       logPath: path.join(logsDir, `${logStem}.log`),
       errPath: path.join(logsDir, `${logStem}.err`),
+    }
+  } else if (platform === 'win32') {
+    // The system's has no script: the task starts its program (lib/watchWindows.ts).
+    const dir = system ? path.join(process.env.ProgramData || 'C:\\ProgramData', 'Intutic', 'system-gates') : path.join(os.homedir(), '.intutic', 'services')
+    const logsDir = system ? dir : path.join(os.homedir(), '.intutic', 'logs')
+    return {
+      // Every user's tasks are in one list.
+      label: system ? label : `${label}.${os.userInfo().username}`,
+      targetDir: dir,
+      targetPath: path.join(dir, system && target === 'gates' ? 'keep.exe' : `${label}.cmd`),
+      logsDir,
+      logPath: path.join(logsDir, `${logStem}.log`),
+      errPath: path.join(logsDir, `${logStem}.log`),
     }
   } else {
     const dir = system ? '/etc/systemd/system' : path.join(os.homedir(), '.config', 'systemd', 'user')
@@ -551,6 +569,8 @@ interface ServiceProcess {
   docs: string
   argv: string[]
   env: Record<string, string>
+  /** Further lines for the `[Service]` section of a systemd unit. */
+  unit?: string[]
 }
 
 const xml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -622,10 +642,29 @@ ${envLines}
 
 StandardOutput=append:${paths.logPath}
 StandardError=append:${paths.errPath}
-
+${(p.unit ?? []).map((line) => `${line}\n`).join('')}
 [Install]
 WantedBy=${system ? 'multi-user.target' : 'default.target'}
 `
+}
+
+/** One word of a batch file: `%` starts a variable there. */
+const batchWord = (word: string) => `"${word.replace(/%/g, '%%')}"`
+
+/** What a scheduled task of the user's runs: the process, again five seconds after it has ended. */
+function serviceScript(p: ServiceProcess): string {
+  const { logPath } = getServicePaths(false, p.target, 'win32')
+  return [
+    '@echo off',
+    // This file is UTF-8, and so may a folder's name be.
+    'chcp 65001 >nul',
+    ...Object.entries(p.env).map(([k, v]) => `set ${batchWord(`${k}=${v}`)}`),
+    ':again',
+    `${p.argv.map(batchWord).join(' ')} >>${batchWord(logPath)} 2>&1`,
+    `${batchWord(system32('ping.exe'))} -n 6 127.0.0.1 >nul`,
+    'goto again',
+    '',
+  ].join('\r\n')
 }
 
 const proxyProcess = (opts: ResolvedProxyOptions): ServiceProcess => ({
@@ -655,6 +694,7 @@ const gatesProcess = (opts: GatesServiceOptions): ServiceProcess => ({
 
 export const buildGatesPlist = (opts: GatesServiceOptions): string => servicePlist(gatesProcess(opts), false)
 export const buildGatesUnit = (opts: GatesServiceOptions): string => serviceUnit(gatesProcess(opts), false)
+export const buildGatesScript = (opts: GatesServiceOptions): string => serviceScript(gatesProcess(opts))
 
 /** The variables that say where a harness keeps the files the gates are in; a service has none of the shell's. */
 const HARNESS_HOME_VARIABLES = ['CODEX_HOME', 'DSH_HOME', 'XDG_CONFIG_HOME', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR', 'OPENCLAW_WORKSPACE_DIR']
@@ -664,7 +704,7 @@ const HARNESS_HOME_VARIABLES = ['CODEX_HOME', 'DSH_HOME', 'XDG_CONFIG_HOME', 'OP
  * one running: Homebrew's own path has the version in it, and the next upgrade
  * would leave the service without a program.
  */
-function thisCli(): string[] {
+export function thisCli(): string[] {
   const here = realpathSync(process.execPath)
   const onPath = (process.env.PATH ?? '').split(path.delimiter).map((dir) => path.join(dir, 'node'))
   const node = onPath.find((file) => {
@@ -1181,6 +1221,15 @@ export async function standaloneServiceStatus(target: StandaloneTarget): Promise
       }
       break
     }
+    case 'win32': {
+      for (const system of [false, true]) {
+        const { label } = getServicePaths(system, target)
+        console.log(`\n--- ${TITLE[target]} ${system ? 'System-level' : 'User-level'} Status ---`)
+        if (hasTask(label)) execFileSync(system32('schtasks.exe'), ['/query', '/tn', label, '/fo', 'list'], { stdio: 'inherit' })
+        else console.log(`⬜ ${TITLE[target]}: not installed`)
+      }
+      break
+    }
   }
 }
 
@@ -1216,6 +1265,13 @@ export async function standaloneServiceStop(target: StandaloneTarget): Promise<v
           }
         }
       }
+      break
+    }
+    case 'win32': {
+      const paths = getServicePaths(false, target)
+      if (!hasTask(paths.label)) break
+      stopTask(paths.label, paths.targetPath)
+      console.log(`✅ Successfully stopped the ${target} task.`)
       break
     }
   }
@@ -1254,6 +1310,13 @@ export async function standaloneServiceStart(target: StandaloneTarget): Promise<
       }
       break
     }
+    case 'win32': {
+      const paths = getServicePaths(false, target)
+      if (!hasTask(paths.label)) break
+      startTask(paths.label)
+      console.log(`✅ Successfully started the ${target} task.`)
+      break
+    }
   }
 }
 
@@ -1284,6 +1347,75 @@ export async function installGatesService(opts: { dryRun?: boolean } = {}): Prom
   const env = Object.fromEntries(HARNESS_HOME_VARIABLES.flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : [])))
   const gates = gatesProcess({ argv: thisCli(), env })
   await installStandaloneService(gates, opts, [`Runs   : ${gates.argv.join(' ')}`])
+}
+
+/**
+ * The service `sudo intutic gates install --system` leaves behind: the bundled
+ * watcher (systemWatch.ts), started as root by files only root can change.
+ */
+export async function installSystemGatesService(opts: {
+  node: string; script: string; env: Record<string, string>; user: GatedUser; workspaceRoot: string; settings: ServiceSettings
+}): Promise<void> {
+  const { homes } = opts.settings
+  if (process.platform === 'win32') return installKeeper(opts)
+  await installStandaloneService(
+    {
+      target: 'gates',
+      description: 'Intutic — keeps the hook gates in force, for the user an administrator named',
+      docs: 'https://docs.intutic.ai/reference/cli',
+      argv: [opts.node, opts.script],
+      // Another thread of io_uring would keep the rights the process set aside.
+      env: { ...homes, ...opts.env, HOME: opts.user.home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LOG_LEVEL: 'warn', UV_USE_IO_URING: '0' },
+      unit: [
+        'NoNewPrivileges=yes',
+        'CapabilityBoundingSet=CAP_SETUID CAP_SETGID',
+        'ProtectSystem=strict',
+        `ReadWritePaths=${[opts.user.home, opts.workspaceRoot, ...Object.values(homes)].map((dir) => unitWord(`-${dir}`)).join(' ')}`,
+      ],
+    },
+    { system: true },
+    [`Runs   : ${opts.script}`, `Keeps  : the gates of ${opts.workspaceRoot}, as ${opts.user.name}`],
+  )
+}
+
+/** What the service needs to know of the user's own settings, read with their rights. */
+export interface ServiceSettings {
+  /** The folders of the agents' own files that are not where they usually are. */
+  homes: Record<string, string>
+  /** On Windows, what `cmd` runs before each command of the user's. */
+  autoRun: string
+}
+
+export function serviceSettings(): ServiceSettings {
+  const homes = Object.fromEntries(HARNESS_HOME_VARIABLES.flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : [])))
+  let autoRun = ''
+  try {
+    const query = process.platform === 'win32' ? ['query', 'HKCU\\Software\\Microsoft\\Command Processor', '/v', 'AutoRun'] : null
+    if (query) autoRun = /AutoRun\s+REG_(?:EXPAND_)?SZ\s+(.*\S)/.exec(execFileSync(system32('reg.exe'), query, { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }))?.[1] ?? ''
+  } catch {
+    // There is none.
+  }
+  return { homes, autoRun }
+}
+
+/** The Windows service: a task of the system's that starts the watcher with the user's rights (lib/watchWindows.ts). */
+async function installKeeper(opts: Parameters<typeof installSystemGatesService>[0]): Promise<void> {
+  const { user, settings } = opts
+  const paths = getServicePaths(true, 'gates')
+  if (hasTask(paths.label)) endTask(paths.label)
+  // Its last run may take a moment to end.
+  await fs.rm(paths.targetPath, { recursive: true, force: true, maxRetries: 20 })
+  const { SystemRoot } = await compile(KEEPER, paths.targetDir, 'keep')
+  const [roaming, local] = [path.join(user.home, 'AppData', 'Roaming'), path.join(user.home, 'AppData', 'Local')]
+  const env = {
+    ...settings.homes, ...opts.env, SystemRoot, USERPROFILE: user.home, APPDATA: roaming, LOCALAPPDATA: local, TEMP: path.join(local, 'Temp'), LOG_LEVEL: 'warn',
+  }
+  addTask({
+    name: paths.label,
+    description: 'Intutic - keeps the hook gates in force, for the user an administrator named',
+    sid: SYSTEM_SID,
+    argv: [paths.targetPath, user.sid!, paths.logPath, settings.autoRun, ...Object.entries(env).map(([k, v]) => `${k}=${v}`), '--', opts.node, opts.script],
+  }, paths.targetDir)
 }
 
 async function installStandaloneService(p: ServiceProcess, opts: { dryRun?: boolean; system?: boolean }, about: string[]): Promise<void> {
@@ -1335,6 +1467,34 @@ async function installStandaloneService(p: ServiceProcess, opts: { dryRun?: bool
       await fs.writeFile(paths.targetPath, unit, 'utf-8')
       for (const step of proxySystemdSteps(system, paths.unitName!)) execFileSync('systemctl', step)
       console.log(`\n✅ ${TITLE[p.target]} systemd ${system ? 'system' : 'user'} unit installed and started.`)
+      break
+    }
+    case 'win32': {
+      if (p.target !== 'gates') {
+        console.log(`\n⚠️  On Windows only the gates can run as a service (--gates).`)
+        break
+      }
+      const paths = getServicePaths(system, p.target)
+      console.log(`\n📦 Installing ${p.target} as the scheduled task ${paths.label}`)
+      for (const line of about) console.log(`   ${line}`)
+      const script = serviceScript(p)
+      if (opts.dryRun) {
+        console.log(`\n[dry-run] Would write ${paths.targetPath}:`)
+        console.log(script)
+        return
+      }
+      if (hasTask(paths.label)) stopTask(paths.label, paths.targetPath)
+      await fs.mkdir(paths.targetDir, { recursive: true })
+      await fs.mkdir(paths.logsDir, { recursive: true })
+      await fs.writeFile(paths.targetPath, script, 'utf-8')
+      addTask({
+        name: paths.label,
+        description: p.description,
+        sid: ownSid(),
+        // Without a window: conhost keeps the console to itself.
+        argv: [system32('conhost.exe'), '--headless', system32('cmd.exe'), '/d', '/c', paths.targetPath],
+      })
+      console.log(`\n✅ ${TITLE[p.target]} task installed and started. It runs while you are signed in.`)
       break
     }
     default:
@@ -1395,6 +1555,21 @@ export async function uninstallStandaloneService(target: StandaloneTarget, opts:
         }
       }
       console.log(`✅ ${TITLE[target]} systemd ${system ? 'system' : 'user'} unit removed.`)
+      break
+    }
+    case 'win32': {
+      console.log(`\n🗑  Removing the ${target} task: ${paths.label}`)
+      if (!opts.dryRun) {
+        if (hasTask(paths.label)) {
+          if (system) endTask(paths.label)
+          else stopTask(paths.label, paths.targetPath)
+          removeTask(paths.label)
+        }
+        const sid = system && systemGates()?.user?.sid
+        if (sid && existsSync(paths.targetPath)) execFileSync(paths.targetPath, ['release', sid], { stdio: 'ignore', windowsHide: true })
+        await fs.rm(paths.targetPath, { recursive: true, force: true, maxRetries: 20 })
+      }
+      console.log(`✅ ${TITLE[target]} task removed.`)
       break
     }
     default:

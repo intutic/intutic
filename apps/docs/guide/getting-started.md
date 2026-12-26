@@ -348,7 +348,9 @@ process.
 `.intutic/sops/` changes, it rewrites them, and when anything else changes a
 gate or turns it off, it [puts it back](/reference/cli#intutic-start)
 (`intutic start --no-gates` leaves them alone). To keep the gates without the proxy
-running, install the service: `intutic daemon install --gates`.
+running, install the service: `intutic daemon install --gates`. For gates that no program of
+yours can change or stop, run
+[`sudo intutic gates install --system`](/reference/cli#system-gates) (on Windows without `sudo`).
 
 Now, every LLM API call and tool execution is evaluated pre-flight.
 

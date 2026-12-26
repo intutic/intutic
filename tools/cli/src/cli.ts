@@ -349,6 +349,17 @@ program
     await runStart(opts)
   })
 
+/** Under `sudo`, goes on as the user who typed it, before anything that reads their files is loaded. */
+async function userUnderSudo() {
+  const { becomeUser } = await import('./lib/systemGates.js')
+  try {
+    return becomeUser()
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err))
+    process.exit(1)
+  }
+}
+
 const gatesCmd = program
   .command('gates')
   .description('Harness hook gates and rules files, without a control plane')
@@ -365,12 +376,31 @@ gatesCmd
   .option('--route', "Also point the harnesses' LLM traffic at the local proxy, which must then be running (e.g. `intutic daemon install --proxy`)")
   .option('--dry-run', 'Print what would be written, and write nothing')
   .option('--workspace <path>', 'Workspace to write into (default: the one `intutic init` recorded)')
-  .action(async (opts) => {
+  .option('--system', "Also install a copy only an administrator can change, in each agent's administrator settings, and a service that keeps your own gates in place (run it with sudo; Windows asks for an administrator)")
+  // What Windows starts as the administrator: see `handOver` in commands/gates.ts.
+  .addOption(new Option('--job <file...>').hideHelp())
+  .action(async ({ system, job, ...opts }) => {
     // The writers log each file at info, as JSON; the command prints its own
     // list. Warnings (a file left alone because it does not parse) still show.
     process.env.LOG_LEVEL ??= 'warn'
-    const { runGatesInstall } = await import('./commands/gates.js')
-    await runGatesInstall(opts)
+    if (job) {
+      const { readJob } = await import('./lib/systemGates.js')
+      const read = readJob(job[0], job[1])
+      return (await import('./commands/gates.js')).runSystemGatesJob(read, job[1])
+    }
+    const user = system ? await userUnderSudo() : null
+    const { runGatesInstall, runSystemGatesInstall } = await import('./commands/gates.js')
+    await (user ? runSystemGatesInstall(opts, user) : runGatesInstall(opts))
+  })
+
+gatesCmd
+  .command('uninstall')
+  .description('Remove the gates `intutic gates install --system` put on this machine; `intutic disconnect` removes your own')
+  .requiredOption('--system', 'The administrator\'s copy (run it with sudo; Windows asks for an administrator)')
+  .action(async () => {
+    await userUnderSudo()
+    const { runSystemGatesUninstall } = await import('./commands/gates.js')
+    await runSystemGatesUninstall()
   })
 
 gatesCmd
@@ -685,9 +715,8 @@ function defineDaemonInstall(cmd: Command): Command {
     .option('--egress-allow <list>', 'With --proxy: the egress allow list, comma-separated hosts and addresses (INTUTIC_EGRESS_ALLOW)')
     .action(async (opts, cmd) => {
       if (opts.gates) {
-        // The gates are in this user's home directory, so there is no
-        // machine-wide service to keep them.
-        if (opts.system) cmd.error("error: option '--gates' cannot be used with option '--system'")
+        // The machine-wide service comes with the gates only an administrator can change.
+        if (opts.system) cmd.error("error: option '--gates' cannot be used with option '--system'; use `intutic gates install --system`")
         const { installGatesService } = await import('./commands/install-daemon.js')
         await installGatesService({ dryRun: opts.dryRun })
         return
@@ -738,7 +767,8 @@ function defineDaemonUninstall(cmd: Command): Command {
     .option('--mcp', 'Uninstall the MCP proxy daemon instead of the sync-daemon')
     .option('--proxy', 'Uninstall the standalone intutic-proxy service instead of the sync-daemon')
     .option('--gates', 'Uninstall the gates service instead of the sync-daemon')
-    .action(async (opts) => {
+    .action(async (opts, cmd) => {
+      if (opts.gates && opts.system) cmd.error("error: option '--gates' cannot be used with option '--system'; use `intutic gates uninstall --system`")
       const { uninstallDaemon, uninstallMcpDaemon, uninstallStandaloneService } = await import('./commands/install-daemon.js')
       const scope = { dryRun: opts.dryRun, system: opts.system }
       if (opts.gates || opts.proxy) await uninstallStandaloneService(opts.gates ? 'gates' : 'proxy', scope)

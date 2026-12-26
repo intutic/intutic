@@ -50,7 +50,8 @@ gate scripts, the entries that register them, the policy snapshot and the settin
 | Layer | What it does | Where |
 |---|---|---|
 | **Put back** | Restores them within about a second when anything other than Intutic changes or deletes them. The change happens first and is undone after | While `intutic start`, [`intutic exec`](/reference/cli#intutic-exec) or [`intutic gates watch`](/reference/cli#intutic-gates-watch) runs (with a control plane, the sync daemon). [`intutic daemon install --gates`](/reference/cli#intutic-daemon-install) runs `gates watch` as a service, from login on |
-| **Lock** | [`intutic exec --lock-gates`](/reference/cli#lock-gates): the operating system refuses the change, to the agent and to every program it starts | macOS, and Linux with bubblewrap |
+| **Lock** | [`intutic exec --lock-gates`](/reference/cli#lock-gates): the operating system refuses the change, to the agent and to every program it starts | macOS, Linux with bubblewrap, and Windows |
+| **Administrator** | [`intutic gates install --system`](/reference/cli#system-gates): a second copy of the gates, registered in the agent's administrator settings, that no program of yours can change, and a service none of them can stop, which puts your own gates back | Claude Code, Codex, Gemini CLI, Cursor, Windsurf, OpenCode and GitHub Copilot; the service for every harness. macOS, Linux and Windows |
 | **Sandbox** | [`intutic exec --sandbox`](/guide/sandboxed-execution): the agent sees only the project, with these files read-only | Docker |
 
 With none of them running, [`intutic doctor`](/reference/cli-doctor) names what it finds changed.
@@ -65,12 +66,14 @@ With none of them running, [`intutic doctor`](/reference/cli-doctor) names what 
 
 Only the value that turns the gate off is changed back.
 
-The first layer is for programs that change these files on the way to something else: outside a
-lock or a sandbox, every program an agent starts has your own permissions, and could stop the
-command that puts them back. The lock takes that away for these files, and leaves the agent
-everything else you can do. It does not reach a program that was already running and does
+The first layer is for programs that change these files on the way to something else: every
+program an agent starts has your own permissions, and could stop the command that puts them back.
+The lock takes that away for these files while one agent runs, and leaves the agent everything
+else you can do. On macOS and Linux it does not reach a program that was already running and does
 something when the agent asks, such as Docker or tmux, or what an agent leaves behind for you to
-run later. Run an agent you do not trust in the sandbox.
+run later. The administrator's copy has none of these gaps, since no program of yours has the
+rights to change it. An agent that has an administrator's rights itself, such as `sudo` without a
+password, is held by none of the three. Run an agent you do not trust in the sandbox.
 
 ### Refusal codes in a JSON decision {#hook-refusal-codes}
 

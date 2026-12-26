@@ -148,6 +148,11 @@ function windsurfJetBrainsUserDir(): string {
  *  signal Cascade recognizes. */
 const CASCADE_HOOK_EVENTS = ['pre_run_command', 'pre_write_code', 'pre_mcp_tool_use'] as const
 
+/** The entry that runs the gate, for every Cascade pre-hook event. */
+export function buildCascadeHooks(command: string): Record<string, Array<{ command: string }>> {
+  return Object.fromEntries(CASCADE_HOOK_EVENTS.map((event) => [event, [{ command }]]))
+}
+
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
@@ -164,9 +169,9 @@ async function mergeCascadeHooksJson(filePath: string, hookScriptPath: string, w
   if (existing === null) return
   const command = `node "${hookScriptPath}"`
   const hooks: Record<string, unknown> = isRecord(existing.hooks) ? { ...existing.hooks } : {}
-  for (const event of CASCADE_HOOK_EVENTS) {
+  for (const [event, ours] of Object.entries(buildCascadeHooks(command))) {
     const current = Array.isArray(hooks[event]) ? (hooks[event] as unknown[]) : []
-    hooks[event] = [...current.filter((e) => !(isRecord(e) && e.command === command)), { command }]
+    hooks[event] = [...current.filter((e) => !(isRecord(e) && e.command === command)), ...ours]
   }
   // Provenance fields earlier versions stamped when they owned the whole file.
   delete existing._comment
@@ -176,7 +181,7 @@ async function mergeCascadeHooksJson(filePath: string, hookScriptPath: string, w
   await atomicWriteJson(filePath, { ...existing, hooks })
 }
 
-function buildHookScript(proxyUrl: string, workspaceRoot: string, workspaceId: string): string {
+export function buildWindsurfGate(proxyUrl: string, workspaceRoot: string, workspaceId: string): string {
   const hookEventsLog = path.join(workspaceRoot, '.intutic', 'events', 'hook-events.jsonl')
   return `#!/usr/bin/env node
 /**
@@ -336,7 +341,7 @@ export async function writeWindsurfHooks(
 
   const hookScriptPath = path.join(hookScriptDir, 'windsurf-check.js')
 
-  await writeGateFile(hookScriptPath, workspaceRoot, buildHookScript(proxyUrl, workspaceRoot, workspaceId), 0o755)
+  await writeGateFile(hookScriptPath, workspaceRoot, buildWindsurfGate(proxyUrl, workspaceRoot, workspaceId), 0o755)
 
   // 1. User-level hooks — Desktop's path.
   await mergeCascadeHooksJson(path.join(windsurfUserDir(), 'hooks.json'), hookScriptPath, workspaceRoot)

@@ -10,6 +10,7 @@ import {
   buildProxyPlist,
   buildProxyUnit,
   buildGatesPlist,
+  buildGatesScript,
   buildGatesUnit,
   proxyServiceEnv,
   serviceEgressOptions,
@@ -20,6 +21,7 @@ import {
   checkRootPrivileges,
   ElevationRequiredError
 } from './install-daemon.js'
+import { taskXml } from '../lib/windowsTask.js'
 
 // launchd and systemd only: the command says so on Windows.
 describe.skipIf(process.platform === 'win32')('Daemon Installer Configuration Builder', () => {
@@ -292,6 +294,18 @@ describe.skipIf(process.platform === 'win32')('Daemon Installer Configuration Bu
   })
 })
 
+describe('gates service on Windows', () => {
+  it('the Windows script does too, and starts it again, with a % in a path kept as it is', () => {
+    const script = buildGatesScript({ argv: ['C:\\Program Files\\nodejs\\node.exe', 'C:\\100%\\cli.js'], env: { CODEX_HOME: 'D:\\my codex' } })
+    expect(script).toContain('\r\nset "CODEX_HOME=D:\\my codex"\r\n:again\r\n"C:\\Program Files\\nodejs\\node.exe" "C:\\100%%\\cli.js" "gates" "watch" >>"')
+    expect(script).toMatch(/\r\ngoto again\r\n$/)
+    const task = taskXml({ name: 'x', description: 'a & b', sid: 'S-1-5-21-1', argv: ['conhost.exe', '--headless', 'cmd.exe', '/c', 'C:\\my home\\x.cmd'] })
+    expect(task).toContain('<Arguments>--headless cmd.exe /c "C:\\my home\\x.cmd"</Arguments>')
+    expect(task).toContain('<Description>a &amp; b</Description>')
+    expect(task).toContain('<LogonType>InteractiveToken</LogonType>')
+  })
+})
+
 describe('every daemon entry point is reachable from the CLI', () => {
   // `installMcpDaemon` and `uninstallMcpDaemon` were written, exported and
   // covered by the builder tests above, and no command ever called them: every
@@ -307,7 +321,8 @@ describe('every daemon entry point is reachable from the CLI', () => {
   // Comments stripped before matching. The first version of this test passed
   // for `installMcpDaemon` while the wiring was neutralised, because a comment
   // in cli.ts named the function — prose about a call is not a call.
-  const cliSrc = readFileSync(join(here, '..', 'cli.ts'), 'utf8')
+  // gates.ts: `gates install --system` brings a service with it.
+  const cliSrc = (readFileSync(join(here, '..', 'cli.ts'), 'utf8') + readFileSync(join(here, 'gates.ts'), 'utf8'))
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/^\s*\/\/.*$/gm, '')
 

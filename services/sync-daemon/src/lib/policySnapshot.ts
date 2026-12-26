@@ -110,7 +110,7 @@ import {
   type ServedGateRecord,
 } from '@intutic/shared-types'
 import { toRulesLine, GATE_VERSION, RULES_COLUMNS } from '../harness/gateBody.js'
-import { writeFileAtomic } from './atomicWrite.js'
+import { lastWritten, trustsOnlyOwnWrites, writeFileAtomic } from './atomicWrite.js'
 import {
   DESTRUCTIVE_COMMAND_PATTERNS,
   SKILL_CONTENT_PATTERNS,
@@ -1715,11 +1715,12 @@ export async function restoreVerifiedSnapshot(
 async function restoreVerifiedFiles(snapshotDir: string): Promise<'intact' | 'restored' | 'unverifiable'> {
   const read = (file: string) => fs.readFile(file, 'utf-8').catch(() => null)
   const verifiedDir = path.join(snapshotDir, VERIFIED_SNAPSHOT_DIR)
+  const kept = (name: string) => (trustsOnlyOwnWrites() ? (lastWritten(path.join(snapshotDir, name)) ?? null) : read(path.join(verifiedDir, name)))
   const [liveRules, liveJson, keptRules, keptJson] = await Promise.all([
     read(path.join(snapshotDir, SNAPSHOT_RULES)),
     read(path.join(snapshotDir, SNAPSHOT_JSON)),
-    read(path.join(verifiedDir, SNAPSHOT_RULES)),
-    read(path.join(verifiedDir, SNAPSHOT_JSON)),
+    kept(SNAPSHOT_RULES),
+    kept(SNAPSHOT_JSON),
   ])
   if (keptRules === null || keptJson === null || !snapshotRulesVerify(keptRules)) {
     return liveRules !== null && !snapshotRulesVerify(liveRules) ? 'unverifiable' : 'intact'

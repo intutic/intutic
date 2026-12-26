@@ -3270,7 +3270,7 @@ describe('OpenCode plugin gate', () => {
         "import { pathToFileURL } from 'node:url';",
         'const mod = await import(pathToFileURL(process.argv[2]).href);',
         'const plugin = mod.default;',
-        "if (typeof plugin !== 'function' || typeof plugin.setup !== 'function' || typeof plugin.server !== 'function') {",
+        "if (typeof plugin !== 'object' || typeof plugin.setup !== 'function' || typeof plugin.server !== 'function') {",
         "  console.error('plugin has the wrong shape: ' + typeof plugin); process.exit(4);",
         '}',
         'const shape = process.argv[3], tool = process.argv[4], args = JSON.parse(process.argv[5]);',

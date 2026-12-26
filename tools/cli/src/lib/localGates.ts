@@ -50,6 +50,13 @@ export interface LocalGatesOptions {
   routing: boolean
   /** Compute and report, write nothing. */
   dryRun?: boolean
+  /**
+   * The folder whose `.intutic` holds the SOPs and decide pins the snapshot is
+   * compiled from, when the user's own are not to be trusted
+   * (lib/systemGates.ts). The rules files, which refuse nothing, still follow
+   * the workspace's.
+   */
+  policyFrom?: string
   /** Where warnings go. */
   warn?: (line: string) => void
 }
@@ -202,11 +209,12 @@ export async function installLocalGates(opts: LocalGatesOptions): Promise<LocalG
     onError: (err) =>
       warn(`Could not read every local SOP in .intutic/sops; the rules files are written without the ones that failed: ${err instanceof Error ? err.message : String(err)}`),
   })
-  const holdTokens = await localHoldTokensFor(root, [], undefined, harnesses as HarnessType[])
+  const policy = opts.policyFrom ?? root
+  const holdTokens = await localHoldTokensFor(policy, [], undefined, harnesses as HarnessType[])
   // Every local SOP's decide: rules, whatever the session selected, as for
   // the holds: the selection narrows the rules files, never what is enforced.
-  const allSops = await loadLocalSopEntries(root, harnesses as HarnessType[], { ignoreSelection: true })
-  const decideRules = await localDecideRules(allSops, { decideDir: node_path.join(homedir(), '.intutic', 'decide') })
+  const allSops = await loadLocalSopEntries(policy, harnesses as HarnessType[], { ignoreSelection: true })
+  const decideRules = await localDecideRules(allSops, { decideDir: node_path.join(opts.policyFrom ?? homedir(), '.intutic', 'decide') })
   for (const line of [...unreadableDecideLines(allSops), ...notedDecideRules(allSops), ...crowdedDecideTools(allSops)]) warn(line)
 
   // Every local SOP's rule records and lane holds: qualified
@@ -252,7 +260,7 @@ export async function installLocalGates(opts: LocalGatesOptions): Promise<LocalG
   // A key left by an earlier connect makes every gate post its events to that
   // control plane. With no login here, nothing should.
   const runtimeEnv = node_path.join(home, '.intutic', 'env', 'runtime.env')
-  if ((await loadCredentials()) === null && (await staleRuntimeKey(runtimeEnv))) {
+  if (!opts.policyFrom && (await loadCredentials()) === null && (await staleRuntimeKey(runtimeEnv))) {
     if (!dryRun) await writeRuntimeEnv({ controlPlaneUrl: '', apiKey: '', workspaceId: '', envPath: runtimeEnv })
     files.push(runtimeEnv)
   }

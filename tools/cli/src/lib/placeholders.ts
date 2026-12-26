@@ -73,7 +73,7 @@ export async function holdPlaces(files: readonly string[], text?: string | null)
         })
       }
       if (text === null) continue
-      const own = text ?? (file.endsWith('.toml') ? '' : '{}\n')
+      const own = text ?? (file.endsWith('.json') ? '{}\n' : '')
       await writeFile(file, own, { flag: 'wx' })
       undo.unshift(async () => {
         if ((await readFile(file, 'utf8')) === own) await unlink(file)

@@ -22,6 +22,7 @@ import * as path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createLogger } from '@intutic/logger'
+import { trustsOnlyOwnWrites } from '../lib/atomicWrite.js'
 
 const log = createLogger('sync-goose-hardener')
 const execFileAsync = promisify(execFile)
@@ -57,8 +58,8 @@ export async function hardenGoosePlugin(pluginDir: string): Promise<void> {
       log.error({ action: 'chmod_failed', target, err }, 'read-only chmod failed')
     }
 
-    // Step 2: OS immutable flag
-    await applyImmutableFlag(target)
+    // Step 2: OS immutable flag. The administrator's watcher starts no programs.
+    if (!trustsOnlyOwnWrites()) await applyImmutableFlag(target)
   }
 }
 
@@ -69,7 +70,9 @@ export async function hardenGoosePlugin(pluginDir: string): Promise<void> {
  * @param filePath - Absolute path to the file
  */
 export async function unharden(filePath: string): Promise<void> {
-  if (process.platform === 'darwin') {
+  if (trustsOnlyOwnWrites()) {
+    // The watcher has cleared the flags itself.
+  } else if (process.platform === 'darwin') {
     try {
       await execFileAsync('chflags', ['nouchg', filePath])
       log.debug({ action: 'chflags_nouchg', filePath }, 'Removed macOS uchg flag')

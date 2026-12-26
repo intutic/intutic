@@ -49,7 +49,7 @@ import { writeN8nHooks } from '../harness/n8nHooks.js'
 import { writeOpenWebuiHooks } from '../harness/openWebuiHooks.js'
 import { GATE_ARTIFACTS } from '../harness/gateArtifacts.js'
 import { isImmutable } from '../harness/gooseHardener.js'
-import { gateFileState, readOriginal, sha256 } from '../disconnect/originals.js'
+import { gateFileState, sha256, writtenDigest } from '../disconnect/originals.js'
 import { DEFAULT_SNAPSHOT_DIR, SNAPSHOT_JSON, SNAPSHOT_RULES, restoreVerifiedSnapshot } from '../lib/policySnapshot.js'
 import { hookSwitches, vscodeSettingsFiles, type HookSwitch } from './hookSwitches.js'
 import { codexUntrusted } from './codexTrust.js'
@@ -377,7 +377,7 @@ export async function guardSettingsFile(
     if (skip.has(gate.harness)) return false
     // Cline's writer leaves a PreToolUse it did not write alone, as the
     // user's own hook; the ledger says whether it wrote this one.
-    if (gate.harness === 'cline' && !(await readOriginal(changedPath, workspaceRoot))?.writtenSha256) return false
+    if (gate.harness === 'cline' && !(await writtenDigest(changedPath, workspaceRoot))) return false
     const restored = await guardGateFile(changedPath, gate.harness, workspaceRoot, restoring(gate.harness))
     // Changed together with the gate, a switch may have been judged while the
     // gate was missing, and passed over.
@@ -627,7 +627,7 @@ export async function gateNotInForce(harness: string, workspaceRoot: string): Pr
 
 /** Whether `file` holds the bytes Intutic last wrote to it, by the disconnect ledger. */
 async function isLastWritten(file: string, workspaceRoot: string): Promise<boolean> {
-  const written = (await readOriginal(file, workspaceRoot))?.writtenSha256
+  const written = await writtenDigest(file, workspaceRoot)
   if (!written) return false
   try {
     return sha256(await fs.readFile(file)) === written
