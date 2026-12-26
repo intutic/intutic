@@ -25,7 +25,7 @@ import { emitJsGate, emitJsFailClosedPrelude,
 } from './gateBody.js'
 import { emitRedactor } from './holdRedaction.js'
 import { readJsonObjectForMerge } from './jsonMergeTarget.js'
-import { keepOriginal, noteWritten, readOriginal } from '../disconnect/originals.js'
+import { keepOriginal, noteWritten, readOriginal, writeGateFile } from '../disconnect/originals.js'
 import { runsGate } from '../disconnect/recognise.js'
 import { recordGateSightings } from './gateSightings.js'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
@@ -555,7 +555,7 @@ process.stdin.on('end', async () => {
   // artifact set is a partition, so the collision cannot come back unnoticed.
   // Atomic: Claude Code blocks only on exit 2, so a hook that ran a
   // half-written gate and crashed would let the call through.
-  await writeFileAtomic(node_path.join(hookScriptDir, 'claude-code-check.js'), hookScriptContent)
+  await writeGateFile(node_path.join(hookScriptDir, 'claude-code-check.js'), workspaceRoot, hookScriptContent)
 
   // Write local settings config
   const localClaudeDir = node_path.join(workspaceRoot, '.claude')

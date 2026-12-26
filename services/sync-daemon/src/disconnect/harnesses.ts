@@ -53,7 +53,7 @@ import { PI_AGENT_DIR, PI_EXTENSION_FILE, PI_EXTENSION_MARKER } from '../harness
 import { hermesHome } from '../harness/hermesHooks.js'
 import { CLINE_WINDOWS_HOOK } from '../harness/clineHooks.js'
 import { unharden } from '../harness/gooseHardener.js'
-import { pruneLedger, readOriginal, sha256 } from './originals.js'
+import { forgetOriginal, pruneLedger, readOriginal, sha256 } from './originals.js'
 import { ENV_INTUTIC_WRITERS } from '../configWriter.js'
 import {
   allEdits,
@@ -120,7 +120,11 @@ async function intuticFile(plan: DisconnectPlan, file: string): Promise<void> {
 
 /** Deletes gate scripts from a workspace's (or the home) `.intutic/hooks/`. */
 async function gateScripts(plan: DisconnectPlan, root: string, names: readonly string[]): Promise<void> {
-  for (const name of names) await intuticFile(plan, join(root, '.intutic', 'hooks', name))
+  for (const name of names) {
+    const file = join(root, '.intutic', 'hooks', name)
+    await intuticFile(plan, file)
+    plan.quiet(file, () => forgetOriginal(file, root))
+  }
   plan.removeIfEmpty(join(root, '.intutic', 'hooks'))
 }
 

@@ -35,7 +35,7 @@ import { execSync } from 'node:child_process'
 import pc from 'picocolors'
 
 import { CONTROL_PLANE_PRODUCT_RELEASED, NO_CONTROL_PLANE_MESSAGE, gateKindForHarness, type HarnessType } from '@intutic/shared-types'
-import { findGateFile } from '@intutic/sync-daemon'
+import { findGateFile, gateNotInForce } from '@intutic/sync-daemon'
 import { log } from '../lib/logger.js'
 import { loadCredentials, loadConfig, loadIntegrity } from '../config/store.js'
 import { isSyncDaemonRunning } from '../lib/process.js'
@@ -680,7 +680,8 @@ async function checkPolicySnapshot(): Promise<CheckResult> {
 
 /**
  * Check 8b (open core): a tool-call gate on disk for every recorded harness
- * that has one (`findGateFile`), which `intutic gates install` writes.
+ * that has one (`findGateFile`), which `intutic gates install` writes, and in
+ * force: unchanged, registered, and not switched off (`gateNotInForce`).
  */
 export async function checkLocalGates(): Promise<CheckResult> {
   const name = 'Local Gates'
@@ -696,6 +697,19 @@ export async function checkLocalGates(): Promise<CheckResult> {
   const missing: string[] = []
   for (const h of hooked) {
     if ((await findGateFile(h, config.workspaceRoot, homedir())) === null) missing.push(h)
+  }
+  const idle: string[] = []
+  for (const h of hooked) {
+    const reason = missing.includes(h) ? null : await gateNotInForce(h, config.workspaceRoot)
+    if (reason) idle.push(`${h}: ${reason}`)
+  }
+  if (idle.length > 0) {
+    return {
+      name,
+      passed: false,
+      detail: `Installed but not deciding tool calls — ${idle.join('; ')}${missing.length > 0 ? `; none for ${missing.join(', ')}` : ''}`,
+      remediation: 'Write them again with `intutic gates install`; set a setting that switches one off back yourself. `intutic start` puts both back while it runs.',
+    }
   }
   if (missing.length === 0) {
     return { name, passed: true, detail: `${hooked.length} gate(s) installed: ${hooked.join(', ')}` }

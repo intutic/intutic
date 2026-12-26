@@ -206,11 +206,21 @@ function windowsNodeProcesses(): Array<{ pid: number; command: string }> {
   }
 }
 
-/** PIDs of `intutic connect` processes other than this one. */
-function runningConnects(): number[] {
-  return (process.platform === 'win32' ? windowsNodeProcesses() : getRawProcessList())
-    .filter(({ pid, command }) => pid !== process.pid && /(?:^|[\\/\s])intutic(?:\.js|\.cjs|\.mjs)?\s+connect\b|cli\.js"?\s+connect\b/.test(command))
-    .map(({ pid }) => pid)
+/**
+ * The running Intutic commands, other than this one, that would write the
+ * files back: `intutic connect`, and with no login `intutic start`, unless it
+ * was told to leave the gates alone. Null when there is none.
+ */
+function runningWriters(loggedIn: boolean): string | null {
+  const running = process.platform === 'win32' ? windowsNodeProcesses() : getRawProcessList()
+  const found = running.flatMap(({ pid, command }) => {
+    const verb = /(?:(?:^|[\\/\s])intutic(?:\.js|\.cjs|\.mjs)?|cli\.js"?)\s+(connect|start)\b/.exec(command)?.[1]
+    if (pid === process.pid || !verb || (verb === 'start' && (loggedIn || command.includes('--no-gates')))) return []
+    return [{ verb, pid }]
+  })
+  if (found.length === 0) return null
+  const verbs = [...new Set(found.map((f) => `intutic ${f.verb}`))].join(' or ')
+  return `${verbs} is still running (pid ${found.map((f) => f.pid).join(', ')})`
 }
 
 function show(p: string): string {
@@ -272,17 +282,17 @@ export async function runDisconnect(opts: DisconnectOptions): Promise<void> {
   }
 
   const count = printPlan([services, files, machine], Boolean(opts.dryRun))
-  const others = runningConnects()
   if (opts.dryRun) {
-    if (others.length > 0) log.warn(`intutic connect is running (pid ${others.join(', ')}); stop it before a real run, or it writes everything back.`)
+    const writers = runningWriters(loggedIn)
+    if (writers) log.warn(`${writers}. Stop it before a real run, or it writes everything back.`)
     return
   }
   if (count === 0) return
 
   await services.apply()
-  const still = runningConnects()
-  if (still.length > 0) {
-    log.error(`intutic connect is still running (pid ${still.join(', ')}) and would write everything back. Stop it, then run intutic disconnect again.`)
+  const writers = runningWriters(loggedIn)
+  if (writers) {
+    log.error(`${writers} and would write everything back. Stop it, then run intutic disconnect again.`)
     process.exitCode = 1
     return
   }

@@ -345,8 +345,9 @@ the agent with `intutic exec -- <agent>`, which sets these variables for that
 process.
 
 `intutic start` also keeps the installed gates current: when a rule set under
-`.intutic/sops/` changes, it rewrites them (`intutic start --no-gates` leaves
-them alone).
+`.intutic/sops/` changes, it rewrites them, and when anything else changes a
+gate or turns it off, it [puts it back](/reference/cli#intutic-start)
+(`intutic start --no-gates` leaves them alone).
 
 Now, every LLM API call and tool execution is evaluated pre-flight.
 

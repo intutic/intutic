@@ -898,6 +898,25 @@ describe('intutic disconnect, the command', () => {
     expect(output.join('\n')).toContain(String(running))
   })
 
+  // With no login, a running `intutic start` puts the gates back as connect would.
+  it.skipIf(win32)('refuses while intutic start keeps the local gates, and not while it leaves them alone', async () => {
+    await seedUser()
+    await connectAs(['cursor'])
+    await fs.rm(credentials)
+    const before = await snapshot()
+    await put(psOut, '4242 /usr/local/bin/node /usr/local/bin/intutic start --port 4100\n')
+    await runDisconnect({})
+    expect(process.exitCode).toBe(1)
+    expect(await snapshot()).toEqual(before)
+    expect(output.join('\n')).toContain('intutic start is still running (pid 4242)')
+
+    process.exitCode = undefined
+    await put(psOut, '4242 /usr/local/bin/node /usr/local/bin/intutic start --no-gates\n4243 node cli.js daemon start\n')
+    await runDisconnect({})
+    expect(process.exitCode).toBeUndefined()
+    expect(await snapshot()).not.toEqual(before)
+  })
+
   it('rejects a harness it does not know', async () => {
     await runDisconnect({ harness: 'no-such-harness' })
     expect(process.exitCode).toBe(1)

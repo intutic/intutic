@@ -91,7 +91,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { createLogger } from '@intutic/logger'
-import { keepOriginal, noteProxyUrl } from '../disconnect/originals.js'
+import { keepOriginal, noteProxyUrl, writeGateFile } from '../disconnect/originals.js'
 import { newIso } from '@intutic/id'
 import { readJsonObjectForMerge } from './jsonMergeTarget.js'
 import { emitJsGate, emitJsFailClosedPrelude } from './gateBody.js'
@@ -336,7 +336,7 @@ export async function writeWindsurfHooks(
 
   const hookScriptPath = path.join(hookScriptDir, 'windsurf-check.js')
 
-  await writeFileAtomic(hookScriptPath, buildHookScript(proxyUrl, workspaceRoot, workspaceId), { mode: 0o755 })
+  await writeGateFile(hookScriptPath, workspaceRoot, buildHookScript(proxyUrl, workspaceRoot, workspaceId), 0o755)
 
   // 1. User-level hooks — Desktop's path.
   await mergeCascadeHooksJson(path.join(windsurfUserDir(), 'hooks.json'), hookScriptPath, workspaceRoot)

@@ -26,7 +26,12 @@
  * The refresh never writes routing: whether the harnesses go through the
  * proxy is decided by `gates install --route`, not by starting it. With the
  * gates not installed, one line names the recorded harnesses that have none.
- * `--no-gates` skips both.
+ *
+ * While it runs, start also keeps those gates in force. A gate decides a call
+ * before it runs, so it cannot follow what a program does once it has started:
+ * a gate, its registration, the snapshot or a setting that switches hooks off
+ * is put back when anything else changed it (settingsGuard.ts), and each time
+ * is reported. `--no-gates` skips all of this.
  *
  * Decide. When the policy snapshot carries decide rules and a decide engine
  * is configured, start warms the engine's model (Ollama's `keep_alive`) and
@@ -38,11 +43,12 @@
  */
 
 import { spawn } from 'node:child_process'
+import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { watch } from 'chokidar'
-import { gateKindForHarness, type HarnessType } from '@intutic/shared-types'
-import { findGateFile, pruneDecideLogs } from '@intutic/sync-daemon'
+import { gateKindForHarness, HarnessType } from '@intutic/shared-types'
+import { findGateFile, gateNotInForce, guardSettingsFile, isGuardedPath, pruneDecideLogs, startWatcher } from '@intutic/sync-daemon'
 import { log } from '../lib/logger.js'
 import { loadConfig, loadCredentials } from '../config/store.js'
 import { installLocalGates, localGatesInstalled } from '../lib/localGates.js'
@@ -53,13 +59,16 @@ import { localProxyPort, sandboxListenPort, upstreamUrls } from '../lib/localPro
 /** How long `.intutic/sops` must be quiet before the gates are refreshed. */
 const SOPS_DEBOUNCE_MS = 500
 
+/** Changes when `file` is written, replaced or created; null while there is none. */
+const stamp = (file: string) => stat(file).then((s) => `${s.ino} ${s.ctimeMs}`, () => null)
+
 /**
- * Refreshes the local gates, or says which recorded harnesses have none.
- * Returns a stop function for the `.intutic/sops` watcher, or null when there
- * is nothing to watch: a login (connect owns the gates), no `intutic init`,
- * or local gates not installed.
+ * Refreshes the local gates and keeps them in force, or says which recorded
+ * harnesses have none. Returns a stop function for its watchers, or null when
+ * there is nothing to watch: a login (connect owns the gates), no
+ * `intutic init`, or local gates not installed.
  */
-async function prepareLocalGates(): Promise<(() => Promise<void>) | null> {
+export async function prepareLocalGates(): Promise<(() => Promise<void>) | null> {
   if ((await loadCredentials()) !== null) return null
   const config = loadConfig()
   if (!config) return null
@@ -76,9 +85,10 @@ async function prepareLocalGates(): Promise<(() => Promise<void>) | null> {
     return null
   }
 
+  const install = () => installLocalGates({ workspaceRoot: root, harnesses, routing: false, warn: (line) => log.warn(line) })
   const refresh = async (why: string): Promise<void> => {
     try {
-      const result = await installLocalGates({ workspaceRoot: root, harnesses, routing: false, warn: (line) => log.warn(line) })
+      const result = await install()
       log.info(`Local gates ${why} (${result.snapshot.ruleCount} snapshot rules, ${result.gates.length} harness(es)).`)
       // Decide logs past their 30 days go with each refresh; never throws.
       await pruneDecideLogs()
@@ -86,7 +96,17 @@ async function prepareLocalGates(): Promise<(() => Promise<void>) | null> {
       log.warn(`Could not refresh the local gates: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
+  const warnNotInForce = async (): Promise<void> => {
+    for (const h of harnesses) {
+      const missing = gateKindForHarness(h as HarnessType) === 'hook' && (await findGateFile(h, root, homedir())) === null
+      const reason = missing ? 'it is not installed' : await gateNotInForce(h, root)
+      if (reason) log.warn(`The ${h} gate does not decide its tool calls: ${reason}.`)
+    }
+  }
   await refresh('refreshed')
+  // Off since before start: a person's own choice, perhaps, so it is named
+  // rather than undone.
+  await warnNotInForce()
 
   let timer: NodeJS.Timeout | null = null
   let running: Promise<void> = Promise.resolve()
@@ -99,9 +119,27 @@ async function prepareLocalGates(): Promise<(() => Promise<void>) | null> {
     }, SOPS_DEBOUNCE_MS)
   })
   watcher.on('error', (err) => log.warn(`Stopped watching .intutic/sops: ${err instanceof Error ? err.message : String(err)}`))
+
+  const notOurs = new Set<string>(Object.values(HarnessType).filter((h) => !harnesses.includes(h)))
+  const keepInForce = async (file: string): Promise<void> => {
+    // A login since start: connect owns the gates now.
+    if ((await loadCredentials()) !== null) return
+    const before = await stamp(file)
+    if (!(await guardSettingsFile(file, root, [], '', undefined, notOurs, install, install))) return
+    if ((await stamp(file)) === before) return warnNotInForce()
+    log.warn(`Put back ${file}: something other than Intutic changed it, and the gates depend on it. To change it yourself, stop \`intutic start\` first.`)
+  }
+  const guard = startWatcher(root, [], (file) => {
+    if (!isGuardedPath(file, root)) return Promise.resolve()
+    running = running.then(() => keepInForce(file)).catch((err: unknown) => {
+      log.warn(`Could not check ${file}: ${err instanceof Error ? err.message : String(err)}`)
+    })
+    return running
+  })
   return async () => {
     if (timer) clearTimeout(timer)
-    await watcher.close()
+    await Promise.all([watcher.close(), guard.stop()])
+    await running
   }
 }
 

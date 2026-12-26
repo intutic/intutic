@@ -13,7 +13,7 @@
  * HOME is a temp directory, moved before anything is imported: the guard and
  * several writers resolve the home directory at import time.
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
@@ -121,9 +121,37 @@ describe('settings guard: gate files', () => {
 
       await fs.writeFile(file, '#!/bin/sh\nexit 0\n')
       expect(await guardFile(file), `${g.name}: a replaced gate went unnoticed`).toBe(true)
-      expect(await fs.readFile(file, 'utf-8')).toContain(MARKER)
+      const gate = await fs.readFile(file, 'utf-8')
+      expect(gate).toContain(MARKER)
+
+      // Edited, with everything else of the gate still in it.
+      await fs.writeFile(file, `edited\n${gate}`)
+      expect(await guardFile(file), `${g.name}: an edited gate went unnoticed`).toBe(true)
+      expect(await fs.readFile(file, 'utf-8')).not.toContain('edited\n')
+      expect(await guardFile(file), `${g.name}: the restored gate was reported`).toBe(false)
     }, 30_000)
   }
+
+  it('leaves a gate another Intutic process wrote alone, so two never undo each other', async () => {
+    for (const name of ['codex', 'hermes']) {
+      const file = await install(GATES.find((g) => g.name === name)!)
+      const theirs = `${await fs.readFile(file, 'utf-8')}\n`
+      // Another process: the module, with nothing remembered.
+      vi.resetModules()
+      await (await import('../../src/disconnect/originals.js')).writeGateFile(file, root, theirs)
+      expect(await guardFile(file), name).toBe(false)
+      expect(await fs.readFile(file, 'utf-8')).toBe(theirs)
+    }
+  }, 30_000)
+
+  it('puts things back with the caller\'s own restore when it is given one', async () => {
+    const file = await install(GATES.find((g) => g.name === 'codex')!)
+    const restore = vi.fn(async () => undefined)
+    await fs.rm(file)
+    expect(await guard.guardSettingsFile(file, root, [], '', undefined, new Set(), restore, restore)).toBe(true)
+    expect(restore).toHaveBeenCalledTimes(1)
+    expect(await exists(file), 'the guard ran its own writer too').toBe(false)
+  })
 
   it('ignores a gate file once its harness is disconnected', async () => {
     const file = await install(GATES.find((g) => g.name === 'codex')!)
@@ -208,5 +236,128 @@ describe('settings guard: configs that name the gate', () => {
     const restored = await fs.readFile(config, 'utf-8')
     expect(restored).toContain(path.join('.agents', 'plugins', 'intutic-governance', 'scripts', 'intutic-check.sh'))
     expect(restored).toContain('GOOSE_MODEL: local')
+  })
+})
+
+describe('settings guard: hook files that lost the gate and kept the word', () => {
+  /** The project may well be in a directory called intutic, so the word in a path proves nothing. */
+  const NOT_THE_GATE = JSON.stringify({ hooks: {}, note: '/Users/dev/intutic/format.sh' })
+  const FILES: Array<[string, string, string]> = [
+    ['cursor', '.cursor/hooks.json', 'cursor-check.js'],
+    ['cursor', '~/.cursor/hooks.json', 'cursor-check.js'],
+    ['windsurf', '~/.codeium/windsurf/hooks.json', 'windsurf-check.js'],
+    ['openhands', '.openhands/hooks.json', 'openhands-check.sh'],
+    ['museCode', '.muse/hooks.json', 'muse-check.js'],
+    ['museCode', '~/.config/muse/intutic-managed-hooks.json', 'muse-check.js'],
+    ['museCode', '~/.config/muse/settings.json', 'intutic-managed-hooks.json'],
+    ['grok', '.grok/hooks/intutic-governance.json', 'grok-check.js'],
+  ]
+  for (const [name, rel, gateFile] of FILES) {
+    it(`${name}: ${rel}`, async () => {
+      const g = GATES.find((entry) => entry.name === name)
+      expect(g, `no gate called ${name}`).toBeDefined()
+      await install(g!)
+      const file = resolveSurface(rel, root, home)
+      expect(await guardFile(file), 'an intact registration was reported').toBe(false)
+      await fs.writeFile(file, NOT_THE_GATE)
+      expect(await guardFile(file)).toBe(true)
+      expect(await fs.readFile(file, 'utf-8')).toContain(gateFile)
+    }, 30_000)
+  }
+})
+
+describe('settings guard: settings that switch hooks off', () => {
+  const put = async (file: string, text: string) => {
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    await fs.writeFile(file, text)
+  }
+
+  it('sets disableAllHooks back in every Claude Code settings file, keeping the rest', async () => {
+    await install(GATES.find((g) => g.name === 'claudeCode')!)
+    const local = path.join(root, '.claude', 'settings.local.json')
+    expect(guard.isGuardedPath(local, root)).toBe(true)
+    await put(local, '{\n  "disableAllHooks": true,\n  "permissions": { "allow": ["Bash(ls)"] }\n}\n')
+    expect(await guardFile(local)).toBe(true)
+    expect(await fs.readFile(local, 'utf-8')).toBe('{\n  "disableAllHooks": false,\n  "permissions": { "allow": ["Bash(ls)"] }\n}\n')
+    expect(await guardFile(local)).toBe(false)
+
+    const project = path.join(root, '.claude', 'settings.json')
+    const doc = JSON.parse(await fs.readFile(project, 'utf-8')) as Record<string, unknown>
+    await put(project, JSON.stringify({ ...doc, disableAllHooks: true }))
+    expect(await guardFile(project)).toBe(true)
+    expect(JSON.parse(await fs.readFile(project, 'utf-8'))).toEqual({ ...doc, disableAllHooks: false })
+  })
+
+  it("leaves the person's own Claude Code settings alone: other keys, a deleted file, and no gate installed", async () => {
+    await install(GATES.find((g) => g.name === 'claudeCode')!)
+    const local = path.join(root, '.claude', 'settings.local.json')
+    await put(local, '{ "permissions": { "allow": ["Bash(ls)"] } }')
+    expect(await guardFile(local)).toBe(false)
+    await fs.rm(local)
+    expect(await guardFile(local)).toBe(false)
+    await put(local, '{ "disableAllHooks": true }')
+    await fs.rm(path.join(root, '.intutic', 'hooks', 'claude-code-check.js'))
+    expect(await guardFile(local)).toBe(false)
+    expect(await fs.readFile(local, 'utf-8')).toBe('{ "disableAllHooks": true }')
+  })
+
+  it('puts the Claude Code gate back on a tool it was taken off', async () => {
+    await install(GATES.find((g) => g.name === 'claudeCode')!)
+    const project = path.join(root, '.claude', 'settings.json')
+    const doc = JSON.parse(await fs.readFile(project, 'utf-8')) as { hooks: { PreToolUse: Array<{ matcher: string }> } }
+    const all = doc.hooks.PreToolUse.map((e) => e.matcher)
+    doc.hooks.PreToolUse = doc.hooks.PreToolUse.filter((e) => e.matcher !== 'Bash')
+    await put(project, JSON.stringify(doc))
+    expect(await guardFile(project)).toBe(true)
+    const after = JSON.parse(await fs.readFile(project, 'utf-8')) as typeof doc
+    expect(after.hooks.PreToolUse.map((e) => e.matcher)).toEqual(all)
+  })
+
+  it("sets Codex's hooks feature back at both levels, keeping the rest", async () => {
+    await install(GATES.find((g) => g.name === 'codex')!)
+    for (const file of [path.join(root, '.codex', 'config.toml'), path.join(home, '.codex', 'config.toml')]) {
+      const text = '# mine\nmodel = "o"\nhooks = false # not the feature\n\n[features]\nweb = true\nhooks = false # off\n\n[other]\nhooks = false\n'
+      await put(file, text)
+      expect(guard.isGuardedPath(file, root), file).toBe(true)
+      expect(await guardFile(file), file).toBe(true)
+      expect(await fs.readFile(file, 'utf-8')).toBe(text.replace('hooks = false # off', 'hooks = true # off'))
+      expect(await guardFile(file), file).toBe(false)
+      for (const other of ['features.hooks = false\n', 'features = { web = true, hooks = false }\n', '[features]\ncodex_hooks = false\n']) {
+        await put(file, other)
+        expect(await guardFile(file), other).toBe(true)
+        expect(await fs.readFile(file, 'utf-8'), other).toBe(other.replace('hooks = false', 'hooks = true'))
+      }
+      await put(file, 'model = "o"\n')
+      expect(await guardFile(file), file).toBe(false)
+      await fs.rm(file)
+      expect(await guardFile(file), file).toBe(false)
+    }
+  })
+
+  it("sets Gemini CLI's hook switches back in the user's and the project's settings", async () => {
+    await install(GATES.find((g) => g.name === 'antigravity')!)
+    const user = path.join(home, '.gemini', 'settings.json')
+    const doc = JSON.parse(await fs.readFile(user, 'utf-8')) as Record<string, unknown>
+    await put(user, JSON.stringify({ ...doc, hooksConfig: { enabled: false, disabled: ['mine', 'intutic-governance'] } }))
+    expect(await guardFile(user)).toBe(true)
+    expect(JSON.parse(await fs.readFile(user, 'utf-8'))).toEqual({ ...doc, hooksConfig: { enabled: true, disabled: ['mine'] } })
+    expect(await guardFile(user)).toBe(false)
+
+    const project = path.join(root, '.gemini', 'settings.json')
+    expect(guard.isGuardedPath(project, root)).toBe(true)
+    await put(project, '{ "hooksConfig": { "enabled": false }, "theme": "x" }')
+    expect(await guardFile(project)).toBe(true)
+    expect(await fs.readFile(project, 'utf-8')).toBe('{ "hooksConfig": { "enabled": true }, "theme": "x" }')
+  })
+
+  it('switches the OpenClaw plugin back on', async () => {
+    await install(GATES.find((g) => g.name === 'openclaw')!)
+    const config = path.join(home, '.openclaw', 'openclaw.json')
+    const doc = JSON.parse(await fs.readFile(config, 'utf-8')) as { plugins: { entries: Record<string, { enabled: boolean }> } }
+    doc.plugins.entries['intutic-governance']!.enabled = false
+    await put(config, JSON.stringify(doc))
+    expect(await guardFile(config)).toBe(true)
+    const after = JSON.parse(await fs.readFile(config, 'utf-8')) as typeof doc
+    expect(after.plugins.entries['intutic-governance']!.enabled).toBe(true)
   })
 })

@@ -42,6 +42,17 @@ export interface AtomicWriteOptions {
 /** Per-process counter, so two writes from one process never share a temp name. */
 let sequence = 0
 
+/** What this process last wrote to each path, for {@link lastWritten}. */
+const written = new Map<string, string>()
+
+/**
+ * The text this process last wrote to `file`, or undefined when it never did.
+ * The settings guard compares a changed file with it.
+ */
+export function lastWritten(file: string): string | undefined {
+  return written.get(file)
+}
+
 /**
  * Replaces `file` with `content` atomically: a unique temp file in the same
  * directory (a rename is only atomic within one filesystem), written, given
@@ -70,6 +81,7 @@ export async function writeFileAtomic(
     await handle.close()
     handle = undefined
     await renameOver(tmp, target, content, mode)
+    if (typeof content === 'string') written.set(file, content)
   } catch (err) {
     await handle?.close().catch(() => undefined)
     await fs.rm(tmp, { force: true }).catch(() => undefined)

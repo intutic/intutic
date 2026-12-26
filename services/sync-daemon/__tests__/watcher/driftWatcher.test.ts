@@ -64,6 +64,68 @@ describe('Drift Filesystem Watcher', () => {
     await node_fs.rm(tempDir, { recursive: true, force: true })
   })
 
+  it('reacts to a guarded file that is new, and goes on watching one whose directory was removed and made again', async () => {
+    const tempDir = await node_fs.realpath(await node_fs.mkdtemp(node_path.join(node_os.tmpdir(), 'intutic-watch-new-')))
+    const local = node_path.join(tempDir, '.claude', 'settings.local.json')
+    const gate = node_path.join(tempDir, '.intutic', 'hooks', 'claude-code-check.js')
+    await node_fs.mkdir(node_path.dirname(gate), { recursive: true })
+    await node_fs.writeFile(gate, 'gate')
+    // Each report with what the file held, since a file is reported again a little later.
+    const seen: string[] = []
+    const watcher = startWatcher(tempDir, [], async (file) => {
+      seen.push(`${file} ${await node_fs.readFile(file, 'utf-8').catch(() => 'missing')}`)
+    })
+    const reported = async (file: string, content: string) => {
+      for (let i = 0; i < 50 && !seen.includes(`${file} ${content}`); i++) await new Promise((r) => setTimeout(r, 100))
+      expect(seen).toContain(`${file} ${content}`)
+      seen.length = 0
+    }
+    try {
+      await new Promise((r) => setTimeout(r, 500))
+      await node_fs.mkdir(node_path.dirname(local), { recursive: true })
+      await node_fs.writeFile(local, '{}')
+      await reported(local, '{}')
+      for (const round of ['first', 'second', 'third']) {
+        await node_fs.rm(node_path.join(tempDir, '.intutic'), { recursive: true, force: true })
+        await reported(gate, 'missing')
+        await node_fs.mkdir(node_path.dirname(gate), { recursive: true })
+        await node_fs.writeFile(gate, `gate ${round}`)
+        await reported(gate, `gate ${round}`)
+        await node_fs.writeFile(gate, `edited ${round}`)
+        await reported(gate, `edited ${round}`)
+      }
+    } finally {
+      await watcher.stop()
+      await node_fs.rm(tempDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  it('looks again after a report, so a file put back and deleted again in between is never missed', async () => {
+    const tempDir = await node_fs.realpath(await node_fs.mkdtemp(node_path.join(node_os.tmpdir(), 'intutic-watch-again-')))
+    const gate = node_path.join(tempDir, '.intutic', 'hooks', 'claude-code-check.js')
+    await node_fs.mkdir(node_path.dirname(gate), { recursive: true })
+    await node_fs.writeFile(gate, 'gate')
+    let restores = 0
+    const watcher = startWatcher(tempDir, [], async (file) => {
+      if (file !== gate || (await node_fs.stat(gate).catch(() => null))) return
+      restores++
+      await node_fs.writeFile(gate, 'gate')
+      // Whatever deleted it does so again: once before the restore is even
+      // reported done, then five times right after.
+      if (restores === 1) await node_fs.rm(gate)
+      else if (restores < 7) setTimeout(() => void node_fs.rm(gate), 20)
+    })
+    try {
+      await new Promise((r) => setTimeout(r, 500))
+      await node_fs.rm(gate)
+      for (let i = 0; i < 150 && restores < 7; i++) await new Promise((r) => setTimeout(r, 100))
+      expect(await node_fs.readFile(gate, 'utf-8').catch(() => 'missing')).toBe('gate')
+    } finally {
+      await watcher.stop()
+      await node_fs.rm(tempDir, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   it('reacts to the dsh profiles ROOT directory being CREATED — addDir, not just change/unlink', async () => {
     const dshHome = await node_fs.mkdtemp(node_path.join(node_os.tmpdir(), 'intutic-dsh-watch-'))
     const workspaceRoot = await node_fs.mkdtemp(node_path.join(node_os.tmpdir(), 'intutic-dsh-watch-ws-'))

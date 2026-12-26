@@ -54,7 +54,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { createLogger } from '@intutic/logger'
-import { keepOriginal } from '../disconnect/originals.js'
+import { keepOriginal, writeGateFile } from '../disconnect/originals.js'
 import { newIso } from '@intutic/id'
 import { HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { emitJsGate, emitJsFailClosedPrelude } from './gateBody.js'
@@ -215,7 +215,7 @@ export async function writeAntigravityCliHooks(
   ])
 
   const hookScriptPath = path.join(hookScriptDir, ANTIGRAVITY_CLI_GATE)
-  await writeFileAtomic(hookScriptPath, buildHookScript(proxyUrl, workspaceRoot, workspaceId), { mode: 0o755 })
+  await writeGateFile(hookScriptPath, workspaceRoot, buildHookScript(proxyUrl, workspaceRoot, workspaceId), 0o755)
   log.info({ action: 'antigravity_cli_hook_script_written', path: hookScriptPath }, 'Antigravity hook script written')
 
   const existing = await readJsonObjectForMerge(hooksFile)

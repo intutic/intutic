@@ -20,7 +20,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { createLogger } from '@intutic/logger'
-import { keepOriginal, noteWritten } from '../disconnect/originals.js'
+import { keepOriginal, noteWritten, writeGateFile } from '../disconnect/originals.js'
 import { parseDocument, isMap, isSeq, type Document } from 'yaml'
 import { newIso } from '@intutic/id'
 import { HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
@@ -259,7 +259,7 @@ export async function writeHermesHooks(
   // ── 2. Write bash hook script ──────────────────────────────────────────────
 
   const hookScriptPath = path.join(globalHookDir, 'hermes-check.sh')
-  await writeFileAtomic(hookScriptPath, buildHermesCheckScript(proxyUrl, workspaceRoot, workspaceId), { mode: 0o755 })
+  await writeGateFile(hookScriptPath, workspaceRoot, buildHermesCheckScript(proxyUrl, workspaceRoot, workspaceId), 0o755)
 
   log.info({ action: 'hermes_hook_script_written', path: hookScriptPath }, 'Hermes hook script written')
 

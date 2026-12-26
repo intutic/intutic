@@ -43,11 +43,10 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { createLogger } from '@intutic/logger'
-import { writeOwnedFile } from '../disconnect/originals.js'
+import { writeGateFile, writeOwnedFile } from '../disconnect/originals.js'
 import { newIso } from '@intutic/id'
 import { HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { emitJsGate, emitJsFailClosedPrelude } from './gateBody.js'
-import { writeFileAtomic } from '../lib/atomicWrite.js'
 import { hookHostFallback } from '../lib/hookHost.js'
 
 const log = createLogger('sync-github-copilot-hooks')
@@ -213,7 +212,7 @@ export async function writeGithubCopilotHooks(
   await fs.mkdir(path.join(workspaceRoot, '.intutic', 'events'), { recursive: true })
 
   const hookScriptPath = path.join(hookScriptDir, 'github-copilot-check.js')
-  await writeFileAtomic(hookScriptPath, buildHookScript(proxyUrl, workspaceRoot, workspaceId), { mode: 0o755 })
+  await writeGateFile(hookScriptPath, workspaceRoot, buildHookScript(proxyUrl, workspaceRoot, workspaceId), 0o755)
 
   const config = buildHookConfig(hookScriptPath)
 

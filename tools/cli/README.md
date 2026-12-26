@@ -41,7 +41,7 @@ intutic traces list        # See governance verdicts
 | `intutic init` | Initialize workspace — detect harnesses, record them in `~/.intutic/config.json`, and offer to install the Git hooks and the gates (`--git-hooks`, `--no-git-hooks`, `--gates`, `--no-gates`) |
 | `intutic setup` | Guided setup — detect harnesses, configure a provider credential and verify it, in one interactive flow |
 | `intutic gates install` | Write each recorded harness's gate and rules file from local SOPs (`.intutic/sops/`), with no control plane (`--harness`, `--add` to record a harness `init` did not detect, `--route` to also write proxy routing while the proxy runs, `--dry-run`, `--workspace`) |
-| `intutic start` | Start the proxy standalone — no account or control plane needed; refreshes the installed gates when `.intutic/sops/` changes (`--port`, `--valkey-port`, `--upstream-url`, `--no-gates`) |
+| `intutic start` | Start the proxy standalone — no account or control plane needed; refreshes the installed gates when `.intutic/sops/` changes, and puts them back when anything else changes them (`--port`, `--valkey-port`, `--upstream-url`, `--no-gates`) |
 | `intutic decide test` | Ask a decide rule's questions about one call and show each answer, the `when` value and the outcome |
 | `intutic decide eval` | Measure a decide rule on labelled calls; under a pre-registration, a pass pins the engine's model so the rule may enforce |
 | `intutic decide calibrate` | Fit a combiner and a band to labelled calls, saved as a candidate for the next pre-registered eval |

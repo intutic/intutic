@@ -288,7 +288,10 @@ describe('runDoctor on an open-core install', () => {
   it('passes the snapshot and gate checks once local gates are installed', async () => {
     await writeLocalPolicySnapshot({ snapshotDir: join(dir, 'hooks'), localHoldTokens: ['Write'] })
     await fs.mkdir(join(dir, '.intutic', 'hooks'), { recursive: true })
-    await fs.writeFile(join(dir, '.intutic', 'hooks', 'cursor-check.js'), '// gate\n')
+    const gate = join(dir, '.intutic', 'hooks', 'cursor-check.js')
+    await fs.writeFile(gate, '// Intutic gate body\n')
+    await fs.mkdir(join(dir, '.cursor'))
+    await fs.writeFile(join(dir, '.cursor', 'hooks.json'), JSON.stringify({ hooks: { beforeShellExecution: [{ command: `node ${gate}` }] } }))
     const lines = await doctorLines()
     expect(lineFor(lines, 'Policy Snapshot')).toContain('✓')
     expect(lineFor(lines, 'Local Gates')).toContain('✓')

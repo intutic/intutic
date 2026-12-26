@@ -71,7 +71,7 @@ import * as path from 'node:path'
 import * as os from 'node:os'
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml'
 import { createLogger } from '@intutic/logger'
-import { keepOriginal, writeOwnedFile } from '../disconnect/originals.js'
+import { keepOriginal, writeGateFile, writeOwnedFile } from '../disconnect/originals.js'
 import { HOOK_GATE_TIMEOUTS, openaiBaseUrl } from '@intutic/shared-types'
 import { newIso } from '@intutic/id'
 import { emitJsGate, emitJsFailClosedPrelude } from './gateBody.js'
@@ -370,7 +370,7 @@ export async function writeGrokHooks(
   await fs.mkdir(path.join(workspaceRoot, '.intutic', 'events'), { recursive: true })
 
   const hookScriptPath = path.join(hookScriptDir, 'grok-check.js')
-  await writeFileAtomic(hookScriptPath, buildHookScript(proxyUrl, workspaceRoot, workspaceId), { mode: 0o755 })
+  await writeGateFile(hookScriptPath, workspaceRoot, buildHookScript(proxyUrl, workspaceRoot, workspaceId), 0o755)
 
   const registration = JSON.stringify(buildHookRegistration(hookScriptPath), null, 2) + '\n'
 

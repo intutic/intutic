@@ -55,7 +55,7 @@ export { injectMcpServer, gooseConfigPath } from './harness/mcpAutoWrite.js'
 export { planDisconnect, DisconnectPlan, HARNESS_REVERSERS, keepOriginal, noteWritten, noteProxyUrl, writeOwnedFile } from './disconnect/index.js'
 export type { DisconnectOptions, PlannedChange, PlanNote } from './disconnect/index.js'
 
-export { guardPolicySnapshot, guardSettingsFile, isGuardedPath, warnIfDshCoverageGap } from './watcher/settingsGuard.js'
+export { buildProtectedPaths, gateNotInForce, guardPolicySnapshot, guardSettingsFile, isGuardedPath, warnIfDshCoverageGap } from './watcher/settingsGuard.js'
 
 export { readJsonObjectForMerge } from './harness/jsonMergeTarget.js'
 export { writeRulesSection, retireRulesFile, rulesSectionOf, RULES_SECTION_START, RULES_SECTION_END, RULES_MARKERS, DECISIONS_MARKERS } from './harness/rulesSection.js'

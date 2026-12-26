@@ -30,7 +30,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { createLogger } from '@intutic/logger'
-import { keepOriginal } from '../disconnect/originals.js'
+import { keepOriginal, writeGateFile } from '../disconnect/originals.js'
 import { newIso } from '@intutic/id'
 import { HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { emitJsGate, emitJsFailClosedPrelude } from './gateBody.js'
@@ -290,7 +290,7 @@ export async function writeCursorHooks(
   const hookScriptPath = path.join(hookScriptDir, 'cursor-check.js')
 
   // Write the hook script
-  await writeFileAtomic(hookScriptPath, buildHookScript(proxyUrl, workspaceRoot, workspaceId), { mode: 0o755 })
+  await writeGateFile(hookScriptPath, workspaceRoot, buildHookScript(proxyUrl, workspaceRoot, workspaceId), 0o755)
 
   // 1. Project-level: .cursor/hooks.json
   const projectCursorDir = path.join(workspaceRoot, '.cursor')

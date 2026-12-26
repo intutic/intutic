@@ -40,7 +40,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { createLogger } from '@intutic/logger'
-import { keepOriginal } from '../disconnect/originals.js'
+import { keepOriginal, writeGateFile } from '../disconnect/originals.js'
 import { newIso } from '@intutic/id'
 import { GEMINI_CLI_GATE_ID, HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { emitShellGate, SHELL_EXTRACT, emitShellFailClosed } from './gateBody.js'
@@ -207,7 +207,7 @@ export async function writeAntigravityHooks(
   // ── 2. Write hook script ───────────────────────────────────────────────────
 
   const hookScriptPath = path.join(hookScriptDir, 'antigravity-check.sh')
-  await writeFileAtomic(hookScriptPath, buildAntigravityCheckScript(proxyUrl, workspaceRoot, workspaceId), { mode: 0o755 })
+  await writeGateFile(hookScriptPath, workspaceRoot, buildAntigravityCheckScript(proxyUrl, workspaceRoot, workspaceId), 0o755)
 
   log.info({ action: 'antigravity_hook_script_written', path: hookScriptPath }, 'Antigravity hook script written')
 

@@ -16,7 +16,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { createLogger } from '@intutic/logger'
-import { keepOriginal, noteWritten } from '../disconnect/originals.js'
+import { keepOriginal, noteWritten, writeGateFile } from '../disconnect/originals.js'
 import { newIso } from '@intutic/id'
 import { emitShellGate, SHELL_EXTRACT, emitShellFailClosed, shellQuote } from './gateBody.js'
 import { parse as parseToml } from 'smol-toml'
@@ -151,7 +151,7 @@ log_event "tool_allowed" "\$TOOL_NAME" ""
 exit 0
 `
 
-  await writeFileAtomic(hookScriptPath, hookScript, { mode: 0o755 })
+  await writeGateFile(hookScriptPath, workspaceRoot, hookScript, 0o755)
 
   // ── .openhands/hooks.json ──────────────────────────────────────────
   const hooksJson = JSON.stringify(openHandsHooksConfig(hookScriptPath), null, 2) + '\n'

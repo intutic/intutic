@@ -21,16 +21,22 @@ import * as path from 'node:path'
 import * as os from 'node:os'
 
 /** A parsed JSONC value with the offsets of its text in the file. */
-type Node =
-  | { kind: 'object'; start: number; end: number; members: Array<{ key: string; value: Node }> }
-  | { kind: 'array'; start: number; end: number }
-  | { kind: 'literal'; start: number; end: number; text: string }
+export type JsoncNode =
+  | { kind: 'object'; start: number; end: number; source: string; members: Array<{ key: string; value: JsoncNode }> }
+  | { kind: 'array'; start: number; end: number; source: string; items: JsoncNode[] }
+  | { kind: 'literal'; start: number; end: number; source: string }
+
+/** A settings file's text after a repair, and the keys it changed. */
+export interface Repair {
+  text: string
+  keys: string[]
+}
 
 /**
- * Parses JSONC (comments and trailing commas allowed) into {@link Node}s with
+ * Parses JSONC (comments and trailing commas allowed) into {@link JsoncNode}s with
  * offsets. Throws on anything else, and the caller then leaves the file alone.
  */
-function parseJsonc(text: string): Node {
+function parseJsonc(text: string): JsoncNode {
   let i = 0
   const skip = () => {
     for (;;) {
@@ -54,13 +60,13 @@ function parseJsonc(text: string): Node {
     i++
     return JSON.parse(text.slice(start, i)) as string
   }
-  const value = (): Node => {
+  const value = (): JsoncNode => {
     skip()
     const start = i
     const c = text[i]
     if (c === '{') {
       i++
-      const members: Array<{ key: string; value: Node }> = []
+      const members: Array<{ key: string; value: JsoncNode }> = []
       for (;;) {
         skip()
         if (text[i] === '}') break
@@ -74,29 +80,30 @@ function parseJsonc(text: string): Node {
         else if (text[i] !== '}') throw new Error(`expected , or } at ${i}`)
       }
       i++
-      return { kind: 'object', start, end: i, members }
+      return { kind: 'object', start, end: i, source: text.slice(start, i), members }
     }
     if (c === '[') {
       i++
+      const items: JsoncNode[] = []
       for (;;) {
         skip()
         if (text[i] === ']') break
-        value()
+        items.push(value())
         skip()
         if (text[i] === ',') i++
         else if (text[i] !== ']') throw new Error(`expected , or ] at ${i}`)
       }
       i++
-      return { kind: 'array', start, end: i }
+      return { kind: 'array', start, end: i, source: text.slice(start, i), items }
     }
     if (c === '"') {
       string()
-      return { kind: 'literal', start, end: i, text: text.slice(start, i) }
+      return { kind: 'literal', start, end: i, source: text.slice(start, i) }
     }
     const m = /^(?:true|false|null|-?\d[\d.eE+-]*)/.exec(text.slice(i, i + 64))
     if (!m) throw new Error(`unexpected input at ${i}`)
     i += m[0].length
-    return { kind: 'literal', start, end: i, text: m[0] }
+    return { kind: 'literal', start, end: i, source: m[0] }
   }
   const root = value()
   skip()
@@ -127,38 +134,50 @@ function coversGate(location: string, workspaceRoot: string): boolean {
 }
 
 /**
- * The settings file's text with every value that switches the Copilot gate
- * off set back to `true`, and the keys it changed; null when nothing in it
- * does, or when it is not a JSONC object.
+ * The settings text with every value `replacement` returns a text for put in
+ * its place, and the keys that held one; null when there is none, or the file
+ * is not a JSONC object. `replacement` gets each member's key path.
  */
-export function repairHookSettings(
+export function repairJsonc(
   text: string,
-  workspaceRoot: string,
-): { text: string; keys: string[] } | null {
-  let root: Node
+  replacement: (at: readonly string[], node: JsoncNode) => string | null,
+): Repair | null {
+  let root: JsoncNode
   try {
     root = parseJsonc(text)
   } catch {
     return null
   }
-  if (root.kind !== 'object') return null
-  const spans: Array<{ start: number; end: number; key: string }> = []
-  for (const { key, value } of root.members) {
-    if (key === 'chat.useHooks' && value.kind === 'literal' && value.text === 'false') {
-      spans.push({ start: value.start, end: value.end, key })
-    }
-    if (key === 'chat.hookFilesLocations' && value.kind === 'object') {
-      for (const entry of value.members) {
-        if (entry.value.kind === 'literal' && entry.value.text === 'false' && coversGate(entry.key, workspaceRoot)) {
-          spans.push({ start: entry.value.start, end: entry.value.end, key: `${key}["${entry.key}"]` })
-        }
+  const spans: Array<{ start: number; end: number; key: string; to: string }> = []
+  const visit = (node: JsoncNode, at: readonly string[]): void => {
+    if (node.kind !== 'object') return
+    for (const { key, value } of node.members) {
+      const here = [...at, key]
+      const to = replacement(here, value)
+      if (to === null) {
+        visit(value, here)
+      } else {
+        const name = here.map((k, i) => (i === 0 ? k : /^\w+$/.test(k) ? `.${k}` : `["${k}"]`)).join('')
+        spans.push({ start: value.start, end: value.end, key: name, to })
       }
     }
   }
+  visit(root, [])
   if (spans.length === 0) return null
   let out = text
-  for (const span of [...spans].sort((a, b) => b.start - a.start)) {
-    out = out.slice(0, span.start) + 'true' + out.slice(span.end)
-  }
+  for (const span of [...spans].reverse()) out = out.slice(0, span.start) + span.to + out.slice(span.end)
   return { text: out, keys: spans.map((s) => s.key) }
+}
+
+/**
+ * The settings file's text with every value that switches the Copilot gate
+ * off set back to `true`, and the keys it changed; null when nothing in it
+ * does, or when it is not a JSONC object.
+ */
+export function repairHookSettings(text: string, workspaceRoot: string): Repair | null {
+  return repairJsonc(text, (at, node) => {
+    if (node.kind !== 'literal' || node.source !== 'false') return null
+    if (at.length === 1 && at[0] === 'chat.useHooks') return 'true'
+    return at.length === 2 && at[0] === 'chat.hookFilesLocations' && coversGate(at[1]!, workspaceRoot) ? 'true' : null
+  })
 }

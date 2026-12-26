@@ -33,7 +33,7 @@ runs only when a SOP sets `plan_approval:`. Check 12 always runs.
 | 6 | **Valkey** | TCP connection to `127.0.0.1:6379` | Connects within 2s |
 | 7 | **Cert Trust** | `~/.intutic/ca.crt` exists and is in the OS trust store | macOS: `security verify-cert`; Linux: system CA directory |
 | 8 | **Policy Snapshot** | `~/.intutic/hooks/policy-snapshot.rules`, the compiled workspace policy every harness gate reads | Present, digest valid, belongs to the logged-in workspace (a local snapshot names none), at least one rule, refreshed within 7 days |
-| 9 | **Local Gates** | With no login: a gate file for each harness recorded by `intutic init` that has a tool-call gate | Every such harness has one |
+| 9 | **Local Gates** | With no login: a gate file for each harness recorded by `intutic init` that has a tool-call gate, and that it is in force | Every such harness has one, unchanged, registered in a settings file, and no setting turns the harness's hooks off |
 | 10 | **Plan Approval** | Only when a SOP sets `plan_approval:`. With no login there is no control plane to approve a plan, so every gated call that is not a read is refused (`PLAN_NOT_APPROVED`). With one, the approved-plans cache the daemon writes (`~/.intutic/hooks/approved-plans.jsonl`) | A control plane is connected and the cache has not expired |
 | 11 | **Cisco Skill Scanner** | Whether the optional `skill-scanner` binary used by `intutic skill audit --engine cisco` is on `PATH` | Always passes; prints the install command when absent |
 | 12 | **Decide** | With no decide rule in the snapshot and no engine configured, one passing line: `Decide — no decide rules and no engine configured`. Otherwise one line each: `Decide Engine` (the engine and its model, with the digest; `Decide Model Digest` when the server cannot report a weights digest), `Decide Canary` (the known-answer canary, cached in `~/.intutic/decide/canary.json`), `Decide Latency` (the per-call p95 of 20 warm calls, stored in `~/.intutic/decide/engine.json`), `Decide Budget` (each harness and rule pair whose time budget the rule cannot fit; such a rule escalates there instead of being asked) and `Decide Rules` (how many rules, and how many enforce on this model) | The engine answers, the canary passes, and every rule fits every harness's budget |
@@ -107,7 +107,8 @@ When a check fails:
 | CA cert not trusted (macOS) | `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ~/.intutic/ca.crt` |
 | CA cert not trusted (Linux) | `sudo cp ~/.intutic/ca.crt /usr/local/share/ca-certificates/intutic-ca.crt && sudo update-ca-certificates` |
 | Policy snapshot absent, invalid, empty or stale | `intutic gates install` with no login; `intutic policy snapshot` with one |
-| Local gates missing | `intutic gates install` |
+| Local gates missing, changed or not registered | `intutic gates install` |
+| A setting turns a gate off | Change the setting the check names back yourself, or keep `intutic start` running, which does so when it changes |
 | Plan approval with no control plane connected | Remove `plan_approval:` from the local SOP, or connect a workspace with `intutic connect` and capture plans there |
 | No approved-plans cache | Start the daemon with `intutic connect`; its key needs the `traces:read` scope to read approved plans |
 | Cisco skill scanner not installed | `pipx install cisco-ai-skill-scanner` (only needed for `--engine cisco`) |

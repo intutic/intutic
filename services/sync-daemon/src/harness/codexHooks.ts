@@ -29,7 +29,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { createLogger } from '@intutic/logger'
-import { keepOriginal } from '../disconnect/originals.js'
+import { keepOriginal, writeGateFile } from '../disconnect/originals.js'
 import { newIso } from '@intutic/id'
 import { HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { emitJsGate, emitJsFailClosedPrelude } from './gateBody.js'
@@ -238,7 +238,7 @@ export async function writeCodexHooks(
   // Named after its writer — see the note in claudeCodeHooks.ts about two
   // writers overwriting one `pre-tool-check.js`.
   const hookScriptPath = path.join(hookScriptDir, 'codex-check.js')
-  await writeFileAtomic(hookScriptPath, buildHookScript(proxyUrl, workspaceRoot, workspaceId), { mode: 0o755 })
+  await writeGateFile(hookScriptPath, workspaceRoot, buildHookScript(proxyUrl, workspaceRoot, workspaceId), 0o755)
 
   // 1. Project-level: <root>/.codex/hooks.json
   const projectCodexDir = path.join(workspaceRoot, '.codex')

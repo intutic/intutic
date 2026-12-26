@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`intutic start` keeps the hook gates in force while it runs.** When anything other than Intutic changes or deletes a gate, its registration in a harness's settings or the policy snapshot, or turns a harness's hooks off, `start` puts it back within about a second and says which file it was. Your other settings in the same file stay as they are. To change one of these files yourself, stop `start` first or run it with `--no-gates`. `intutic connect` does the same for more cases than before.
+- **`intutic doctor` says when an installed gate does not decide its tool calls,** because it was changed, no settings file registers it, or a setting turns the harness's hooks off.
+
+### Changed
+
+- **In `intutic exec --sandbox` and `intutic chaos run`, the project's gates and the settings that load them are read-only.** The rest of the project stays writable. An agent that has to change, for example, `.claude/settings.json` in the sandbox now gets an error.
+- **`intutic disconnect` refuses while `intutic start` keeps the gates,** as it does for `intutic connect`: the running command would write them back.
+
+### Fixed
+
+- **A governed file is still watched after its folder was deleted and made again.** The watcher used to lose it from then on.
+
 ## [3.3.4] - 2026-12-25
 
 ### Changed
