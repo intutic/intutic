@@ -5,7 +5,8 @@
  * Claude Code has `disableAllHooks`, Codex `hooks = false` under `[features]`,
  * Gemini CLI `hooksConfig`, OpenClaw `plugins.enabled`, `plugins.deny` and the
  * plugin's own `enabled`, VS Code two settings of its own
- * (vscodeHookSettings.ts). Each is documented by its product. The gates refuse
+ * (vscodeHookSettings.ts), and Codex a record of the hooks a person trusts
+ * (codexTrust.ts). Each is documented by its product. The gates refuse
  * an agent's edit of these files; this is the settings guard's half for a
  * change that reaches one another way. Only the value that switches the gate
  * off is changed; every other byte of the person's settings stays.
@@ -17,6 +18,7 @@ import * as path from 'node:path'
 import * as os from 'node:os'
 import { parse as parseToml } from 'smol-toml'
 import { codexUserDir } from '../harness/codexHooks.js'
+import { codexHookFiles, repairCodexTrust } from './codexTrust.js'
 import { OPENCLAW_PLUGIN_FILE, OPENCLAW_PLUGIN_ID } from '../harness/openclawHooks.js'
 import { repairHookSettings, repairJsonc, type JsoncNode, type Repair } from './vscodeHookSettings.js'
 
@@ -27,6 +29,8 @@ export interface HookSwitch {
   gate: string
   /** Nothing else in the file is Intutic's: there is no registration in it to check, or to miss. */
   switchesOnly: boolean
+  /** Other files whose change can switch it off. */
+  dependsOn?: string[]
   repair: (text: string) => Repair | null
 }
 
@@ -89,6 +93,13 @@ function codexSwitches(text: string): Repair | null {
   return keys.length > 0 ? { text: out, keys } : null
 }
 
+/** The user's config.toml holds the trust record besides. */
+function codexUserSwitches(text: string, workspaceRoot: string): Repair | null {
+  const feature = codexSwitches(text)
+  const trust = repairCodexTrust(feature?.text ?? text, workspaceRoot)
+  return trust ? { text: trust.text, keys: [...(feature?.keys ?? []), ...trust.keys] } : feature
+}
+
 /** VS Code's user settings (Linux's, macOS's and Windows's location) and the workspace's. */
 export function vscodeSettingsFiles(workspaceRoot: string): string[] {
   const home = os.homedir()
@@ -112,7 +123,12 @@ export function hookSwitches(workspaceRoot: string): HookSwitch[] {
     { ...claude, file: path.join(workspaceRoot, '.claude', 'settings.json'), switchesOnly: false },
     { ...claude, file: path.join(workspaceRoot, '.claude', 'settings.local.json'), switchesOnly: true },
     { ...codex, file: path.join(workspaceRoot, '.codex', 'config.toml') },
-    { ...codex, file: path.join(codexUserDir(), 'config.toml') },
+    {
+      ...codex,
+      file: path.join(codexUserDir(), 'config.toml'),
+      dependsOn: codexHookFiles(workspaceRoot),
+      repair: (text: string) => codexUserSwitches(text, workspaceRoot),
+    },
     { ...gemini, file: path.join(home, '.gemini', 'settings.json'), switchesOnly: false },
     { ...gemini, file: path.join(workspaceRoot, '.gemini', 'settings.json'), switchesOnly: true },
     {

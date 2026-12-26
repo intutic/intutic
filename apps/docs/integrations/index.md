@@ -182,7 +182,7 @@ What each one compiles into the policy snapshot every gate reads:
 | `decide:` rules | From `.intutic/sops/`, with the pins `intutic decide eval` wrote | From the control plane only |
 | Workspace policy (`BLOCK:` SOPs, guardrails, MCP allowlist and registry, group rules) | No | Yes |
 | Proxy routing for each harness (base URLs, proxy settings) | Only with `--route` | Yes |
-| Kept in sync | Re-run it after editing `.intutic/sops/`, or keep `intutic start` running, which refreshes the gates when they change | On every config sync |
+| Kept in sync | Re-run it after editing `.intutic/sops/`, or keep `intutic start` or `intutic gates watch` running, which refreshes the gates when they change | On every config sync |
 
 Routing is written only by `intutic connect` or `intutic gates install --route`, because a harness pointed at a proxy that is not running cannot reach its model.
 

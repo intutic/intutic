@@ -9,6 +9,8 @@ import {
   buildMcpUnit,
   buildProxyPlist,
   buildProxyUnit,
+  buildGatesPlist,
+  buildGatesUnit,
   proxyServiceEnv,
   serviceEgressOptions,
   proxySystemdSteps,
@@ -249,6 +251,31 @@ describe.skipIf(process.platform === 'win32')('Daemon Installer Configuration Bu
       // at the service's first start.
       expect(resolveProxyServiceBinary('/opt/intutic/bin/intutic-proxy')).toBe('/opt/intutic/bin/intutic-proxy')
       expect(() => resolveProxyServiceBinary('bin/intutic-proxy')).toThrow(/must be absolute/)
+    })
+  })
+
+  describe('gates service', () => {
+    const opts = { argv: ['/opt/node & co/bin/node', '/opt/intutic/dist/cli.js'], env: { CODEX_HOME: '/Users/me/my codex' } }
+
+    it('the plist runs `gates watch` with nothing but the folders the shell had set', () => {
+      const plist = buildGatesPlist(opts)
+      expect(plist).toContain('<string>ai.intutic.gates</string>')
+      expect(plist).toContain(
+        '<string>/opt/node &amp; co/bin/node</string>\n    <string>/opt/intutic/dist/cli.js</string>\n    <string>gates</string>\n    <string>watch</string>',
+      )
+      expect(plist).toContain('<key>KeepAlive</key>\n  <true/>')
+      expect(plist).toContain('<key>RunAtLoad</key>')
+      expect(plist).toContain('<key>CODEX_HOME</key>\n    <string>/Users/me/my codex</string>')
+      expect(plist).toContain('.intutic/logs/gates.log')
+    })
+
+    it('the systemd unit does too, with a path that has a space in it quoted', () => {
+      const unit = buildGatesUnit(opts)
+      expect(unit).toContain('ExecStart="/opt/node & co/bin/node" /opt/intutic/dist/cli.js gates watch\n')
+      expect(unit).toContain('Environment="CODEX_HOME=/Users/me/my codex"\n')
+      expect(unit).toContain('Restart=always')
+      expect(unit).toContain('WantedBy=default.target')
+      expect(getServicePaths(false, 'gates', 'linux').targetPath).toContain('.config/systemd/user/intutic-gates.service')
     })
   })
 

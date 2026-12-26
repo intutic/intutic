@@ -598,7 +598,7 @@ async fn main() -> anyhow::Result<()> {
                      Valkey holds the auth and budget cache it depends on. Running without \
                      it would leave requests unauthenticated, so this is fatal rather than \
                      a fallback.\n\n  \
-                     docker run -d --name intutic-valkey -p 6379:6379 valkey/valkey:8-alpine\n\n\
+                     docker run -d --name intutic-valkey -p 127.0.0.1:6379:6379 valkey/valkey:8-alpine\n\n\
                      Point elsewhere with VALKEY_URL=redis://host:port."
                 ));
             }

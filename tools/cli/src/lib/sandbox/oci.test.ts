@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { missingSwitches } from '../placeholders.js'
 import { buildOciArgs, protectedInWorkdir } from './oci.js'
 import type { SandboxSpec } from './types.js'
 
@@ -33,6 +34,25 @@ describe('protectedInWorkdir', () => {
       await fs.symlink(join(dir, 'shared'), join(dir, '.cursor'))
       expect((await protectedInWorkdir(dir)).sort()).toEqual(['.claude/settings.json', '.codex/config.toml', '.intutic/hooks'])
       expect(await protectedInWorkdir(join(dir, 'src'))).toEqual([])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+// A file that is not there cannot be mounted read-only, and making it can turn
+// a gate off as well as changing it can.
+describe('missingSwitches', () => {
+  it("lists the settings files that could turn one of the project's gates off and are not there", async () => {
+    const dir = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'intutic-oci-')))
+    try {
+      for (const file of ['.intutic/hooks/claude-code-check.js', '.intutic/hooks/codex-check.js', '.intutic/hooks/antigravity-check.sh', '.claude/settings.json', 'shared/x']) {
+        await fs.mkdir(dirname(join(dir, file)), { recursive: true })
+        await fs.writeFile(join(dir, file), '{}')
+      }
+      await fs.symlink(join(dir, 'shared'), join(dir, '.gemini'))
+      expect(await missingSwitches(dir)).toEqual([join(dir, '.claude/settings.local.json'), join(dir, '.codex/config.toml')])
+      expect(await missingSwitches(join(dir, 'shared'))).toEqual([])
     } finally {
       await fs.rm(dir, { recursive: true, force: true })
     }

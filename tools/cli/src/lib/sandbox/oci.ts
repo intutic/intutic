@@ -12,7 +12,9 @@
  *   --add-host host.docker.internal:host-gateway  reach the proxy on the host
  *   -v <workdir>:/work             the project, the one writable mount
  *   -v <workdir>/<file>:…:ro       except its gates and the settings that load
- *                                  them, which the host's sessions use too
+ *                                  them, which the host's sessions use too;
+ *                                  one that is not there is held empty for the
+ *                                  run (lib/placeholders.ts)
  *
  * The entrypoint (resources/sandbox/entrypoint.sh) then default-denies egress
  * to everything except the proxy + DNS and drops privilege, so the agent cannot
@@ -26,6 +28,7 @@ import { lstat } from 'node:fs/promises'
 import { join, posix, relative, sep } from 'node:path'
 import { buildProtectedPaths } from '@intutic/sync-daemon'
 import { log } from '../logger.js'
+import { holdPlaces, missingSwitches } from '../placeholders.js'
 import { ensureSandboxImage } from './image.js'
 import type { SandboxBackend, SandboxHealth, SandboxSpec } from './types.js'
 
@@ -150,9 +153,10 @@ export class OciBackend implements SandboxBackend {
   }
 
   async run(spec: SandboxSpec): Promise<number> {
+    const release = await holdPlaces(await missingSwitches(spec.workdir))
     const args = buildOciArgs(this.runtime, spec, await protectedInWorkdir(spec.workdir))
     log.dim(`sandbox: ${this.runtime} ${args.slice(0, 12).join(' ')} …`)
-    return new Promise((resolve) => {
+    return new Promise<number>((resolve) => {
       const child = spawn(this.runtime, args, {
         stdio: spec.onStdout ? ['inherit', 'pipe', 'inherit'] : 'inherit',
         // Values for the `--env NAME` references live here, not in argv.
@@ -177,6 +181,6 @@ export class OciBackend implements SandboxBackend {
         if (signal) resolve(128)
         else resolve(code ?? 0)
       })
-    })
+    }).finally(release)
   }
 }

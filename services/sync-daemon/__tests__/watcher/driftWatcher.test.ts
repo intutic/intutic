@@ -243,4 +243,19 @@ describe('Drift Filesystem Watcher', () => {
     await watcher.stop()
     await node_fs.rm(tempDir, { recursive: true, force: true })
   })
+
+  it('still reports a change made just before it stops', async () => {
+    const dir = await node_fs.mkdtemp(node_path.join(node_os.tmpdir(), 'intutic-watch-stop-'))
+    const gate = node_path.join(dir, '.intutic', 'hooks', 'claude-code-check.js')
+    await node_fs.mkdir(node_path.dirname(gate), { recursive: true })
+    await node_fs.writeFile(gate, 'gate')
+    const seen: string[] = []
+    const watcher = startWatcher(dir, [], async (file) => { seen.push(file) })
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(seen).not.toContain(gate)
+    await node_fs.writeFile(gate, 'changed')
+    await watcher.stop()
+    expect(seen).toContain(gate)
+    await node_fs.rm(dir, { recursive: true, force: true })
+  })
 })

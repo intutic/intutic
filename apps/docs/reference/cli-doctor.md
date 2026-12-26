@@ -108,7 +108,7 @@ When a check fails:
 | CA cert not trusted (Linux) | `sudo cp ~/.intutic/ca.crt /usr/local/share/ca-certificates/intutic-ca.crt && sudo update-ca-certificates` |
 | Policy snapshot absent, invalid, empty or stale | `intutic gates install` with no login; `intutic policy snapshot` with one |
 | Local gates missing, changed or not registered | `intutic gates install` |
-| A setting turns a gate off | Change the setting the check names back yourself, or keep `intutic start` running, which does so when it changes |
+| A setting turns a gate off | Change the setting the check names back yourself, or keep `intutic start` or `intutic gates watch` running, which does so when it changes. For Codex's trust, type `/hooks` in Codex |
 | Plan approval with no control plane connected | Remove `plan_approval:` from the local SOP, or connect a workspace with `intutic connect` and capture plans there |
 | No approved-plans cache | Start the daemon with `intutic connect`; its key needs the `traces:read` scope to read approved plans |
 | Cisco skill scanner not installed | `pipx install cisco-ai-skill-scanner` (only needed for `--engine cisco`) |

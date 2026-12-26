@@ -373,6 +373,18 @@ gatesCmd
     await runGatesInstall(opts)
   })
 
+gatesCmd
+  .command('watch')
+  .description(
+    'Keep the local gates in force until stopped: put back a gate, its registration or a hook setting that anything else changed, ' +
+      'and refresh them when .intutic/sops changes. `intutic start` does the same; `intutic daemon install --gates` runs this as a service',
+  )
+  .action(async () => {
+    process.env.LOG_LEVEL ??= 'warn'
+    const { runGatesWatch } = await import('./commands/gates.js')
+    await runGatesWatch()
+  })
+
 // L2 mandatory egress firewall. Makes the governing proxy
 // non-optional: default-deny host egress to everything except the proxy, DNS,
 // and declared infra. apply/remove need root; generate/status do not.
@@ -440,8 +452,20 @@ program
   .option('--sandbox-cpus <n>', 'Sandbox CPU cap', '2')
   .option('--sandbox-pids <n>', 'Sandbox max process count', '512')
   .option('--sandbox-allow <cidrs>', 'Comma-separated extra destination CIDRs the sandbox may reach')
+  .addOption(
+    new Option(
+      '--lock-gates',
+      'Have the system refuse the agent, and every program it starts, any change to the gates and the settings that load them. ' +
+        'macOS, or Linux with bubblewrap; an agent that brings a sandbox of its own has to run with it off',
+    ).conflicts('sandbox'),
+  )
   .action(async (commandAndArgs: string[], opts) => {
+    // The guard's log lines would land in the agent's terminal; what matters is
+    // said when the agent has ended. The agent keeps the LOG_LEVEL it was given.
+    const level = process.env.LOG_LEVEL
+    process.env.LOG_LEVEL ??= 'silent'
     const { runExec } = await import('./commands/exec.js')
+    if (level === undefined) delete process.env.LOG_LEVEL
     if (opts.sandbox) {
       await runExec(commandAndArgs, {
         kind: typeof opts.sandbox === 'string' ? opts.sandbox : 'oci',
@@ -454,7 +478,7 @@ program
           : [],
       })
     } else {
-      await runExec(commandAndArgs)
+      await runExec(commandAndArgs, undefined, { lockGates: opts.lockGates })
     }
   })
 
@@ -618,7 +642,7 @@ traces
 
 const daemon = program
   .command('daemon')
-  .description('Manage the Intutic sync-daemon, MCP daemon and standalone proxy system services (LaunchAgent / systemd)')
+  .description('Manage the Intutic sync-daemon, MCP daemon, standalone proxy and gates services (LaunchAgent / systemd)')
 
 // `install` and `uninstall` are also reachable as the top-level shortcuts
 // `intutic install-daemon` / `intutic uninstall-daemon`. A commander alias only
@@ -638,23 +662,36 @@ function defineDaemonInstall(cmd: Command): Command {
       '  macOS: ~/Library/LaunchAgents/ai.intutic.proxy.plist\n' +
       '  Linux: ~/.config/systemd/user/intutic-proxy.service\n' +
       '\n' +
+      '  --gates runs `intutic gates watch` instead, which keeps the local gates in force (no workspace or key needed):\n' +
+      '  macOS: ~/Library/LaunchAgents/ai.intutic.gates.plist\n' +
+      '  Linux: ~/.config/systemd/user/intutic-gates.service\n' +
+      '\n' +
       '  The service restarts whenever its process exits, so killing the process does not stop it.\n' +
       '  Use \'intutic daemon stop\' or \'intutic daemon uninstall\'.'
     )
-    .option('--workspace-id <id>', 'Workspace ID (e.g. wk_xxxx) — required unless --proxy')
-    .option('--api-key <key>', 'Workspace API key (e.g. vk_xxxx) — required unless --proxy')
+    .option('--workspace-id <id>', 'Workspace ID (e.g. wk_xxxx) — required unless --proxy or --gates')
+    .option('--api-key <key>', 'Workspace API key (e.g. vk_xxxx) — required unless --proxy or --gates')
     .addOption(controlPlaneOption('--control-plane-url <url>', `Control plane the daemon connects to (default: $INTUTIC_CONTROL_PLANE_URL, then a workspace set up with \`intutic init --dev\`, then the URL saved by \`intutic login\`${CLOUD_RELEASED ? `, then ${HOSTED_CONTROL_PLANE_URL}` : ''})`))
     .option('--binary-path <path>', 'Path to intutic CLI binary (defaults to current process); with --proxy, absolute path to intutic-proxy')
     .option('--dry-run', 'Print what would be done without writing files')
     .option('--system', 'Install as a system-level service (LaunchDaemon on macOS, systemd system unit on Linux)')
     .option('--mcp', 'Install the MCP proxy daemon instead of the sync-daemon')
     .option('--proxy', 'Install the standalone intutic-proxy binary as a service')
+    .option('--gates', 'Install `intutic gates watch` as a service of this user')
     .option('--port <port>', 'With --proxy: proxy listen port (default: the port of $INTUTIC_PROXY_URL, else 4000)')
     .option('--valkey-url <url>', 'With --proxy: Valkey URL to attach to; omit to run standalone (INTUTIC_STANDALONE=1)')
     .option('--upstream-url <url>', 'With --proxy: upstream LLM provider base URL')
     .option('--egress-mode <mode>', 'With --proxy: the egress mode, off, monitor or enforce (INTUTIC_EGRESS_MODE)')
     .option('--egress-allow <list>', 'With --proxy: the egress allow list, comma-separated hosts and addresses (INTUTIC_EGRESS_ALLOW)')
     .action(async (opts, cmd) => {
+      if (opts.gates) {
+        // The gates are in this user's home directory, so there is no
+        // machine-wide service to keep them.
+        if (opts.system) cmd.error("error: option '--gates' cannot be used with option '--system'")
+        const { installGatesService } = await import('./commands/install-daemon.js')
+        await installGatesService({ dryRun: opts.dryRun })
+        return
+      }
       if (opts.proxy) {
         // The standalone proxy has no control plane, so no workspace or key.
         // Its unit carries the same environment `intutic start` sets, fixed at
@@ -673,7 +710,7 @@ function defineDaemonInstall(cmd: Command): Command {
         return
       }
       // Required for the two daemons; commander's `requiredOption` cannot express
-      // "unless --proxy", so the check lives here with the same wording.
+      // "unless --proxy or --gates", so the check lives here with the same wording.
       if (!opts.workspaceId) cmd.error("error: required option '--workspace-id <id>' not specified")
       if (!opts.apiKey) cmd.error("error: required option '--api-key <key>' not specified")
       // `installMcpDaemon` and `buildMcpPlist` were written, tested and exported,
@@ -700,10 +737,12 @@ function defineDaemonUninstall(cmd: Command): Command {
     .option('--system', 'Uninstall the system-level service')
     .option('--mcp', 'Uninstall the MCP proxy daemon instead of the sync-daemon')
     .option('--proxy', 'Uninstall the standalone intutic-proxy service instead of the sync-daemon')
+    .option('--gates', 'Uninstall the gates service instead of the sync-daemon')
     .action(async (opts) => {
-      const { uninstallDaemon, uninstallMcpDaemon, uninstallProxyService } = await import('./commands/install-daemon.js')
-      const uninstall = opts.proxy ? uninstallProxyService : opts.mcp ? uninstallMcpDaemon : uninstallDaemon
-      await uninstall({ dryRun: opts.dryRun, system: opts.system })
+      const { uninstallDaemon, uninstallMcpDaemon, uninstallStandaloneService } = await import('./commands/install-daemon.js')
+      const scope = { dryRun: opts.dryRun, system: opts.system }
+      if (opts.gates || opts.proxy) await uninstallStandaloneService(opts.gates ? 'gates' : 'proxy', scope)
+      else await (opts.mcp ? uninstallMcpDaemon : uninstallDaemon)(scope)
     })
 }
 
@@ -717,41 +756,44 @@ defineDaemonUninstall(program.command('uninstall-daemon'))
 
 daemon
   .command('status')
-  .description('Show sync-daemon system service status (or the standalone proxy service with --proxy).')
+  .description('Show sync-daemon system service status (or the standalone proxy with --proxy, the gates service with --gates).')
   .option('--proxy', 'Show the standalone intutic-proxy service instead of the sync-daemon')
+  .option('--gates', 'Show the gates service instead of the sync-daemon')
   .option('--mcp', 'Show the MCP proxy daemon instead of the sync-daemon')
   .action(async (opts) => {
     // `mcpDaemonStatus` was exported and never called by any command until the
     // reachability test widened to the status/stop/start verbs (the same
     // exported-but-unreachable shape, one more time).
-    const { daemonStatus, proxyServiceStatus, mcpDaemonStatus } = await import('./commands/install-daemon.js')
-    await (opts.proxy ? proxyServiceStatus() : opts.mcp ? mcpDaemonStatus() : daemonStatus())
+    const { daemonStatus, standaloneServiceStatus, mcpDaemonStatus } = await import('./commands/install-daemon.js')
+    await (opts.gates || opts.proxy ? standaloneServiceStatus(opts.gates ? 'gates' : 'proxy') : opts.mcp ? mcpDaemonStatus() : daemonStatus())
   })
 
 daemon
   .command('stop')
-  .description('Stop and unload the sync-daemon system service (or the standalone proxy service with --proxy).')
+  .description('Stop and unload the sync-daemon system service (or the standalone proxy with --proxy, the gates service with --gates).')
   .option('--proxy', 'Stop the standalone intutic-proxy service instead of the sync-daemon')
+  .option('--gates', 'Stop the gates service instead of the sync-daemon')
   .option('--mcp', 'Stop the MCP proxy daemon instead of the sync-daemon')
   .action(async (opts) => {
     // `mcpDaemonStop` was exported and never called by any command until the
     // reachability test widened to the status/stop/start verbs (the same
     // exported-but-unreachable shape, one more time).
-    const { daemonStop, proxyServiceStop, mcpDaemonStop } = await import('./commands/install-daemon.js')
-    await (opts.proxy ? proxyServiceStop() : opts.mcp ? mcpDaemonStop() : daemonStop())
+    const { daemonStop, standaloneServiceStop, mcpDaemonStop } = await import('./commands/install-daemon.js')
+    await (opts.gates || opts.proxy ? standaloneServiceStop(opts.gates ? 'gates' : 'proxy') : opts.mcp ? mcpDaemonStop() : daemonStop())
   })
 
 daemon
   .command('start')
-  .description('Start and load the sync-daemon system service (or the standalone proxy service with --proxy).')
+  .description('Start and load the sync-daemon system service (or the standalone proxy with --proxy, the gates service with --gates).')
   .option('--proxy', 'Start the standalone intutic-proxy service instead of the sync-daemon')
+  .option('--gates', 'Start the gates service instead of the sync-daemon')
   .option('--mcp', 'Start the MCP proxy daemon instead of the sync-daemon')
   .action(async (opts) => {
     // `mcpDaemonStart` was exported and never called by any command until the
     // reachability test widened to the status/stop/start verbs (the same
     // exported-but-unreachable shape, one more time).
-    const { daemonStart, proxyServiceStart, mcpDaemonStart } = await import('./commands/install-daemon.js')
-    await (opts.proxy ? proxyServiceStart() : opts.mcp ? mcpDaemonStart() : daemonStart())
+    const { daemonStart, standaloneServiceStart, mcpDaemonStart } = await import('./commands/install-daemon.js')
+    await (opts.gates || opts.proxy ? standaloneServiceStart(opts.gates ? 'gates' : 'proxy') : opts.mcp ? mcpDaemonStart() : daemonStart())
   })
 
 // ── Skill commands ─────────────────────────────────────────────────────────

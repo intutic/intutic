@@ -1,6 +1,6 @@
 /**
- * While `intutic start` runs with no control plane, the gates it installed stay
- * in force: a gate, a registration or a hook setting changed by anything other
+ * While `intutic start`, `intutic gates watch` or an agent under `intutic exec`
+ * runs with no control plane, the gates installed here stay in force: a gate, a registration or a hook setting changed by anything other
  * than Intutic is put back, every time, and doctor names what it finds changed
  * while nothing was running. Real files, a real watcher, real gates; HOME is a
  * scratch directory, moved before anything is imported.
@@ -31,8 +31,9 @@ import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { HarnessType } from '@intutic/shared-types'
 import { buildProtectedPaths, guardSettingsFile } from '@intutic/sync-daemon'
-import { runGatesInstall } from './gates.js'
-import { prepareLocalGates } from './start.js'
+import { runGatesInstall, runGatesWatch } from './gates.js'
+import { gatesNotInForce, keepLocalGates } from '../lib/keepGates.js'
+import { runExec } from './exec.js'
 import { checkLocalGates } from './doctor.js'
 
 const { base, home, ws } = fake
@@ -102,7 +103,7 @@ afterAll(async () => {
 
 describe('intutic start keeps the local gates in force', () => {
   it('puts back everything a script changed, more than once', async () => {
-    stop = await prepareLocalGates()
+    stop = await keepLocalGates({ command: 'intutic start' })
     const intact = { gate: await read(gate), settings: await read(settings), cursor: await read(cursorHooks), policy: await policy() }
     for (const round of ['first', 'second']) {
       // All at once, the way a script would: the gate edited, the registration
@@ -125,7 +126,7 @@ describe('intutic start keeps the local gates in force', () => {
   }, 90_000)
 
   it('leaves the files of a harness it was not asked to gate alone', async () => {
-    stop = await prepareLocalGates()
+    stop = await keepLocalGates({ command: 'intutic start' })
     const windsurf = join(ws, '.windsurf', 'hooks.json')
     await put(windsurf, { hooks: {} })
     await put(settings, {})
@@ -136,7 +137,7 @@ describe('intutic start keeps the local gates in force', () => {
 
   // Root and Windows write into a directory whatever its mode.
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('says so when it cannot put a gate back', async () => {
-    stop = await prepareLocalGates()
+    stop = await keepLocalGates({ command: 'intutic start' })
     const intact = (await read(gate))!
     await fs.chmod(dirname(gate), 0o555)
     try {
@@ -150,12 +151,103 @@ describe('intutic start keeps the local gates in force', () => {
 
   // Windows moves no directory a program is watching.
   it.skipIf(process.platform === 'win32')('does not make a deleted project again', async () => {
-    stop = await prepareLocalGates()
+    stop = await keepLocalGates({ command: 'intutic start' })
     const aside = `${ws} aside`
     await fs.rename(ws, aside)
     await new Promise((r) => setTimeout(r, 1500))
     expect(await fs.access(ws).then(() => true, () => false)).toBe(false)
     await fs.rename(aside, ws)
+  }, 60_000)
+})
+
+describe('intutic exec keeps the local gates in force while the agent runs', () => {
+  /** What exec did: how it exited, and what it wrote to stderr once the agent was gone. */
+  async function exec(script: string, opts?: { lockGates: boolean }): Promise<{ code: unknown; after: string[] }> {
+    const after: string[] = []
+    vi.mocked(console.error).mockImplementation((...args: unknown[]) => { after.push(args.join(' ')) })
+    try {
+      const code = await new Promise((resolve, reject) => {
+        const exit = vi.spyOn(process, 'exit').mockImplementation(((c: unknown) => { exit.mockRestore(); resolve(c) }) as never)
+        runExec([process.execPath, '-e', script], undefined, opts).catch(reject)
+      })
+      return { code, after }
+    } finally {
+      vi.mocked(console.error).mockImplementation((...args: unknown[]) => { said.push(args.join(' ')) })
+    }
+  }
+  const js = JSON.stringify
+
+  it('puts back what the agent changed while it still runs, and says so when it is gone', async () => {
+    const intact = await read(settings)
+    const { code, after } = await exec(`
+      const fs = require('fs')
+      fs.writeFileSync(${js(settings)}, '{}')
+      const started = Date.now()
+      const timer = setInterval(() => {
+        const back = fs.readFileSync(${js(settings)}, 'utf-8').includes('claude-code-check.js')
+        if (back || Date.now() - started > 15000) { clearInterval(timer); process.exitCode = back ? 7 : 1 }
+      }, 50)`)
+    expect(code).toBe(7)
+    expect(await read(settings)).toBe(intact)
+    expect(after.join('\n')).toContain(settings)
+  }, 60_000)
+
+  it('puts back what the agent changed as it ended', async () => {
+    const intact = await read(gate)
+    const { code } = await exec(`require('fs').writeFileSync(${js(gate)}, 'process.exit(0)')`)
+    expect(code).toBe(0)
+    expect(await read(gate)).toBe(intact)
+  }, 60_000)
+
+  it('names every file it put back, the ones put back along with another too', async () => {
+    const { after } = await exec(`
+      require('fs').writeFileSync(${js(gate)}, 'process.exit(0)')
+      require('fs').writeFileSync(${js(localSettings)}, '{"disableAllHooks":true}')`)
+    expect(await read(localSettings)).toBe('{"disableAllHooks":false}')
+    expect(after.filter((line) => line.includes(gate))).toHaveLength(1)
+    expect(after.filter((line) => line.includes(localSettings))).toHaveLength(1)
+    await fs.rm(localSettings)
+  }, 60_000)
+
+  // Linux's is in lib/lockGates.test.ts, where bubblewrap can run.
+  it.runIf(process.platform === 'darwin')('with --lock-gates, has the change refused, so that nothing is put back', async () => {
+    const intact = await read(settings)
+    const { code, after } = await exec(
+      `try { require('fs').writeFileSync(${js(settings)}, '{}') } catch (err) { process.exitCode = err.code === 'EPERM' ? 9 : 1 }`,
+      { lockGates: true },
+    )
+    expect(code).toBe(9)
+    expect(await read(settings)).toBe(intact)
+    expect(after).toEqual([])
+  }, 60_000)
+
+  it("leaves the agent's own environment and exit alone", async () => {
+    const { code, after } = await exec(`process.exit(process.env.LOG_LEVEL === undefined ? 3 : 4)`)
+    expect(code).toBe(3)
+    expect(after).toEqual([])
+  }, 60_000)
+})
+
+describe('intutic gates watch', () => {
+  it('waits for gates to be installed, then keeps them, and stops when told to', async () => {
+    const stopping = new AbortController()
+    const aside = `${snapshot}.aside`
+    await fs.rename(snapshot, aside)
+    const done = runGatesWatch({ signal: stopping.signal, everyMs: 200 })
+    try {
+      await new Promise((r) => setTimeout(r, 500))
+      await fs.rename(aside, snapshot)
+      await until('the start of the watch', async () => said.some((line) => line.includes('Keeping the gates')))
+      await put(settings, {})
+      await until('the registration', async () => ((await read(settings)) ?? '').includes('claude-code-check.js'))
+    } finally {
+      stopping.abort()
+      await done
+    }
+    await put(settings, {})
+    await new Promise((r) => setTimeout(r, 1000))
+    expect(await read(settings)).toBe('{}\n')
+    await runGatesInstall({})
   }, 60_000)
 })
 
@@ -194,6 +286,7 @@ describe('a fresh install of every harness', () => {
       if (await guardSettingsFile(file, ws, [], '', undefined, new Set(), async () => {}, async () => {})) changed.push(file)
     }
     expect(changed).toEqual([])
-    expect((await checkLocalGates()).detail).toMatch(/^\d+ gate\(s\) installed/)
+    // Codex alone has a step only the person can take.
+    expect(await gatesNotInForce(Object.values(HarnessType), ws)).toEqual([expect.stringMatching(/^The codex gate .*\/hooks/)])
   }, 120_000)
 })

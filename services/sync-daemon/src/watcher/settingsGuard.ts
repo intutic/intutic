@@ -52,6 +52,7 @@ import { isImmutable } from '../harness/gooseHardener.js'
 import { gateFileState, readOriginal, sha256 } from '../disconnect/originals.js'
 import { DEFAULT_SNAPSHOT_DIR, SNAPSHOT_JSON, SNAPSHOT_RULES, restoreVerifiedSnapshot } from '../lib/policySnapshot.js'
 import { hookSwitches, vscodeSettingsFiles, type HookSwitch } from './hookSwitches.js'
+import { codexUntrusted } from './codexTrust.js'
 import { lastWritten, writeFileAtomic } from '../lib/atomicWrite.js'
 
 const log = createLogger('sync-settings-guard')
@@ -380,7 +381,7 @@ export async function guardSettingsFile(
     const restored = await guardGateFile(changedPath, gate.harness, workspaceRoot, restoring(gate.harness))
     // Changed together with the gate, a switch may have been judged while the
     // gate was missing, and passed over.
-    if (restored) for (const s of hookSwitches(workspaceRoot)) if (s.harness === gate.harness) await setBack(s, workspaceRoot)
+    if (restored) await setAllBack((s) => s.harness === gate.harness, workspaceRoot)
     return restored
   }
 
@@ -425,9 +426,12 @@ export async function guardSettingsFile(
     if (skip.has(harness) || (registration.gate && !(await fileExists(registration.gate)))) return switchedOff
     const raw = await fs.readFile(changedPath, 'utf-8').catch(() => null)
     const denied = harness !== 'claude-code' || keepsDenyRules(raw, parseSopConstraints(sops, settings))
-    if (raw !== null && denied && registersGate(raw, registration, workspaceRoot)) return switchedOff
+    if (raw !== null && denied && registersGate(raw, registration, workspaceRoot)) {
+      return (await setAllBack((s) => s.dependsOn?.includes(changedPath) ?? false, workspaceRoot)) || switchedOff
+    }
     log.warn({ action: 'hook_missing', harness, path: changedPath }, `${harness} gate registration ${raw === null ? 'deleted' : 'changed'} — restoring`)
     await safeRestore(harness, restoring(harness))
+    await setAllBack((s) => s.dependsOn?.includes(changedPath) ?? false, workspaceRoot)
     return true
   }
   if (switchedOff) return true
@@ -449,8 +453,7 @@ export async function guardSettingsFile(
 /** Puts one settings file's hook switches back; whether any was off. */
 async function setBack(s: HookSwitch, workspaceRoot: string): Promise<boolean> {
   if (!(await fileExists(s.gate))) return false
-  const raw = await fs.readFile(s.file, 'utf-8').catch(() => null)
-  const repaired = raw === null ? null : s.repair(raw)
+  const repaired = s.repair(await fs.readFile(s.file, 'utf-8').catch(() => ''))
   if (!repaired) return false
   const what = `${repaired.keys.join(', ')} switched off the ${s.harness} governance hook`
   let outcome = 'set back'
@@ -468,6 +471,13 @@ async function setBack(s: HookSwitch, workspaceRoot: string): Promise<boolean> {
     reason: `The setting ${what}; ${outcome}.`,
   })
   return true
+}
+
+/** {@link setBack} for every switch `which` picks; whether any was off. */
+async function setAllBack(which: (s: HookSwitch) => boolean, workspaceRoot: string): Promise<boolean> {
+  let any = false
+  for (const s of hookSwitches(workspaceRoot).filter(which)) any = (await setBack(s, workspaceRoot)) || any
+  return any
 }
 
 interface RestoreContext {
@@ -596,7 +606,8 @@ function keepsDenyRules(raw: string | null, expected: { highRiskTools: unknown[]
 /**
  * Why `harness`'s gate does not decide its tool calls although it is
  * installed, or null: the gate was changed, none of the files that register
- * one names it, or a setting switches the hooks off. For `intutic doctor`.
+ * one names it, a setting switches the hooks off, or Codex has not been told
+ * to trust it. For `intutic doctor`.
  */
 export async function gateNotInForce(harness: string, workspaceRoot: string): Promise<string | null> {
   for (const { file } of gateArtifactPaths(workspaceRoot).filter((g) => g.harness === harness)) {
@@ -611,7 +622,7 @@ export async function gateNotInForce(harness: string, workspaceRoot: string): Pr
     const off = s.repair(await fs.readFile(s.file, 'utf-8').catch(() => ''))
     if (off) return `${off.keys.join(', ')} in ${s.file} switches it off`
   }
-  return null
+  return harness === 'codex' ? codexUntrusted(workspaceRoot) : null
 }
 
 /** Whether `file` holds the bytes Intutic last wrote to it, by the disconnect ledger. */

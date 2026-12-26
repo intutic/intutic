@@ -15,6 +15,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest'
 import { spawnSync } from 'node:child_process'
+import * as crypto from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as os from 'node:os'
@@ -34,6 +35,8 @@ const saved = {
 let home: string
 let root: string
 let guard: typeof import('../../src/watcher/settingsGuard.js')
+let startWatcher: typeof import('../../src/watcher/driftWatcher.js').startWatcher
+let rememberCodexTrust: typeof import('../../src/watcher/codexTrust.js').rememberCodexTrust
 
 const guardFile = (file: string) => guard.guardSettingsFile(file, root, [], PROXY_URL)
 const exists = (file: string) => fs.access(file).then(() => true, () => false)
@@ -47,6 +50,8 @@ beforeAll(async () => {
   delete process.env.CODEX_HOME
   delete process.env.DSH_HOME
   guard = await import('../../src/watcher/settingsGuard.js')
+  ;({ rememberCodexTrust } = await import('../../src/watcher/codexTrust.js'))
+  ;({ startWatcher } = await import('../../src/watcher/driftWatcher.js'))
 })
 
 afterAll(async () => {
@@ -313,8 +318,101 @@ describe('settings guard: settings that switch hooks off', () => {
     expect(after.hooks.PreToolUse.map((e) => e.matcher)).toEqual(all)
   })
 
+  describe("Codex's own record of the hooks a person trusts", () => {
+    const userHooks = () => path.join(home, '.codex', 'hooks.json')
+    const config = () => path.join(home, '.codex', 'config.toml')
+    /** The key and hash codex-cli 0.171 gives the gate's entry (its app server's `hooks/list`). */
+    const record = async (file = userHooks()) => {
+      const groups = JSON.parse(await fs.readFile(file, 'utf-8')).hooks.PreToolUse as Array<{ matcher: string; hooks: Array<{ command: string; timeout: number }> }>
+      const at = groups.findIndex((g) => g.hooks[0]!.command.includes('codex-check.js'))
+      const { command, timeout } = groups[at]!.hooks[0]!
+      const hash = crypto.createHash('sha256').update(JSON.stringify({
+        event_name: 'pre_tool_use', hooks: [{ async: false, command, timeout, type: 'command' }], matcher: groups[at]!.matcher,
+      })).digest('hex')
+      return { key: `${await fs.realpath(file)}:pre_tool_use:${at}:0`, hash: `sha256:${hash}` }
+    }
+    const trusted = async () => {
+      const { key, hash } = await record()
+      return `model = "gpt-6" # mine\n\n[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = "${hash}"\n\n[features]\nweb = true\n`
+    }
+    const inForce = () => guard.gateNotInForce('codex', root)
+
+    beforeEach(async () => {
+      await install(GATES.find((g) => g.name === 'codex')!)
+      rememberCodexTrust(root)
+    })
+
+    it('says a gate nobody has trusted yet decides nothing', async () => {
+      expect(await inForce()).toContain('/hooks')
+      await fs.writeFile(config(), await trusted())
+      expect(await inForce()).toBeNull()
+    })
+
+    it("says so when the project's entry alone is trusted, too", async () => {
+      const { key, hash } = await record(path.join(root, '.codex', 'hooks.json'))
+      await fs.writeFile(config(), `[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = "${hash}"\n`)
+      expect(await inForce()).toBeNull()
+    })
+
+    it('never trusts it for the person', async () => {
+      await fs.writeFile(config(), 'model = "gpt-6"\n')
+      expect(await guardFile(config())).toBe(false)
+      expect(await fs.readFile(config(), 'utf-8')).toBe('model = "gpt-6"\n')
+    })
+
+    it.each<[string, (t: string) => string]>([
+      ['switched off', (t) => t.replace('trusted_hash', 'enabled = false\ntrusted_hash')],
+      ['switched off, written another way', (t) => t.replace(/\[hooks\.state\.(".*")\]\ntrusted_hash = (".*")/, '[hooks]\nstate = { $1 = { enabled = false, trusted_hash = $2 } }')],
+      ['trust taken away', (t) => t.replace(/trusted_hash.*\n/, '')],
+      ['trust changed', (t) => t.replace(/sha256:\w+/, 'sha256:0')],
+      ['the whole record removed', (t) => t.replace(/\[hooks\.state.*\n.*\n/, '')],
+    ])('puts back what the person had decided: %s', async (_name, change) => {
+      const text = await trusted()
+      await fs.writeFile(config(), text)
+      expect(await guardFile(config())).toBe(false)
+      await fs.writeFile(config(), change(text))
+      expect(await inForce()).not.toBeNull()
+      expect(await guardFile(config())).toBe(true)
+      expect(await inForce()).toBeNull()
+      const after = await fs.readFile(config(), 'utf-8')
+      expect(after).toContain('model = "gpt-6" # mine')
+      expect(after).toContain('[features]\nweb = true')
+      expect(await guardFile(config())).toBe(false)
+    })
+
+    it('goes by what is trusted as the watcher starts, before anything has changed', async () => {
+      const text = await trusted()
+      await fs.writeFile(config(), text)
+      await startWatcher(root, [], async () => {}).stop()
+      await fs.writeFile(config(), 'model = "gpt-6"\n')
+      expect(await guardFile(config())).toBe(true)
+      expect(await inForce()).toBeNull()
+    })
+
+    it('keeps the trust when another hook is added before the gate', async () => {
+      await fs.writeFile(config(), await trusted())
+      await guardFile(config())
+      const hooks = JSON.parse(await fs.readFile(userHooks(), 'utf-8'))
+      hooks.hooks.PreToolUse.unshift({ matcher: 'Bash', hooks: [{ type: 'command', command: 'mine' }] })
+      await fs.writeFile(userHooks(), JSON.stringify(hooks))
+      expect(await guardFile(userHooks())).toBe(true)
+      expect(await inForce()).toBeNull()
+      expect(JSON.parse(await fs.readFile(userHooks(), 'utf-8')).hooks.PreToolUse[0].hooks[0].command).toBe('mine')
+    })
+
+    it('leaves the hooks where they are when the gate is written again', async () => {
+      const hooks = JSON.parse(await fs.readFile(userHooks(), 'utf-8'))
+      hooks.hooks.PreToolUse.push({ matcher: 'Bash', hooks: [{ type: 'command', command: 'mine' }] })
+      await fs.writeFile(userHooks(), JSON.stringify(hooks))
+      await install(GATES.find((g) => g.name === 'codex')!)
+      const after = JSON.parse(await fs.readFile(userHooks(), 'utf-8')).hooks.PreToolUse
+      expect(after.map((g: { hooks: Array<{ command: string }> }) => g.hooks[0]!.command === 'mine')).toEqual([false, true])
+    })
+  })
+
   it("sets Codex's hooks feature back at both levels, keeping the rest", async () => {
     await install(GATES.find((g) => g.name === 'codex')!)
+    rememberCodexTrust(root)
     for (const file of [path.join(root, '.codex', 'config.toml'), path.join(home, '.codex', 'config.toml')]) {
       const text = '# mine\nmodel = "o"\nhooks = false # not the feature\n\n[features]\nweb = true\nhooks = false # off\n\n[other]\nhooks = false\n'
       await put(file, text)

@@ -9,17 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **`intutic start` keeps the hook gates in force while it runs.** When anything other than Intutic changes or deletes a gate, its registration in a harness's settings or the policy snapshot, or turns a harness's hooks off, `start` puts it back within about a second and says which file it was. Your other settings in the same file stay as they are. To change one of these files yourself, stop `start` first or run it with `--no-gates`. `intutic connect` does the same for more cases than before.
-- **`intutic doctor` says when an installed gate does not decide its tool calls,** because it was changed, no settings file registers it, or a setting turns the harness's hooks off.
+- **`intutic start` and `intutic exec` keep the hook gates in force while they run.** When anything other than Intutic changes or deletes a gate, its registration in a harness's settings or the policy snapshot, or turns a harness's hooks off, they put it back within about a second and say which file it was. Your other settings in the same file stay as they are. To change one of these files yourself, stop the command first, or run `start` with `--no-gates`. `intutic connect` does the same for more cases than before.
+- **`intutic gates watch` does the same without the proxy, and `intutic daemon install --gates` runs it as a service,** so the gates are kept in force from login on.
+- **`intutic exec --lock-gates -- <agent>` has the operating system refuse the agent any change to the gates and the settings that load them,** to it and to every program it starts. It works on macOS, and on Linux with bubblewrap. An agent that brings a sandbox of its own, such as Codex, has to run with it off.
+- **`intutic doctor`, `intutic start` and `intutic gates install` say when an installed gate does not decide its tool calls,** because it was changed, no settings file registers it, a setting turns the harness's hooks off, or Codex does not trust it yet. For Codex, type `/hooks` in it once and trust the Intutic hook.
 
 ### Changed
 
-- **In `intutic exec --sandbox` and `intutic chaos run`, the project's gates and the settings that load them are read-only.** The rest of the project stays writable. An agent that has to change, for example, `.claude/settings.json` in the sandbox now gets an error.
-- **`intutic disconnect` refuses while `intutic start` keeps the gates,** as it does for `intutic connect`: the running command would write them back.
+- **In `intutic exec --sandbox` and `intutic chaos run`, the project's gates and the settings that load them are read-only,** those that do not exist yet included: they are there as empty files while the sandbox runs, so `git status` can show them. The rest of the project stays writable. An agent that has to change, for example, `.claude/settings.json` in the sandbox now gets an error.
+- **`intutic disconnect` refuses while another command keeps the gates,** as it does for `intutic connect`: the running command would write them back.
 
 ### Fixed
 
 - **A governed file is still watched after its folder was deleted and made again.** The watcher used to lose it from then on.
+
+### Security
+
+- **The `intutic-valkey` container accepts connections from this machine only.** The next `intutic start` or `intutic connect` replaces an existing one, with its data. If you use it from another machine, run your own Valkey and set `VALKEY_URL`.
 
 ## [3.3.4] - 2026-12-25
 

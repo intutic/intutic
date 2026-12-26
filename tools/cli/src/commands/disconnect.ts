@@ -18,7 +18,7 @@
  * Everything is planned before anything changes, so `--dry-run` prints
  * exactly what a real run does. Running connect would write it all straight
  * back, so a real run stops the services first and refuses while another
- * `intutic connect` is still running.
+ * `intutic connect` is still running, or another command that keeps the gates.
  *
  * @module
  */
@@ -37,7 +37,7 @@ import { linuxConnectCaRemoval, removeLinuxConnectCaTrust } from '../lib/caTrust
 import { getRawProcessList, parseProcessOutput } from '../lib/process.js'
 import { clearCredentials, loadConfig, loadCredentials, saveConfig } from '../config/store.js'
 import { getCredentialsPath, getIntuticDir } from '../config/paths.js'
-import { getServicePaths, uninstallDaemon, uninstallMcpDaemon, uninstallProxyService, type ServiceTarget } from './install-daemon.js'
+import { getServicePaths, uninstallDaemon, uninstallMcpDaemon, uninstallStandaloneService, type ServiceTarget } from './install-daemon.js'
 
 export interface DisconnectOptions {
   /** One harness id; every harness when omitted. */
@@ -49,7 +49,8 @@ export interface DisconnectOptions {
 const SERVICE_UNINSTALL: Record<ServiceTarget, () => Promise<void>> = {
   sync: () => uninstallDaemon(),
   mcp: () => uninstallMcpDaemon(),
-  proxy: () => uninstallProxyService(),
+  proxy: () => uninstallStandaloneService('proxy'),
+  gates: () => uninstallStandaloneService('gates'),
 }
 
 /** The workspaces to clean: the one `intutic init` recorded, and the current one if connect wrote into it. */
@@ -208,14 +209,15 @@ function windowsNodeProcesses(): Array<{ pid: number; command: string }> {
 
 /**
  * The running Intutic commands, other than this one, that would write the
- * files back: `intutic connect`, and with no login `intutic start`, unless it
- * was told to leave the gates alone. Null when there is none.
+ * files back: `intutic connect`, and with no login the commands that keep the
+ * local gates (lib/keepGates.ts), unless `start` was told to leave them alone.
+ * Null when there is none.
  */
 function runningWriters(loggedIn: boolean): string | null {
   const running = process.platform === 'win32' ? windowsNodeProcesses() : getRawProcessList()
   const found = running.flatMap(({ pid, command }) => {
-    const verb = /(?:(?:^|[\\/\s])intutic(?:\.js|\.cjs|\.mjs)?|cli\.js"?)\s+(connect|start)\b/.exec(command)?.[1]
-    if (pid === process.pid || !verb || (verb === 'start' && (loggedIn || command.includes('--no-gates')))) return []
+    const verb = /(?:(?:^|[\\/\s])intutic(?:\.js|\.cjs|\.mjs)?|cli\.js"?)\s+(connect|start|exec|gates\s+watch)\b/.exec(command)?.[1]
+    if (pid === process.pid || !verb || (verb !== 'connect' && loggedIn) || (verb === 'start' && command.includes('--no-gates'))) return []
     return [{ verb, pid }]
   })
   if (found.length === 0) return null

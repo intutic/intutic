@@ -13,6 +13,11 @@
  *
  * Refused while this machine has a login: connect owns the gates then.
  *
+ * `intutic gates watch` keeps what it installed in force (lib/keepGates.ts)
+ * until it is stopped, as `intutic start` does, without a proxy: for a machine
+ * whose agents do not all run under `intutic exec`. `intutic daemon install
+ * --gates` runs it as a service.
+ *
  * @module
  */
 
@@ -20,12 +25,14 @@ import * as node_fs from 'node:fs'
 import * as node_os from 'node:os'
 import * as node_path from 'node:path'
 import { createHash } from 'node:crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
 import pc from 'picocolors'
 import { DECIDE_RECORD_TAG, decideRuleHash, decodeDecideRecord, HarnessType, validateDecideRule } from '@intutic/shared-types'
 import { SNAPSHOT_RULES, writeBundledSkills } from '@intutic/sync-daemon'
 import { log } from '../lib/logger.js'
 import { loadConfig, loadCredentials, saveConfig } from '../config/store.js'
 import { installLocalGates, type LocalGate } from '../lib/localGates.js'
+import { gatesNotInForce, governedHarnesses, keepLocalGates } from '../lib/keepGates.js'
 
 export interface GatesInstallOptions {
   harness?: string
@@ -98,8 +105,7 @@ export async function runGatesInstall(opts: GatesInstallOptions): Promise<void> 
   }
 
   const workspaceRoot = opts.workspace ? node_path.resolve(opts.workspace) : config.workspaceRoot
-  const disconnected = new Set<string>(config.disconnectedHarnesses ?? [])
-  let harnesses: string[] = config.harnesses.filter((h) => !disconnected.has(h))
+  let harnesses: string[] = governedHarnesses(config)
 
   if (opts.harness !== undefined) {
     const id = opts.harness
@@ -177,6 +183,47 @@ export async function runGatesInstall(opts: GatesInstallOptions): Promise<void> 
     log.dim('Nothing was written (--dry-run).')
     return
   }
-  log.dim('Re-run after editing .intutic/sops, or keep `intutic start` running: it refreshes them when the SOPs change.')
+  for (const line of await gatesNotInForce(harnesses as HarnessType[], workspaceRoot)) log.warn(line)
+  log.dim(
+    'Re-run after editing .intutic/sops, or keep `intutic start` or `intutic gates watch` running: both refresh them when the SOPs change, ' +
+      'and put them back when anything else changes them.',
+  )
   log.success('Undo with `intutic disconnect`.')
+}
+
+/**
+ * `intutic gates watch`: keeps the local gates in force until it is stopped.
+ * With none to keep yet it waits for them, so as a service it can be there
+ * before `gates install` is run; it takes a change of ~/.intutic/config.json
+ * and a login or logout as they come. A config or snapshot that has gone is no
+ * reason to let go: that is one of the things it is there to put back.
+ */
+export async function runGatesWatch(opts: { signal?: AbortSignal; everyMs?: number } = {}): Promise<void> {
+  const stopping = opts.signal ?? untilStopped()
+  let stop: (() => Promise<void>) | null = null
+  let kept = ''
+  let waiting = false
+  while (!stopping.aborted) {
+    const config = loadConfig()
+    const now = JSON.stringify([config, (await loadCredentials()) !== null])
+    if (stop && config && now !== kept) {
+      await stop()
+      stop = null
+    }
+    if (!stop) {
+      stop = await keepLocalGates({ command: 'intutic gates watch' })
+      kept = now
+      if (stop) log.info(`Keeping the gates of ${config?.workspaceRoot} in force.`)
+      else if (!waiting) log.info('No local gates to keep: waiting for `intutic gates install`.')
+      waiting = !stop
+    }
+    await sleep(opts.everyMs ?? 30_000, undefined, { signal: stopping }).catch(() => undefined)
+  }
+  await stop?.()
+}
+
+function untilStopped(): AbortSignal {
+  const stopping = new AbortController()
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => stopping.abort())
+  return stopping.signal
 }

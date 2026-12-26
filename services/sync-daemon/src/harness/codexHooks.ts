@@ -7,6 +7,9 @@
  *     only once the user has trusted the project's `.codex/` layer, so the
  *     user-level registration is the one that always applies.
  *
+ * Codex skips a hook at either level until the person has trusted it with
+ * `/hooks`, and says so nowhere else: see watcher/codexTrust.ts.
+ *
  * Each PreToolUse entry carries a `matcher` regex over tool names; the hook
  * command receives JSON on stdin — {tool_name, tool_use_id, tool_input}, with
  * a shell command at tool_input.command — and refuses with **exit code 2**
@@ -169,16 +172,27 @@ async function mergeCodexHooksJson(configPath: string, hookScriptPath: string): 
     : []
 
   const intuticCmd = `node "${hookScriptPath}"`
-  const filtered = existingPreToolUse.filter((entry: unknown) => {
-    if (typeof entry !== 'object' || entry === null) return true
+  const isOurs = (entry: unknown): boolean => {
+    if (typeof entry !== 'object' || entry === null) return false
     const inner = ((entry as Record<string, unknown>).hooks as unknown[]) ?? []
-    return !(
+    return (
       inner.length > 0 &&
       inner.every(
         (h: unknown) =>
           typeof h === 'object' && h !== null && (h as Record<string, unknown>).command === intuticCmd,
       )
     )
+  }
+  const preToolUse = existingPreToolUse.filter((entry) => !isOurs(entry))
+  // Where it was: Codex keeps the person's trust under a hook's position, so
+  // moving the entry would have it skip ours and every hook that moved with it.
+  const at = existingPreToolUse.findIndex(isOurs)
+  preToolUse.splice(at < 0 ? preToolUse.length : at, 0, {
+    // One catch-all matcher rather than a tool list: the gate itself
+    // decides from the arguments, so a tool name nobody anticipated is
+    // still evaluated rather than silently unmatched.
+    matcher: '.*',
+    hooks: [{ type: 'command', command: intuticCmd, timeout: HOOK_TIMEOUT_SECONDS }],
   })
 
   // Provenance lives in `description` and NOWHERE else: Codex parses
@@ -200,16 +214,7 @@ async function mergeCodexHooksJson(configPath: string, hookScriptPath: string): 
       `Last sync: ${newIso()}`,
     hooks: {
       ...existingHooks,
-      PreToolUse: [
-        ...filtered,
-        {
-          // One catch-all matcher rather than a tool list: the gate itself
-          // decides from the arguments, so a tool name nobody anticipated is
-          // still evaluated rather than silently unmatched.
-          matcher: '.*',
-          hooks: [{ type: 'command', command: intuticCmd, timeout: HOOK_TIMEOUT_SECONDS }],
-        },
-      ],
+      PreToolUse: preToolUse,
     },
   }
 

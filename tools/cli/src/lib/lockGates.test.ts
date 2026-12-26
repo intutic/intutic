@@ -1,0 +1,129 @@
+/**
+ * `intutic exec --lock-gates`, with the system's own programs doing the
+ * refusing: sandbox-exec on macOS, bubblewrap on Linux where it can run.
+ */
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { spawnSync } from 'node:child_process'
+import * as fs from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+const base = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'intutic-lock-')))
+const home = () => join(base, 'home')
+const ws = () => join(base, 'ws')
+// Before the import: the paths under the home directory are worked out once.
+process.env.HOME = home()
+delete process.env.CODEX_HOME
+
+const { lockGates } = await import('./lockGates.js')
+
+const put = async (file: string, text: string) => {
+  await fs.mkdir(dirname(file), { recursive: true })
+  await fs.writeFile(file, text)
+}
+
+beforeEach(async () => {
+  await put(join(home(), '.intutic', 'config.json'), '{}')
+  await put(join(home(), '.intutic', 'hooks', 'policy-snapshot.rules'), 'rules')
+  await put(join(home(), '.intutic', 'originals', 'a.json'), '{}')
+  await put(join(home(), '.claude', 'settings.json'), '{"hooks":{}}')
+  await put(join(ws(), '.intutic', 'hooks', 'claude-code-check.js'), 'gate')
+  await put(join(ws(), '.intutic', 'hooks', 'codex-check.js'), 'gate')
+  await put(join(ws(), '.claude', 'settings.json'), '{"hooks":{}}')
+  await put(join(ws(), '.cursor', 'hooks.json'), '{}')
+  await put(join(ws(), 'src', 'index.ts'), 'code')
+})
+afterEach(async () => {
+  for (const name of await fs.readdir(base)) await fs.rm(join(base, name), { recursive: true, force: true })
+})
+afterAll(() => fs.rm(base, { recursive: true, force: true }))
+
+const canLock =
+  process.platform === 'darwin' ||
+  (process.platform === 'linux' && spawnSync('bwrap', ['--dev-bind', '/', '/', 'true']).status === 0)
+
+/** Runs `script` under the lock; what it printed. */
+async function locked(script: string): Promise<string> {
+  const lock = await lockGates(ws())
+  try {
+    const [exe, args] = lock.command('sh', ['-c', script])
+    const run = spawnSync(exe, args, { cwd: ws(), encoding: 'utf8' })
+    return run.stdout + run.stderr
+  } finally {
+    await lock.release()
+  }
+}
+
+describe.runIf(canLock)('lockGates', () => {
+  const refused = async (script: string, file: string) => {
+    const before = await fs.readFile(file, 'utf8')
+    expect(await locked(`(${script}) 2>/dev/null && echo DONE || echo REFUSED`), script).toBe('REFUSED\n')
+    expect(await fs.readFile(file, 'utf8'), script).toBe(before)
+  }
+
+  it('refuses a change to a gate, its registration, the snapshot and the record of what Intutic wrote, however it is made', async () => {
+    const gate = join(ws(), '.intutic', 'hooks', 'claude-code-check.js')
+    await refused(`echo x > ${gate}`, gate)
+    await refused(`mv src/index.ts ${gate}`, gate)
+    await refused(`chmod 600 ${gate} && rm -f ${gate}`, gate)
+    await refused(`mv .intutic/hooks .intutic/aside`, gate)
+    await refused(`mv .intutic aside`, gate)
+    await refused(`mv ${ws()} ${ws()}-aside`, gate)
+    await refused(`node -e 'const n = ["settings","json"].join("."); require("fs").writeFileSync(".claude/" + n, "{}")'`, join(ws(), '.claude', 'settings.json'))
+    await refused('echo x > "$HOME/.claude/settings.json"', join(home(), '.claude', 'settings.json'))
+    await refused('echo x > "$HOME/.intutic/hooks/policy-snapshot.rules"', join(home(), '.intutic', 'hooks', 'policy-snapshot.rules'))
+    await refused('echo x > "$HOME/.intutic/originals/a.json"', join(home(), '.intutic', 'originals', 'a.json'))
+    await refused('echo x > "$HOME/.intutic/config.json"', join(home(), '.intutic', 'config.json'))
+  }, 60_000)
+
+  it('refuses a new file that would switch a gate off, or sign this machine in, and leaves none behind', async () => {
+    for (const file of ['.claude/settings.local.json', '.codex/config.toml', '"$HOME/.intutic/credentials.json"']) {
+      expect(await locked(`(echo x > ${file}) 2>/dev/null && echo DONE || echo REFUSED`), file).toBe('REFUSED\n')
+    }
+    // No gate for it: the person's own business.
+    expect(await locked('mkdir .gemini && echo x > .gemini/settings.json && echo DONE')).toBe('DONE\n')
+    expect((await fs.readdir(ws())).sort()).toEqual(['.claude', '.cursor', '.gemini', '.intutic', 'src'])
+    expect(await fs.readdir(join(ws(), '.claude'))).toEqual(['settings.json'])
+    expect((await fs.readdir(join(home(), '.intutic'))).sort()).toEqual(['config.json', 'hooks', 'originals'])
+  }, 60_000)
+
+  it('lets the agent work, and the gates record what they decided', async () => {
+    const out = await locked(
+      'echo new > src/index.ts && mkdir -p out .claude/commands && echo x > .claude/commands/a.md && mv out out2 && ' +
+        'mkdir -p "$HOME/.intutic/hooks/state/outcomes" .intutic/events && echo x > "$HOME/.intutic/hooks/state/outcomes/a.json" && ' +
+        'echo x >> .intutic/events/hook-events.jsonl && ps -A >/dev/null && echo DONE',
+    )
+    expect(out).toBe('DONE\n')
+    expect(await fs.readFile(join(ws(), 'src', 'index.ts'), 'utf8')).toBe('new\n')
+  }, 30_000)
+
+  it.runIf(process.platform === 'darwin')('follows links: the file a link leads to is locked, and so is the link', async () => {
+    const dotfiles = join(base, 'dotfiles')
+    await fs.rename(join(home(), '.claude'), dotfiles)
+    await fs.symlink(dotfiles, join(home(), '.claude'))
+    const settings = join(dotfiles, 'settings.json')
+    await refused(`echo x > ${settings}`, settings)
+    await refused('echo x > "$HOME/.claude/settings.json"', settings)
+    await refused('ln -sfn /tmp "$HOME/.claude"', settings)
+    await refused(`mv ${dotfiles} ${base}/aside`, settings)
+  }, 30_000)
+
+  it.runIf(process.platform === 'darwin')('refuses to have another program act for the agent', async () => {
+    expect(await locked('launchctl submit -l intutic-lock-test -- /usr/bin/true >/dev/null 2>&1 && echo DONE || echo REFUSED')).toBe('REFUSED\n')
+  })
+
+})
+
+describe('lockGates where it cannot', () => {
+  it('says why, and leaves nothing behind', async () => {
+    await expect(lockGates(join(base, 'src'))).rejects.toThrow(/gate/)
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+    try {
+      await expect(lockGates(ws())).rejects.toThrow(/Windows/)
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+    }
+    expect(await fs.readdir(join(ws(), '.claude'))).toEqual(['settings.json'])
+  })
+})

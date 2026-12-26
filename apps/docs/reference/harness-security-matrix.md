@@ -12,7 +12,7 @@ This document is the canonical reference for what Intutic enforces, how, and the
 |---|---|---|---|
 | **A — Client Hook** | Pre-tool-use gate script; blocking contract varies by harness (exit code 2, `{"cancel":true}` on stdout, `{"decision":"deny"}` on stdout, a JS throw, a returned `{block: true}` from an in-process hook (Pi, OpenClaw), a Python raise, or a Cordis waterfall `{kind:'deny'}` return) | Blocks before tool executes | The harnesses that write a **generated** on-disk hook file (as opposed to an SDK-side gate living in the developer's own process) — see the Hook (A) column of the [Coverage Matrix](#coverage-matrix) below for the current, authoritative list rather than a count repeated here: currently Claude Code, Cursor, Windsurf, Cline, OpenClaw, OpenHands, Goose, Antigravity (Google Antigravity and Gemini CLI), Hermes, Pi, Codex CLI, Muse Code, Grok Build, GitHub Copilot (agent hooks, Preview), OpenCode (in-process plugin), n8n (workflow-level, manual install), and Open-WebUI (prompt-level filter). All of these enforce ` WHERE ` (argPattern) rules against the serialized tool input. Everything else with a Hook (A) ✅/⚠️ mark — LangGraph, dsh, the other SDK-gated frameworks (LangChain, CrewAI, AutoGen, AG2, Google ADK, OpenAI Agents SDK, Pydantic AI, smolagents, Strands Agents, Microsoft Agent Framework, Mastra, Vercel AI SDK, eve, AI SDK Harness, AI SDK Workflow), Anthropic Managed Agents, and TrueForge (embedded-library mode only) — gates in-process via `intutic-clawde` (Python) or `@intutic/gate` (TypeScript), not a generated file; dsh's plugin enforces the same argPattern rules via `@intutic/gate`'s own Tier A1/A3. TrueForge's own veto surface is an async batch-approval responder rather than a synchronous per-call callback — see row 41. TrueForge Server (row 42) carries a DIFFERENT, weaker Hook (A) mark again — its gate runs in a wholly SEPARATE process (the TrueForge bridge) reacting to a pull-only event stream, not co-resident with or embedded in the harness's own process the way every other Hook (A) mark on this page is; see row 42's own note. Xirp and Agentic Orchestrator carry no gate of their own — they delegate entirely to whichever harness they wrap (`GateKind: 'delegated'`); for Agentic Orchestrator specifically, that delegation is only complete for its Claude Code/Codex backends — its third backend, OpenCode, is gated by its own plugin (row 43) |
 | **B — Proxy Gate** | LLM request inspection at the API boundary | Blocks / audits before LLM sees the prompt | The 21 harnesses marked ✅ in the Proxy (B) column (Windsurf through TLS interception); see matrix. Cline, Roo Code, Cursor, Hermes, OpenClaw and OpenCode are routed by a setting you make in the harness yourself; Antigravity's Gemini traffic is not served by the proxy. Muse Code is env-var/launcher-only (no persistent base-URL setting confirmed), dsh redirects its default route (`llm-deepseek`), Xirp/Agentic Orchestrator have no LLM egress of their own, and eve/AI SDK Workflow/Strands Agents (default Bedrock provider)/Microsoft Agent Framework (Azure OpenAI/Foundry clients)/Vercel AI SDK/TrueForge/TrueForge Server are each proxy-routable only in-code or only for a subset of providers — none of these is among the 21 |
-| **C — Drift Guard** | File watcher (with a control plane, also a 30s poll cycle) | Detects and restores tampered governance configs | While `intutic start` runs: the gates of every recorded harness and [what they depend on](#kept-in-force). With a control plane, while the sync daemon runs: those, and the other governance files. In the checkout the command runs in — see [Worktree Coverage](#worktree-coverage) for other worktrees |
+| **C — Drift Guard** | File watcher (with a control plane, also a 30s poll cycle) | Detects and restores tampered governance configs | While `intutic start`, `intutic exec` or `intutic gates watch` runs: the gates of every recorded harness and [what they depend on](#kept-in-force). With a control plane, while the sync daemon runs: those, and the other governance files. In the checkout the command runs in — see [Worktree Coverage](#worktree-coverage) for other worktrees |
 | **D — Response Gate** | Proxy-side inspection of the LLM *response* before it is forwarded to the client | Withholds a model-emitted `tool_calls[]` naming a denied tool, or matching an enforcing hook-rule [policy guardrail](/guide/policy-guardrails), before the client's tool runner sees it | Every harness whose LLM traffic traverses the proxy (Vector B scope); harness-agnostic, no client hook required |
 
 ### Vector A — review holds
@@ -44,27 +44,33 @@ terminal open between calls, so there a `cd` or a variable of an earlier call co
 ### What keeps a gate in force {#kept-in-force}
 
 A gate decides a call before it runs, from what the call says. It cannot follow what a
-program does once it has started, so two other layers cover the files the gates depend on:
+program does once it has started, so three other layers cover the files the gates depend on: the
+gate scripts, the entries that register them, the policy snapshot and the settings below.
 
-- **`intutic start`** (or, with a control plane, the sync daemon) puts them back within about a
-  second when anything other than Intutic changes or deletes them: the gate scripts, the entries
-  that register them, the policy snapshot and the settings below. The change happens first and is
-  undone after, and only while the command runs; [`intutic doctor`](/reference/cli-doctor) names
-  what it finds changed at any other time.
-- **[`intutic exec --sandbox`](/guide/sandboxed-execution)** mounts the project's copies of them
-  read-only, so in the sandbox the change does not happen at all.
+| Layer | What it does | Where |
+|---|---|---|
+| **Put back** | Restores them within about a second when anything other than Intutic changes or deletes them. The change happens first and is undone after | While `intutic start`, [`intutic exec`](/reference/cli#intutic-exec) or [`intutic gates watch`](/reference/cli#intutic-gates-watch) runs (with a control plane, the sync daemon). [`intutic daemon install --gates`](/reference/cli#intutic-daemon-install) runs `gates watch` as a service, from login on |
+| **Lock** | [`intutic exec --lock-gates`](/reference/cli#lock-gates): the operating system refuses the change, to the agent and to every program it starts | macOS, and Linux with bubblewrap |
+| **Sandbox** | [`intutic exec --sandbox`](/guide/sandboxed-execution): the agent sees only the project, with these files read-only | Docker |
+
+With none of them running, [`intutic doctor`](/reference/cli-doctor) names what it finds changed.
 
 | Harness | Setting that turns its hooks off |
 |---|---|
 | Claude Code | `disableAllHooks` in a user, project or local `settings.json` |
-| Codex CLI | `hooks` (or `codex_hooks`) under `[features]` in `config.toml`, user or project |
+| Codex CLI | `hooks` (or `codex_hooks`) under `[features]` in `config.toml`, user or project; and the hook's own entry under `[hooks.state]` in the user's `config.toml`, once you have [trusted it](/integrations/codex#trust-the-hook) |
 | Gemini CLI | `hooksConfig.enabled`, and the gate's name in `hooksConfig.disabled` |
 | OpenClaw | `plugins.enabled`, the plugin's own `enabled`, and its id in `plugins.deny` |
 | GitHub Copilot in VS Code | `chat.useHooks`, and the gate's folder in `chat.hookFilesLocations` |
 
-Only the value that turns the gate off is changed back. Both layers guard against programs that
-change these files on the way to something else. Outside the sandbox every program an agent
-starts has your own permissions, so run an agent you do not trust in the sandbox.
+Only the value that turns the gate off is changed back.
+
+The first layer is for programs that change these files on the way to something else: outside a
+lock or a sandbox, every program an agent starts has your own permissions, and could stop the
+command that puts them back. The lock takes that away for these files, and leaves the agent
+everything else you can do. It does not reach a program that was already running and does
+something when the agent asks, such as Docker or tmux, or what an agent leaves behind for you to
+run later. Run an agent you do not trust in the sandbox.
 
 ### Refusal codes in a JSON decision {#hook-refusal-codes}
 

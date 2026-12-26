@@ -708,7 +708,9 @@ export async function checkLocalGates(): Promise<CheckResult> {
       name,
       passed: false,
       detail: `Installed but not deciding tool calls — ${idle.join('; ')}${missing.length > 0 ? `; none for ${missing.join(', ')}` : ''}`,
-      remediation: 'Write them again with `intutic gates install`; set a setting that switches one off back yourself. `intutic start` puts both back while it runs.',
+      remediation:
+        'Write a changed or unregistered gate again with `intutic gates install`; set a setting that switches one off back yourself. ' +
+        '`intutic start` and `intutic gates watch` put both back while they run.',
     }
   }
   if (missing.length === 0) {
