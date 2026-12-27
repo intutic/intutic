@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.5] - 2026-12-27
+
 ### Added
 
 - **`intutic start` and `intutic exec` keep the hook gates in force while they run.** When anything other than Intutic changes or deletes a gate, its registration in a harness's settings or the policy snapshot, or turns a harness's hooks off, they put it back within about a second and say which file it was. Your other settings in the same file stay as they are. To change one of these files yourself, stop the command first, or run `start` with `--no-gates`. `intutic connect` does the same for more cases than before.
