@@ -27,7 +27,7 @@ if [ -f "$SECRET_PATTERNS_MODULE" ]; then
       echo "$findings" | head -10 >&2
       echo "" >&2
       echo "Remove the secret and reference it from the environment instead." >&2
-      echo "If this is a false positive, commit with: git commit --no-verify" >&2
+      echo "If this looks like a false positive, do not bypass this check. Ask the repo owner to review the lines above." >&2
       exit 1
     fi
   fi
