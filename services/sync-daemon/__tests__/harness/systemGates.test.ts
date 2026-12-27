@@ -129,7 +129,8 @@ describe('buildSystemGates', () => {
     // which folder a command runs in, and what is typed into an open shell, only in its own.
     const events = windsurf.map((f) => JSON.parse(f.content).hooks)
     expect(Object.keys(events[0])).toEqual(['pre_run_command', 'pre_write_code', 'pre_mcp_tool_use'])
-    expect(events[1]).toEqual({ PreToolUse: [{ matcher: '', hooks: [{ type: 'command', command: events[0].pre_run_command[0].command, timeout: expect.any(Number), fail_closed: true }] }] })
+    expect(events[1]).toEqual({ PreToolUse: [{ matcher: '', hooks: [{ type: 'command', command: run('/etc/intutic/gates/windsurf-check.js'), timeout: expect.any(Number), fail_closed: true }] }] })
+    expect(events[0].pre_run_command[0].command).toBe(`${run('/etc/intutic/gates/windsurf-check.js')} || exit 2`)
     expect(at('darwin', '/x')['windsurf']!.file).toBe('/Library/Application Support/Devin/hooks.json')
     expect(at('win32', 'C:\\x')['windsurf']!.file).toMatch(/\\ProgramData\\Devin\\hooks\.json$/)
     expect(Object.fromEntries(Object.entries(linux).map(([h, f]) => [h, f.file]))).toEqual({
@@ -147,8 +148,18 @@ describe('buildSystemGates', () => {
     // Gemini CLI skips a settings file in ProgramData, where any user can make one.
     expect(windows['antigravity']).toMatchObject({ file: expect.stringMatching(/\\Program Files\\Intutic\\gemini-cli\\settings\.json$/), variable: 'GEMINI_CLI_SYSTEM_SETTINGS_PATH' })
     // No setting of the user's says what starts the gate, or what runs before it.
-    for (const h of ['codex', 'antigravity']) expect(windows[h]!.content, h).toContain('"C:/Windows/System32/cmd.exe /d /c ')
+    expect(windows['codex']!.content).toContain('"C:/Windows/System32/cmd.exe /d /c ')
     expect(JSON.parse(windows['claude-code']!.content).hooks.PreToolUse[0].hooks[0]).toMatchObject({ command: 'C:\\Windows\\System32\\cmd.exe', args: expect.arrayContaining(['/d', '/c']) })
+
+    // Most agents run a call whose gate was ended or could not start, unless the entry or the line says otherwise.
+    expect(JSON.parse(linux['claude-code']!.content).hooks.PreToolUse[0].hooks[0].onFailure).toBe('block')
+    expect(JSON.parse(windows['claude-code']!.content).hooks.PreToolUse[0].hooks[0].onFailure).toBe('block')
+    expect(parseToml(linux['codex']!.content)).toMatchObject({ hooks: { PreToolUse: [{ hooks: [{ onFailure: 'block' }] }] } })
+    const gemini = (files: typeof linux) => JSON.parse(files['antigravity']!.content).hooks.BeforeTool[0].hooks[0].command
+    expect(gemini(linux)).toBe(`${run('/etc/intutic/gates/gemini-cli-check.js')} || { [ $? -eq 2 ] || echo '[Intutic Governance] The gate gave no answer: it was ended or could not start.' >&2; exit 2; }`)
+    expect(gemini(windows)).toMatch(/^\$LASTEXITCODE = 2; C:\/Windows\/System32\/cmd\.exe \/d \/c .*gemini-cli-check\.js; if \(\$LASTEXITCODE -notin 0, 2\) \{ '.+'; \$LASTEXITCODE = 2 \}$/)
+    // Devin runs it with Git Bash or PowerShell, so it is a line that both read.
+    expect(JSON.parse(windows['windsurf']!.content).hooks.PreToolUse[0].hooks[0]).toMatchObject({ command: expect.stringMatching(/windsurf-check\.js$/), fail_closed: true })
 
     // With `sudo` an agent could change them after all, so every gate refuses a call that names one.
     for (const platform of ['linux', 'darwin', 'win32'] as const) {
@@ -172,7 +183,7 @@ describe('buildSystemGates', () => {
     const copilot = JSON.parse(linux['github-copilot']!.content)
     expect(Object.keys(copilot)).toEqual(['version', 'hooks'])
     expect(copilot.hooks.PreToolUse).toEqual([{
-      type: 'command', bash: run('/etc/intutic/gates/github-copilot-check.js'), timeoutSec: 10,
+      type: 'command', bash: run('/etc/intutic/gates/github-copilot-check.js'), timeoutSec: 60,
       env: expect.objectContaining({ BASH_ENV: '', SHELLOPTS: '', LD_PRELOAD: '' }),
     }])
     expect(JSON.parse(windows['github-copilot']!.content).hooks.PreToolUse[0].powershell).toMatch(/^C:\/Windows\/System32\/cmd\.exe \/d \/c /)

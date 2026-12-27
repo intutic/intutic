@@ -20,6 +20,7 @@ import * as path from 'node:path'
 import * as os from 'node:os'
 import { existsSync, realpathSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { gitBash } from '@intutic/sync-daemon'
 import { loadConfig } from '../config/store.js'
 import { resolveControlPlaneUrl } from '../config/paths.js'
 import { localProxyBinary } from '../lib/proxyBinary.js'
@@ -1384,6 +1385,8 @@ export interface ServiceSettings {
   homes: Record<string, string>
   /** On Windows, what `cmd` runs before each command of the user's. */
   autoRun: string
+  /** On Windows, Git's bash, which the service writes into some agents' settings. It has no PATH to find it by, and never runs it. */
+  gitBash: string
 }
 
 export function serviceSettings(): ServiceSettings {
@@ -1395,7 +1398,7 @@ export function serviceSettings(): ServiceSettings {
   } catch {
     // There is none.
   }
-  return { homes, autoRun }
+  return { homes, autoRun, gitBash: process.platform === 'win32' ? gitBash() : '' }
 }
 
 /** The Windows service: a task of the system's that starts the watcher with the user's rights (lib/watchWindows.ts). */
@@ -1409,6 +1412,7 @@ async function installKeeper(opts: Parameters<typeof installSystemGatesService>[
   const [roaming, local] = [path.join(user.home, 'AppData', 'Roaming'), path.join(user.home, 'AppData', 'Local')]
   const env = {
     ...settings.homes, ...opts.env, SystemRoot, USERPROFILE: user.home, APPDATA: roaming, LOCALAPPDATA: local, TEMP: path.join(local, 'Temp'), LOG_LEVEL: 'warn',
+    INTUTIC_GIT_BASH: settings.gitBash,
   }
   addTask({
     name: paths.label,

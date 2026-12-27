@@ -56,10 +56,11 @@ import * as os from 'node:os'
 import { createLogger } from '@intutic/logger'
 import { keepOriginal, writeGateFile } from '../disconnect/originals.js'
 import { newIso } from '@intutic/id'
-import { HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
+import { OPEN_HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { emitJsGate, emitJsFailClosedPrelude } from './gateBody.js'
 import { readJsonObjectForMerge } from './jsonMergeTarget.js'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
+import { NO_ANSWER } from '../lib/gateBash.js'
 import { hookHostFallback } from '../lib/hookHost.js'
 
 const log = createLogger('sync-antigravity-cli-hooks')
@@ -75,6 +76,17 @@ export function antigravityHooksPath(): string {
   return path.join(os.homedir(), '.gemini', 'config', 'hooks.json')
 }
 
+/**
+ * The gate as a command for `sh`, or `cmd` on Windows. Antigravity runs the
+ * call when a hook ends with any code but 0 or prints anything but one JSON
+ * object, so `sh` passes on a whole answer only, and says no without one.
+ */
+function gateCommand(hookScriptPath: string): string {
+  const gate = `node ${JSON.stringify(hookScriptPath)}`
+  const refusal = JSON.stringify({ decision: 'deny', reason: NO_ANSWER })
+  return process.platform === 'win32' ? `${gate} || echo ${refusal}` : `answer=$(${gate}) && printf '%s\\n' "$answer" || echo '${refusal}'`
+}
+
 /** The `intutic-governance` entry for Antigravity's hooks file. */
 export function buildAntigravityHookEntry(hookScriptPath: string): Record<string, unknown> {
   return {
@@ -84,7 +96,7 @@ export function buildAntigravityHookEntry(hookScriptPath: string): Record<string
         // Every tool: the gate decides from the arguments, so a tool name
         // nobody anticipated is still evaluated.
         matcher: '*',
-        hooks: [{ type: 'command', command: `node ${JSON.stringify(hookScriptPath)}`, timeout: HOOK_TIMEOUT_SECONDS }],
+        hooks: [{ type: 'command', command: gateCommand(hookScriptPath), timeout: OPEN_HOOK_TIMEOUT_SECONDS }],
       },
     ],
   }

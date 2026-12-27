@@ -74,6 +74,7 @@ const INTERNAL = new Map([
   ['APPDATA', 'the operating system: the Windows data directory'],
   ['LOCALAPPDATA', 'the operating system: the Windows data directory of one machine'],
   ['PATH', 'the operating system: where the CLI finds harness binaries'],
+  ['INTUTIC_GIT_BASH', "set by `intutic gates install --system` for its own service on Windows, which has no PATH"],
   ['SUDO_USER', 'the operating system: the invoking user under sudo'],
   ['SUDO_UID', "the operating system: the invoking user's uid under sudo"],
   ['SUDO_GID', "the operating system: the invoking user's group under sudo"],

@@ -55,6 +55,8 @@ export { injectMcpServer, gooseConfigPath } from './harness/mcpAutoWrite.js'
 export { planDisconnect, DisconnectPlan, HARNESS_REVERSERS, keepOriginal, noteWritten, noteProxyUrl, writeOwnedFile } from './disconnect/index.js'
 export type { DisconnectOptions, PlannedChange, PlanNote } from './disconnect/index.js'
 
+export { gitBash, NO_ANSWER } from './lib/gateBash.js'
+export { codexTrustedBefore } from './watcher/codexTrust.js'
 export { buildProtectedPaths, gateNotInForce, guardPolicySnapshot, guardSettingsFile, isGuardedPath, warnIfDshCoverageGap } from './watcher/settingsGuard.js'
 export { hookSwitches } from './watcher/hookSwitches.js'
 

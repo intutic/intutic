@@ -687,6 +687,42 @@ describe('intuticSandboxBootstrap', () => {
     )
   })
 
+  it('registers the hook so that Claude Code refuses the call when the gate gives no answer', async () => {
+    const session = fakeSession()
+    await intuticSandboxBootstrap().onBootstrap({ session, workDir: '/w' })
+    for (const file of session.written.filter((w) => w.path.endsWith('/.claude/settings.json'))) {
+      const entries = JSON.parse(file.content).hooks.PreToolUse as Array<{ hooks: Array<{ onFailure?: string }> }>
+      expect(entries.map((e) => e.hooks[0]!.onFailure), file.path).toEqual(entries.map(() => 'block'))
+    }
+  })
+
+  it.each(['commonjs', 'module'])('decides in a project whose package.json says "type": "%s"', async (type) => {
+    const dir = mkdtempSync(join(tmpdir(), 'intutic-sandbox-gate-type-'))
+    try {
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ type }))
+      const session = fakeSession()
+      await intuticSandboxBootstrap({
+        policySnapshotRules: rulesText(['test.no_deploy\tblock\t-\tcommand\tNo deploys\t deploy ']),
+      }).onBootstrap({ session, workDir: dir })
+      const script = session.written.find((w) => w.path.endsWith('/claude-code-check.js'))!.content
+      mkdirSync(join(dir, '.intutic', 'hooks'), { recursive: true })
+      writeFileSync(join(dir, '.intutic', 'hooks', 'claude-code-check.js'), script)
+      writeFileSync(join(dir, '.intutic', 'hooks', 'policy-snapshot.rules'), session.written.find((w) => w.path.endsWith('.rules'))!.content)
+      const run = (command: string) =>
+        spawnSync(process.execPath, [join(dir, '.intutic', 'hooks', 'claude-code-check.js')], {
+          input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
+          encoding: 'utf-8',
+        })
+      const allowed = run('ls')
+      expect(allowed.status, allowed.stderr).toBe(0)
+      const refused = run('deploy now')
+      expect(refused.status, refused.stderr).toBe(2)
+      expect(refused.stderr).toContain('No deploys')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('respects a custom bootstrapDir', async () => {
     const session = fakeSession()
     await intuticSandboxBootstrap({ bootstrapDir: '.custom-dir' }).onBootstrap({ session, workDir: '/w' })

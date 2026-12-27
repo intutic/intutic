@@ -25,7 +25,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { HarnessType, SyncSopEntry } from '@intutic/shared-types'
-import { buildSystemGates, loadLocalSopEntries, localHoldTokensFor, VERIFIED_SNAPSHOT_DIR, writeLocalPolicySnapshot, type SystemFile } from '@intutic/sync-daemon'
+import { buildSystemGates, loadLocalSopEntries, localHoldTokensFor, NO_ANSWER, VERIFIED_SNAPSHOT_DIR, writeLocalPolicySnapshot, type SystemFile } from '@intutic/sync-daemon'
 import { asAdministrator, HERE, MANIFEST, POLICY_DIR, sha256, systemGates, systemGatesDir, WATCH_SCRIPT, type GatedUser, type SystemGates, type SystemPlace } from './systemGates.js'
 import { powershell, system32 } from './windowsTask.js'
 
@@ -364,6 +364,16 @@ const NODE_VARIABLES = [
   'NODE_CHANNEL_FD', 'NODE_CHANNEL_SERIALIZATION_MODE', 'NODE_UNIQUE_ID', 'OPENSSL_CONF', 'OPENSSL_MODULES',
 ]
 
+/** On Windows, the .cmd that clears what Node.js reads and starts a gate with it. */
+export function gateLauncher(node: string): string {
+  const clear = NODE_VARIABLES.map((name) => `@set "${name}="\r\n`)
+  // Only 0 allows the call and only 2 is the gate's own refusal. For any other code, and where Node.js does not
+  // even start, it refuses and says why: Gemini CLI runs a call for a 2 without a text. Not %ERRORLEVEL%, which a
+  // variable of the user's can stand in for.
+  const answer = ['&& exit /b 0', '@if errorlevel 2 if not errorlevel 3 exit /b 2', `@echo ${NO_ANSWER}>&2`, '@exit /b 2']
+  return `${clear.join('')}@set "SystemRoot=${process.env.SystemRoot}"\r\n@"${node}" %* ${answer.join('\r\n')}\r\n`
+}
+
 /**
  * How an agent starts a gate's script: with an environment of nothing but what the copy
  * of Node.js needs, since a variable can have Node.js or its libraries load
@@ -371,11 +381,8 @@ const NODE_VARIABLES = [
  */
 function interpreter(node: string, env: Record<string, string>): string {
   if (process.platform === 'win32') {
-    // A .cmd that clears what Node.js reads.
     const launcher = path.join(path.dirname(path.dirname(path.dirname(node))), 'gate.cmd')
-    const clear = NODE_VARIABLES.map((name) => `@set "${name}="\r\n`)
-    // A Node.js that does not even start refuses the call: every other exit code would let it through.
-    put(launcher, `${clear.join('')}@set "SystemRoot=${process.env.SystemRoot}"\r\n@"${node}" %* || exit /b 2\r\n`)
+    put(launcher, gateLauncher(node))
     return launcher.replaceAll('\\', '/')
   }
   const words = Object.entries(env).map(([k, v]) => `"${k}=${v}"`)

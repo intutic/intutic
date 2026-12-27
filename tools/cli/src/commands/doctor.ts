@@ -34,8 +34,8 @@ import { createHash } from 'node:crypto'
 import { execSync } from 'node:child_process'
 import pc from 'picocolors'
 
-import { CONTROL_PLANE_PRODUCT_RELEASED, NO_CONTROL_PLANE_MESSAGE, gateKindForHarness, type HarnessType } from '@intutic/shared-types'
-import { findGateFile, gateNotInForce } from '@intutic/sync-daemon'
+import { CONTROL_PLANE_PRODUCT_RELEASED, NO_CONTROL_PLANE_MESSAGE, gateKindForHarness, HarnessType } from '@intutic/shared-types'
+import { codexTrustedBefore, findGateFile, gateNotInForce } from '@intutic/sync-daemon'
 import { log } from '../lib/logger.js'
 import { loadCredentials, loadConfig, loadIntegrity } from '../config/store.js'
 import { isSyncDaemonRunning } from '../lib/process.js'
@@ -714,7 +714,10 @@ export async function checkLocalGates(): Promise<CheckResult> {
     }
   }
   if (missing.length === 0) {
-    return { name, passed: true, detail: `${hooked.length} gate(s) installed: ${hooked.join(', ')}` }
+    const note = hooked.includes(HarnessType.CODEX) && codexTrustedBefore(config.workspaceRoot)
+      ? '. Codex runs a call whose gate was ended: you trusted its hook before Intutic 3.3.5. To have it refuse, see "Trusted before 3.3.5" in the Codex CLI guide'
+      : ''
+    return { name, passed: true, detail: `${hooked.length} gate(s) installed: ${hooked.join(', ')}${note}` }
   }
   return {
     name,

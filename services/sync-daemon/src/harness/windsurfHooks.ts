@@ -98,6 +98,7 @@ import { HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { emitJsGate, emitJsFailClosedPrelude } from './gateBody.js'
 import { configureJetBrainsWindsurfProxy } from './windsurfJetBrainsProxy.js'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
+import { OR_REFUSE, powershellRefusing, startsGate } from '../lib/gateBash.js'
 import { hookHostFallback } from '../lib/hookHost.js'
 
 const log = createLogger('sync-windsurf-hooks')
@@ -150,13 +151,12 @@ function windsurfJetBrainsUserDir(): string {
 const CASCADE_HOOK_EVENTS = ['pre_run_command', 'pre_write_code', 'pre_mcp_tool_use'] as const
 
 /**
- * The entry that runs the gate, for every Cascade pre-hook event. On Windows
- * Cascade starts it with `powershell -Command`, which ends with 1 for a gate
- * that ended with 2, and only 2 refuses the call; so the entry ends itself.
- * Devin runs it in a script block, where a plain variable would stay at 2.
+ * The entry that runs the gate, for every Cascade pre-hook event. Only exit
+ * code 2 refuses the call, so the entry ends with it when the gate gives no
+ * answer. On Windows Cascade starts it with `powershell -Command`.
  */
 export function buildCascadeHooks(command: string, windows = process.platform === 'win32'): Record<string, Array<{ command: string; powershell?: string }>> {
-  const entry = windows ? { command, powershell: `$global:LASTEXITCODE = 2; ${command}; exit $LASTEXITCODE` } : { command }
+  const entry = windows ? { command, powershell: powershellRefusing(command) } : { command: command + OR_REFUSE }
   return Object.fromEntries(CASCADE_HOOK_EVENTS.map((event) => [event, [entry]]))
 }
 
@@ -188,7 +188,7 @@ async function mergeCascadeHooksJson(filePath: string, hookScriptPath: string, w
   const hooks: Record<string, unknown> = isRecord(existing.hooks) ? { ...existing.hooks } : {}
   for (const [event, ours] of Object.entries(buildCascadeHooks(command))) {
     const current = Array.isArray(hooks[event]) ? (hooks[event] as unknown[]) : []
-    hooks[event] = [...current.filter((e) => !(isRecord(e) && e.command === command)), ...ours]
+    hooks[event] = [...current.filter((e) => !(isRecord(e) && startsGate(e.command, command))), ...ours]
   }
   // Provenance fields earlier versions stamped when they owned the whole file.
   delete existing._comment

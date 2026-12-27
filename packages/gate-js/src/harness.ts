@@ -769,11 +769,14 @@ function renderSandboxGateScript(rulesFileName: string, workspaceId = ''): strin
  * policy is deny-all) and therefore implements NEITHER the SOP tier (A3)
  * NOR review-hold parking NOR governance-event draining.
  */
+// Below a package.json with "type": "module" this file is an ES module, which
+// has neither require nor __dirname.
+var require = typeof require === 'function' ? require : process.getBuiltinModule('module').createRequire(process.argv[1]);
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const RULES_PATH = path.join(__dirname, ${JSON.stringify(rulesFileName)});
+const RULES_PATH = path.join(path.dirname(process.argv[1]), ${JSON.stringify(rulesFileName)});
 const WORKSPACE_ID = ${JSON.stringify(workspaceId)};
 // What an OPAQUE workspace's agent is told of a refusal on its policy, in place
 // of the rule (opaqueRefusal.ts).
@@ -1048,6 +1051,8 @@ function sandboxClaudeSettings(hookScriptSandboxPath: string): {
         type: 'command',
         command: `node ${hookScriptSandboxPath}`,
         timeout: HOOK_TIMEOUT_SECONDS,
+        // Claude Code 2.1.295 and later refuse the call when the hook is ended, crashes, times out or cannot start.
+        onFailure: 'block',
         statusMessage: 'Verifying tool execution against Intutic SOP policy...',
       },
     ],

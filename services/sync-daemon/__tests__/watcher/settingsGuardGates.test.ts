@@ -37,6 +37,7 @@ let root: string
 let guard: typeof import('../../src/watcher/settingsGuard.js')
 let startWatcher: typeof import('../../src/watcher/driftWatcher.js').startWatcher
 let rememberCodexTrust: typeof import('../../src/watcher/codexTrust.js').rememberCodexTrust
+let codexTrustedBefore: typeof import('../../src/watcher/codexTrust.js').codexTrustedBefore
 
 const guardFile = (file: string) => guard.guardSettingsFile(file, root, [], PROXY_URL)
 const exists = (file: string) => fs.access(file).then(() => true, () => false)
@@ -50,7 +51,7 @@ beforeAll(async () => {
   delete process.env.CODEX_HOME
   delete process.env.DSH_HOME
   guard = await import('../../src/watcher/settingsGuard.js')
-  ;({ rememberCodexTrust } = await import('../../src/watcher/codexTrust.js'))
+  ;({ rememberCodexTrust, codexTrustedBefore } = await import('../../src/watcher/codexTrust.js'))
   ;({ startWatcher } = await import('../../src/watcher/driftWatcher.js'))
 })
 
@@ -419,13 +420,14 @@ describe('settings guard: settings that switch hooks off', () => {
     const config = () => path.join(home, '.codex', 'config.toml')
     /** The key and hash codex-cli 0.171 gives the gate's entry (its app server's `hooks/list`). */
     const record = async (file = userHooks()) => {
-      const groups = JSON.parse(await fs.readFile(file, 'utf-8')).hooks.PreToolUse as Array<{ matcher: string; hooks: Array<{ command: string; timeout: number }> }>
+      const groups = JSON.parse(await fs.readFile(file, 'utf-8')).hooks.PreToolUse as Array<{ matcher: string; hooks: Array<{ command: string; timeout: number; onFailure?: string }> }>
       const at = groups.findIndex((g) => g.hooks[0]!.command.includes('codex-check.js'))
-      const { command, timeout } = groups[at]!.hooks[0]!
-      const hash = crypto.createHash('sha256').update(JSON.stringify({
-        event_name: 'pre_tool_use', hooks: [{ async: false, command, timeout, type: 'command' }], matcher: groups[at]!.matcher,
-      })).digest('hex')
-      return { key: `${await fs.realpath(file)}:pre_tool_use:${at}:0`, hash: `sha256:${hash}` }
+      const { command, timeout, onFailure } = groups[at]!.hooks[0]!
+      // The same hashes as Codex 0.180's `hooks/list` gives, with `onFailure` and without.
+      const hash = (hook: object) => `sha256:${crypto.createHash('sha256').update(JSON.stringify({
+        event_name: 'pre_tool_use', hooks: [{ async: false, command, ...hook, timeout, type: 'command' }], matcher: groups[at]!.matcher,
+      })).digest('hex')}`
+      return { key: `${await fs.realpath(file)}:pre_tool_use:${at}:0`, hash: hash({ onFailure }), before: hash({}) }
     }
     const trusted = async () => {
       const { key, hash } = await record()
@@ -448,6 +450,36 @@ describe('settings guard: settings that switch hooks off', () => {
       const { key, hash } = await record(path.join(root, '.codex', 'hooks.json'))
       await fs.writeFile(config(), `[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = "${hash}"\n`)
       expect(await inForce()).toBeNull()
+    })
+
+    // Codex hashes `onFailure` too: adding it to a trusted hook would have Codex skip the gate.
+    it('leaves a hook trusted before 3.3.5 as it was trusted, and writes the stricter one once it no longer is', async () => {
+      const { key, before } = await record()
+      const old = `[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = "${before}"\n`
+      const onFailure = async () => JSON.parse(await fs.readFile(userHooks(), 'utf-8')).hooks.PreToolUse.map((g: { hooks: Array<{ onFailure?: string }> }) => g.hooks[0]!.onFailure)
+      expect(await onFailure()).toEqual(['block'])
+      await fs.writeFile(config(), old)
+      await install(GATES.find((g) => g.name === 'codex')!)
+      expect(await onFailure()).toEqual([undefined])
+      expect(await inForce()).toBeNull()
+      expect(codexTrustedBefore(root)).toBe(true)
+
+      // Under another position too, where the guard puts the trust back.
+      await guardFile(config())
+      const hooks = JSON.parse(await fs.readFile(userHooks(), 'utf-8'))
+      hooks.hooks.PreToolUse.unshift({ matcher: 'Bash', hooks: [{ type: 'command', command: 'mine' }] })
+      await fs.writeFile(userHooks(), JSON.stringify(hooks))
+      await install(GATES.find((g) => g.name === 'codex')!)
+      expect(await onFailure()).toEqual([undefined, undefined])
+      await guardFile(config())
+      expect(await inForce()).toBeNull()
+
+      await fs.writeFile(config(), '')
+      rememberCodexTrust(root)
+      await install(GATES.find((g) => g.name === 'codex')!)
+      expect(await onFailure()).toEqual([undefined, 'block'])
+      expect(codexTrustedBefore(root)).toBe(false)
+      expect(await inForce()).toContain('/hooks')
     })
 
     it('never trusts it for the person', async () => {

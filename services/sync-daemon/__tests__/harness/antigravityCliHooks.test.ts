@@ -8,6 +8,7 @@
  *
  * HOME is a temp directory: the writer resolves the hooks file from it.
  */
+import { OPEN_HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as fs from 'node:fs/promises'
 import { writeFileSync } from 'node:fs'
@@ -119,7 +120,7 @@ describe('writeAntigravityCliHooks', () => {
     expect(doc[ANTIGRAVITY_HOOK_NAME].enabled).toBe(true)
     const [entry] = doc[ANTIGRAVITY_HOOK_NAME].PreToolUse
     expect(entry.matcher).toBe('*')
-    expect(entry.hooks).toEqual([{ type: 'command', command: `node ${JSON.stringify(script())}`, timeout: 10 }])
+    expect(entry.hooks).toEqual([{ type: 'command', command: expect.stringContaining(`node ${JSON.stringify(script())}`), timeout: OPEN_HOOK_TIMEOUT_SECONDS }])
   })
 
   it('leaves a hooks file that is not plain JSON untouched', async () => {

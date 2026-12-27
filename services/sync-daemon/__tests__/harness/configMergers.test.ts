@@ -236,12 +236,15 @@ describe('Antigravity (Gemini CLI) ~/.gemini/settings.json', () => {
     expect(settings.hooks.BeforeTool[1].hooks[0].command).toContain('antigravity-check.sh')
   })
 
-  it.runIf(process.platform === 'win32')('replaces the entry of 3.3.4, which named another bash and passed on any exit code', async () => {
+  it.runIf(process.platform === 'win32').each(['3.3.4', 'this version'])('replaces an entry of %s that names another bash', async (version) => {
     const settingsPath = path.join(root, '.gemini', 'settings.json')
     await writeAntigravityHooks(root, 'http://127.0.0.1:4000', 'ws_test')
     const settings = JSON.parse(await fs.readFile(settingsPath, 'utf-8'))
     const now = settings.hooks.BeforeTool[0].hooks[0].command
-    const old = now.replace(/& '.*?' -c/, "& 'D:\\Git\\bin\\bash.exe' -c").replace(/; if \(.*$/, '')
+    const otherBash = now.replace(/& '.*?' -c/, "& 'D:\\Git\\bin\\bash.exe' -c")
+    // 3.3.4 passed on any exit code.
+    const old = version === '3.3.4' ? otherBash.replace(' --allowed 77', '').replace(/; if \(.*$/, '') : otherBash
+    if (version === '3.3.4') expect(old).toMatch(/^\$LASTEXITCODE = 2; & 'D:\\Git\\bin\\bash\.exe' -c 'exec ''[^']*\/antigravity-check\.sh'''$/)
     expect(old).not.toBe(now)
     settings.hooks.BeforeTool[0].hooks[0].command = old
     await fs.writeFile(settingsPath, JSON.stringify(settings))

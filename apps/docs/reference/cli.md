@@ -274,8 +274,10 @@ not an administrator's. On Linux it needs systemd; without it, the command print
 - **It does not hold against an administrator.** An agent that may use `sudo` without a password, or that is in
   Linux's `docker` group, is one. Nor does it cover another copy of an agent, or one started in a way that leaves out
   its administrator settings. Run an agent you do not trust in the [sandbox](/guide/sandboxed-execution).
-- **A gate runs with your rights while it decides a call.** What an agent does when its gate fails to answer differs:
-  see the [timeouts table](/reference/harness-security-matrix). The sandbox does not depend on that.
+- **A gate runs with your rights while it decides a call.** If another program ends the gate, the call is refused.
+  Some agents have a setting for that; in the others the command that starts the gate refuses, which holds less: see
+  [Hook timeouts](/reference/harness-security-matrix#hook-timeouts). A program of yours that could get around it has
+  your rights too, and needs no agent to do what the call asks. The sandbox does not depend on any of this.
 - With a Node.js that only your account has on its `PATH`, as with nvm, `sudo` does not find `intutic`: use
   `sudo env "PATH=$PATH" intutic gates install --system`.
 
@@ -806,8 +808,8 @@ that login.
    config and writes each detected harness's config file from the workspace SOPs plus the local
    SOPs under `.intutic/sops/`, then refreshes the policy snapshot. Every configured
    harness that has a tool-call hook gets its gate. Where the harness has a key for it, the hook
-   entry carries a timeout of 10 seconds (20 for Gemini CLI, Goose, OpenHands and Hermes), and
-   each gate refuses with `GATE_DEADLINE` before that, after at most 9 seconds (see
+   entry carries a timeout of 10 seconds (20 for Goose and Hermes, 60 for Gemini CLI, Antigravity,
+   GitHub Copilot and OpenHands), and each gate refuses with `GATE_DEADLINE` before that, after at most 9 seconds (see
    [Hook timeouts](/reference/harness-security-matrix#hook-timeouts)).
 4. Watches the governed harness files and restores the approved version when one is edited
    locally, keeping the edited copy as `<file>.drift-backup`.
@@ -5203,6 +5205,8 @@ intutic enterprise install [options]
    - `gemini-cli-hooks-jamf.json` / `gemini-cli-hooks-intune.json` — the Gemini CLI gate in Gemini CLI's system settings file, which it applies over user and workspace settings
    - `antigravity-hooks-jamf.json` / `antigravity-hooks-intune.json` — the Google Antigravity gate for each user's `~/.gemini/config/hooks.json` (Antigravity has no machine-wide hooks file)
    - `jamf-firewall-manifest.json` / `intune-firewall-manifest.json` — a recurring managed script that runs `<cli-binary-path> enforce apply` with root/administrator privilege, so the egress firewall is re-applied on every check-in. On macOS and Linux it passes `--uid` for the user signed in at the console (the owner of `/dev/console`, or the active `seat0` session's user), whose proxy is then exempt from the deny
+
+   After an update of Intutic, write the hook manifests again and deploy them: a deployed one keeps the hook command of the version that wrote it.
 
    With `--generate-mdm-only` the command stops here.
 3. Checks for admin/root privilege. If the shell is not elevated it prints a warning and still attempts the remaining steps.

@@ -1410,6 +1410,10 @@ export function emitShellFailClosed(harness: HookGateHarness): string {
 # exit, a crash and the deadline included, is 0.
 INTUTIC_POST_MODE=0
 if [ "\${1:-}" = "--event" ] && [ "\${2:-}" = "post" ]; then INTUTIC_POST_MODE=1; fi
+# "--allowed <n>": the status for an allowed call, in place of 0. Windows gives 0
+# for a Git Bash script that another program ended.
+_intutic_allowed=0
+if [ "\${1:-}" = "--allowed" ]; then _intutic_allowed="$2"; shift 2; fi
 intutic_fail_closed() {
   _intutic_exit_rc=$?
   # The trap must not itself die on an unset variable or a failed command —
@@ -1424,9 +1428,8 @@ intutic_fail_closed() {
   if [ "$_intutic_exit_rc" != "0" ] && [ "\${INTUTIC_CHAOS_ACTIVE:-0}" = "1" ] && command -v intutic_chaos_decide >/dev/null 2>&1; then
     intutic_chaos_decide "\${_intutic_chaos_decision:-deny}" >/dev/null 2>&1
   fi
-  if [ "$_intutic_exit_rc" = "0" ] || [ "$_intutic_exit_rc" = "2" ]; then
-    exit "$_intutic_exit_rc"
-  fi
+  if [ "$_intutic_exit_rc" = "0" ]; then exit "$_intutic_allowed"; fi
+  if [ "$_intutic_exit_rc" = "2" ]; then exit 2; fi
   echo "[Intutic Governance] BLOCKED: gate crashed (exit \${_intutic_exit_rc}) — failing closed rather than allowing an unevaluated call." >&2
   if command -v log_event >/dev/null 2>&1; then
     log_event "tool_blocked" "\${TOOL:-unknown}" "gate crashed (exit \${_intutic_exit_rc}) — failing closed" || true
@@ -4667,7 +4670,9 @@ function _intuticCrash(err) {
 ${crashBody}
 }
 process.on('uncaughtException', _intuticCrash);
-process.on('unhandledRejection', _intuticCrash);`
+process.on('unhandledRejection', _intuticCrash);
+// Below a package.json with "type": "module" this file is an ES module, which has no require of its own.
+var require = typeof require === 'function' ? require : process.getBuiltinModule('module').createRequire(process.argv[1]);`
 }
 
 /** A JavaScript string as an ASCII Python literal. */

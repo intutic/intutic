@@ -45,8 +45,9 @@ import * as os from 'node:os'
 import { createLogger } from '@intutic/logger'
 import { writeGateFile, writeOwnedFile } from '../disconnect/originals.js'
 import { newIso } from '@intutic/id'
-import { HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
+import { OPEN_HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { emitJsGate, emitJsFailClosedPrelude } from './gateBody.js'
+import { OR_REFUSE, powershellRefusing } from '../lib/gateBash.js'
 import { hookHostFallback } from '../lib/hookHost.js'
 
 const log = createLogger('sync-github-copilot-hooks')
@@ -184,7 +185,12 @@ export function buildCopilotHookConfig(command: string) {
           // nobody anticipated is still evaluated.
           matcher: '.*',
           // \`timeout\` is VS Code's key and the Copilot CLI's alias for \`timeoutSec\`.
-          hooks: [{ type: 'command', command, timeout: HOOK_TIMEOUT_SECONDS }],
+          // VS Code refuses a call for exit code 2 alone; on Windows both read \`powershell\`.
+          hooks: [{
+            type: 'command',
+            ...(process.platform === 'win32' ? { command, powershell: powershellRefusing(command) } : { command: command + OR_REFUSE }),
+            timeout: OPEN_HOOK_TIMEOUT_SECONDS,
+          }],
         },
       ],
     },

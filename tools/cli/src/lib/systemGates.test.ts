@@ -26,7 +26,8 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { HarnessType } from '@intutic/shared-types'
-import { administratorOnly, installSystemGates, uninstallSystemGates } from './installSystemGates.js'
+import { NO_ANSWER } from '@intutic/sync-daemon'
+import { administratorOnly, gateLauncher, installSystemGates, uninstallSystemGates } from './installSystemGates.js'
 import { installLocalGates } from './localGates.js'
 import { MANIFEST, POLICY_DIR, systemGates, systemGatesDir, WATCH_SCRIPT, type SystemPlace } from './systemGates.js'
 // @ts-expect-error a build script, without types
@@ -138,6 +139,22 @@ describe.skipIf(windows)('the gates only an administrator can change', () => {
     expect(fs.existsSync(place.prefix)).toBe(true)
     expect(systemGates(place)).toBeNull()
   })
+})
+
+// Gemini CLI runs a call for a 2 that came with no text.
+it.runIf(windows)('on Windows, a gate that gives no answer refuses the call and says so', () => {
+  const [launcher, gate] = [path.join(base, 'gate.cmd'), path.join(base, 'gate.js')]
+  write(gate, 'const how = process.argv[2]; if (how === "killed") process.kill(process.pid, "SIGKILL"); if (how === "2") console.error("no"); process.exitCode = Number(how)')
+  const run = (node: string, how: string) => {
+    write(launcher, gateLauncher(node))
+    // A variable of this name is what `%ERRORLEVEL%` reads.
+    const { status, stderr } = spawnSync('C:\\Windows\\System32\\cmd.exe', ['/d', '/c', launcher, gate, how], { encoding: 'utf-8', env: { ...process.env, ERRORLEVEL: '0', NODE_OPTIONS: '--require C:/none.js' } })
+    return [status, stderr.trim()]
+  }
+  expect(run(process.execPath, '0')).toEqual([0, ''])
+  expect(run(process.execPath, '2')).toEqual([2, 'no'])
+  for (const how of ['1', '3', '-1', 'killed']) expect(run(process.execPath, how), how).toEqual([2, NO_ANSWER])
+  expect(run('C:\\none\\node.exe', '0')).toEqual([2, expect.stringContaining(NO_ANSWER)])
 })
 
 describe.skipIf(windows)('the service that keeps the user\'s own gates', () => {

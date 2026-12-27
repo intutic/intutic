@@ -17,7 +17,8 @@
 
 import { existsSync } from 'node:fs'
 import * as path from 'node:path'
-import { GEMINI_CLI_GATE_ID, HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
+import { GEMINI_CLI_GATE_ID, HOOK_TIMEOUT_SECONDS, OPEN_HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
+import { OR_REFUSE_SAYING, POWERSHELL_REFUSE } from '../lib/gateBash.js'
 import { SNAPSHOT_RULES } from '../lib/policySnapshot.js'
 import { GEMINI_SHELL_ENV } from './antigravityHooks.js'
 import { buildClaudeGate } from './claudeCodeHooks.js'
@@ -143,6 +144,7 @@ export function buildSystemGates(opts: SystemGatesOptions): SystemFile[] {
   // For the agents that pass the line to cmd or PowerShell: with a cmd of its own no setting of the user's says what
   // starts a .cmd file, or what runs before it. Git Bash, which others use, would take /d and /c for folders.
   const runDirect = (script: string) => (windows ? `C:/Windows/System32/cmd.exe /d /c ${run(script)}` : run(script))
+  const refusingGemini = (script: string) => (windows ? `$LASTEXITCODE = 2; ${runDirect(script)}${POWERSHELL_REFUSE}` : runDirect(script) + OR_REFUSE_SAYING)
   const at = folders(platform)
   const { join } = windows ? path.win32 : path.posix
   const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n'
@@ -167,7 +169,7 @@ export function buildSystemGates(opts: SystemGatesOptions): SystemFile[] {
         { ...file('claude-code', 'claude-code-check.js', claudeScript), executable: true },
         settings('claude-code', join(at.claude, 'managed-settings.d', '50-intutic.json'), json({
           env: loaderEnv(platform),
-          hooks: { PreToolUse: [{ matcher: '.*', hooks: [{ ...direct, timeout: HOOK_TIMEOUT_SECONDS }] }], PostToolUse: after, PostToolUseFailure: after },
+          hooks: { PreToolUse: [{ matcher: '.*', hooks: [{ ...direct, timeout: HOOK_TIMEOUT_SECONDS, onFailure: 'block' }] }], PostToolUse: after, PostToolUseFailure: after },
         })),
       ]
     },
@@ -188,7 +190,7 @@ export function buildSystemGates(opts: SystemGatesOptions): SystemFile[] {
           BeforeTool: [{
             matcher: '.*',
             // Milliseconds, unlike the others.
-            hooks: [{ name: 'intutic-system', type: 'command', command: runDirect(gate('gemini-cli-check.js')), timeout: HOOK_TIMEOUT_SECONDS * 1000, env: { ...GEMINI_SHELL_ENV, ...loaderEnv(platform) } }],
+            hooks: [{ name: 'intutic-system', type: 'command', command: refusingGemini(gate('gemini-cli-check.js')), timeout: OPEN_HOOK_TIMEOUT_SECONDS * 1000, env: { ...GEMINI_SHELL_ENV, ...loaderEnv(platform) } }],
           }],
         },
       })) },
@@ -219,7 +221,7 @@ export function buildSystemGates(opts: SystemGatesOptions): SystemFile[] {
         version: 1,
         hooks: {
           PreToolUse: [{
-            type: 'command', [windows ? 'powershell' : 'bash']: runDirect(gate('github-copilot-check.js')), timeoutSec: HOOK_TIMEOUT_SECONDS,
+            type: 'command', [windows ? 'powershell' : 'bash']: runDirect(gate('github-copilot-check.js')), timeoutSec: OPEN_HOOK_TIMEOUT_SECONDS,
             env: { ...GEMINI_SHELL_ENV, ...loaderEnv(platform) },
           }],
         },
@@ -246,5 +248,6 @@ matcher = ".*"
 type = "command"
 command = ${JSON.stringify(command)}
 timeout = ${HOOK_TIMEOUT_SECONDS}
+onFailure = "block"
 `
 }

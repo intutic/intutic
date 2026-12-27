@@ -277,10 +277,16 @@ copy its generated files into the worktree.
 
 ## Hook timeouts {#hook-timeouts}
 
-Most harnesses run a tool call whose `PreToolUse` hook outlives its timeout, or
-fails, as if the hook had allowed it. So a gate that is slow on a crafted call
-is no gate, and every gate bounds itself:
+Unless they are told not to, most harnesses run a tool call whose `PreToolUse`
+hook outlives its timeout, or fails, as if the hook had allowed it. So a gate that
+is slow on a crafted call, or that another program ends, is no gate. Every gate
+bounds itself, and its hook refuses the call when the gate gives no answer:
 
+- **No answer refuses.** When the gate is ended, stops with an error or cannot
+  start, the call is refused. Claude Code, Codex, Cursor, Grok Build, Devin,
+  Goose, Hermes and OpenClaw have a setting for that, and connect sets it; it
+  also covers a hook that outlives its timeout. In Windsurf, Gemini CLI,
+  Antigravity, Cline, GitHub Copilot and OpenHands the hook's own command refuses.
 - **A deadline.** A hook gate still deciding at its deadline refuses the call
   with `GATE_DEADLINE` in its reason. Each gate's deadline is at least one second
   under the hook timeout its harness applies, and at most 9 seconds, the table below.
@@ -288,7 +294,7 @@ is no gate, and every gate bounds itself:
   14-core machine running every package's test suite beside 100 busy threads,
   a refusal reached the harness at most 260 ms after the deadline. On a slow
   Windows machine a bash gate's took up to 1.3 seconds, so the harnesses that run
-  one wait 20 seconds. The bash gates run a detached watchdog that
+  one wait at least 20 seconds. The bash gates run a detached watchdog that
   stops the gate's `grep` or `python3` and signals it; the JavaScript gates
   run their rules under a `vm` timeout that interrupts even a regular
   expression mid-match. The in-process gates (the OpenCode plugin, the Pi
@@ -311,23 +317,25 @@ same loaded machine, a call at the size limits took the bash gates (which start
 1.2 seconds; the 4-second deadlines are all JavaScript gates'.
 
 Where a harness has a setting to refuse on a failed or timed-out hook, connect
-sets it; where it has a key for the hook's timeout, connect sets 10 seconds, or
-20 where the gate is a bash script.
+sets it. Where it has a key for the hook's timeout, connect sets 10 seconds, or
+20 where the gate is a bash script. It sets 60 where the harness runs a timed-out
+call whatever is set, so that only a gate stopped for a minute reaches it.
 
 | Harness | Default timeout | On timeout | What connect sets | Gate deadline |
 |---|---|---|---|---|
-| Claude Code | 600 s | runs the call | `timeout: 10` | 9 s |
+| Claude Code | 600 s | runs the call; refuses with `onFailure: "block"` (2.1.295 or later) | `onFailure: "block"`, `timeout: 10` | 9 s |
 | Cursor | not documented | refuses (`failClosed`) | `timeout: 10`, `failClosed: true` | 9 s |
-| Windsurf | not documented | not documented; any exit but 2 runs the call | nothing to set | 4 s |
-| Codex CLI | 600 s | runs the call | `timeout: 10` | 9 s |
-| Gemini CLI | 60 s (`timeout` in ms) | runs the call | `timeout: 20000` | 9 s |
-| Antigravity | 30 s | not documented | `timeout: 10` | 9 s |
+| Windsurf (Cascade) | not documented | not documented; any exit but 2 runs the call | nothing to set | 4 s |
+| Devin Desktop, Devin CLI | not documented | runs the call; refuses with `fail_closed: true` (Devin CLI 3000.11.205 or later) | `fail_closed: true`, `timeout: 10` | 4 s |
+| Codex CLI | 600 s | runs the call; refuses with `onFailure: "block"` (0.173.0 or later) | `onFailure: "block"`, `timeout: 10` ([if you trusted the hook before 3.3.5](/integrations/codex#trusted-before-3-3-5)) | 9 s |
+| Gemini CLI | 60 s (`timeout` in ms) | runs the call | `timeout: 60000` | 9 s |
+| Antigravity | 30 s | runs the call | `timeout: 60` | 9 s |
 | Cline | 30 s, fixed | runs the call | nothing to set | 9 s |
-| GitHub Copilot (VS Code agent hooks, CLI, cloud agent) | 30 s | runs the call, admin policy hooks included | `timeout: 10` (the CLI's alias for `timeoutSec`) | 9 s |
+| GitHub Copilot (VS Code agent hooks, CLI, cloud agent) | 30 s | runs the call, admin policy hooks included | `timeout: 60` (the CLI's alias for `timeoutSec`) | 9 s |
 | Goose | 30 s | runs the call; refuses with `on_failure: "block"` | `on_failure: "block"`, `timeout: 20` | 9 s |
-| OpenHands | 60 s | runs the call | `timeout: 20` | 9 s |
+| OpenHands | 60 s | runs the call | `timeout: 60` | 9 s |
 | Hermes (shell hooks) | 60 s | runs the call; refuses with `fail_closed: true` | `fail_closed: true`, `timeout: 20` | 9 s |
-| Grok Build | 5 s | runs the call | `timeout: 10` | 9 s |
+| Grok Build | 5 s | runs the call; refuses with `failClosed: true` | `failClosed: true`, `timeout: 10` | 9 s |
 | Muse Code | not documented | not documented | nothing to set | 4 s |
 | OpenClaw (plugin hook) | 15 s | refuses (the hook runner fails closed) | `timeoutMs: 10000` on the hook registration | 9 s |
 | Pi (extension) | none (in process) | waits | nothing to set | 9 s |
@@ -337,6 +345,10 @@ sets it; where it has a key for the hook's timeout, connect sets 10 seconds, or
 Windsurf and Muse Code document no hook timeout, so their gates assume the
 shortest default of any harness that runs a timed-out call, Grok Build's 5
 seconds.
+
+Update the agent to get its setting: Claude Code, Codex and Devin from before the
+versions in the table run a call whose gate was ended. A harness without a setting
+runs a call when it stops waiting for the whole hook.
 
 ## Per-Harness Onboarding Guide
 

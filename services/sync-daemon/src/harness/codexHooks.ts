@@ -39,6 +39,7 @@ import { emitJsGate, emitJsFailClosedPrelude } from './gateBody.js'
 import { readJsonObjectForMerge } from './jsonMergeTarget.js'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
 import { hookHostFallback } from '../lib/hookHost.js'
+import { codexTrusts } from '../watcher/codexTrust.js'
 
 const log = createLogger('sync-codex-hooks')
 
@@ -178,6 +179,7 @@ async function mergeCodexHooksJson(configPath: string, hookScriptPath: string): 
     : []
 
   const intuticCmd = `node "${hookScriptPath}"`
+  const hook = { type: 'command', command: intuticCmd, timeout: HOOK_TIMEOUT_SECONDS }
   const isOurs = (entry: unknown): boolean => {
     if (typeof entry !== 'object' || entry === null) return false
     const inner = ((entry as Record<string, unknown>).hooks as unknown[]) ?? []
@@ -198,7 +200,9 @@ async function mergeCodexHooksJson(configPath: string, hookScriptPath: string): 
     // decides from the arguments, so a tool name nobody anticipated is
     // still evaluated rather than silently unmatched.
     matcher: '.*',
-    hooks: [{ type: 'command', command: intuticCmd, timeout: HOOK_TIMEOUT_SECONDS }],
+    // Codex 0.173 and later refuse the call when the gate is ended, crashes, times out or cannot start; an earlier
+    // one ignores the key. Not added to a hook the person trusted without it: Codex would skip the changed one.
+    hooks: [codexTrusts(configPath, '.*', hook) ? hook : { ...hook, onFailure: 'block' }],
   })
 
   // Provenance lives in `description` and NOWHERE else: Codex parses

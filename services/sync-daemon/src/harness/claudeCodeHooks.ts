@@ -505,6 +505,9 @@ export async function updatePreToolUseHooks(
         // a hook that cannot start is an error, not a block.
         command: `node ${JSON.stringify(node_path.join(workspaceRoot, '.intutic', 'hooks', 'claude-code-check.js'))}`,
         timeout: HOOK_TIMEOUT_SECONDS,
+        // Claude Code 2.1.295 and later refuse the call when the gate is ended, crashes, times out or cannot start.
+        // An earlier one ignores the key and runs it.
+        onFailure: 'block',
         statusMessage: 'Verifying tool execution against Intutic SOP policy...',
       },
     ],

@@ -127,8 +127,10 @@ function buildHookRegistration(hookScriptPath: string) {
               // left to fall back, since a local policy-snapshot evaluation is
               // cheap but a future default change upstream should not silently
               // starve this hook. The gate's deadline is derived from it
-              // (gateDeadlineMs), because Grok Build runs the call when it expires.
+              // (gateDeadlineMs), so that the gate itself says why it refuses.
               timeout: HOOK_GATE_TIMEOUTS.grok.timeoutMs / 1000,
+              // Without it Grok Build runs a call whose hook timed out, crashed or could not start.
+              failClosed: true,
             },
           ],
         },

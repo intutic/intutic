@@ -13,6 +13,10 @@
  * else changed it. It never trusts the gate for them: a hash goes back only if
  * this process saw it in the file before.
  *
+ * The hash covers `onFailure` too, which the gate's entry has since 3.3.5. An
+ * entry the person trusted without it keeps that form, or the gate would stop
+ * deciding until they trust it again ({@link codexTrusts}).
+ *
  * Read from codex-rs and checked against codex-cli 0.171's `hooks/list`.
  *
  * @module
@@ -34,6 +38,8 @@ const isTable = (v: unknown): v is Table => typeof v === 'object' && v !== null 
 interface Entry {
   keys: string[]
   hash: string
+  /** Codex refuses the call when the gate gives no answer. */
+  refuses: boolean
 }
 
 /** The hashes seen trusted, by the hook file's name in the record. */
@@ -47,6 +53,15 @@ export const codexHookFiles = (workspaceRoot: string): string[] => [
   path.join(workspaceRoot, '.codex', 'hooks.json'),
 ]
 
+/** `file` as Codex may name it: it resolves links in CODEX_HOME, and not in the default ~/.codex. */
+const namesOf = (file: string): string[] => [...new Set([file, path.join(realpathSync.native(path.dirname(file)), path.basename(file))])]
+
+/** What Codex hashes of a hook: these keys in this order, with `async` said and `onFailure` only where it is set. */
+const hashOf = (matcher: unknown, { command, onFailure, timeout }: Table): string =>
+  `sha256:${createHash('sha256').update(JSON.stringify({
+    event_name: 'pre_tool_use', hooks: [{ async: false, command, onFailure, timeout, type: 'command' }], matcher,
+  })).digest('hex')}`
+
 function readEntry(file: string): Entry | null {
   try {
     const groups = (JSON.parse(readFileSync(file, 'utf-8')) as { hooks: { PreToolUse: unknown[] } }).hooks.PreToolUse
@@ -54,17 +69,10 @@ function readEntry(file: string): Entry | null {
       if (!isTable(group) || !Array.isArray(group.hooks)) continue
       for (const [h, hook] of group.hooks.entries()) {
         if (!isTable(hook) || typeof hook.command !== 'string' || !hook.command.includes('codex-check.js')) continue
-        // The keys in this order, with `async` said: what Codex hashes.
-        const identity = {
-          event_name: 'pre_tool_use',
-          hooks: [{ async: false, command: hook.command, timeout: hook.timeout, type: 'command' }],
-          matcher: group.matcher,
-        }
-        // Codex resolves links in CODEX_HOME, and not in the default ~/.codex.
-        const files = new Set([file, path.join(realpathSync.native(path.dirname(file)), path.basename(file))])
         return {
-          keys: [...files].map((f) => `${f}:pre_tool_use:${g}:${h}`),
-          hash: `sha256:${createHash('sha256').update(JSON.stringify(identity)).digest('hex')}`,
+          keys: namesOf(file).map((f) => `${f}:pre_tool_use:${g}:${h}`),
+          hash: hashOf(group.matcher, hook),
+          refuses: hook.onFailure === 'block',
         }
       }
     }
@@ -159,6 +167,19 @@ const readConfig = (): string => {
 export function rememberCodexTrust(workspaceRoot: string): void {
   seen.clear()
   repairCodexTrust(readConfig(), workspaceRoot)
+}
+
+/** Whether the person has trusted `hook` in `file`, wherever in it the hook was then. */
+export function codexTrusts(file: string, matcher: string, hook: Table): boolean {
+  const hash = hashOf(matcher, hook)
+  const state = Object.entries(table(table(parsed(readConfig())?.hooks).state))
+  return namesOf(file).some((f) => seen.get(f) === hash || state.some(([key, record]) => fileOf(key) === f && table(record).trusted_hash === hash))
+}
+
+/** Whether the gate runs in the form trusted before 3.3.5, after which Codex runs a call that got no answer. */
+export function codexTrustedBefore(workspaceRoot: string): boolean {
+  const doc = parsed(readConfig()) ?? {}
+  return codexHookFiles(workspaceRoot).map(readEntry).find((e) => e !== null && runs(doc, e))?.refuses === false
 }
 
 /** Why Codex skips the gate although nothing switches it off, or null: nobody has trusted it. */

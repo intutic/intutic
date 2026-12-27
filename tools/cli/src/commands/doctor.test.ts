@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -297,6 +298,31 @@ describe('runDoctor on an open-core install', () => {
     expect(lineFor(lines, 'Local Gates')).toContain('✓')
     expect(lineFor(lines, 'Local Gates')).toContain('1 gate(s) installed: cursor')
   }, 30_000)
+
+  it('says when Codex runs a call whose gate was ended: its hook was trusted before it could refuse that', async () => {
+    vi.mocked(loadConfig).mockReturnValue({ workspaceRoot: dir, harnesses: ['codex'], configVersion: 0, devMode: false } as never)
+    await fs.mkdir(join(dir, '.intutic', 'hooks'), { recursive: true })
+    await fs.mkdir(join(dir, '.codex'))
+    const gate = join(dir, '.intutic', 'hooks', 'codex-check.js')
+    await fs.writeFile(gate, '// Intutic gate body\n')
+    const file = join(dir, '.codex', 'hooks.json')
+    const trust = async (hook: { command: string; timeout: number; onFailure?: string }): Promise<string> => {
+      await fs.writeFile(file, JSON.stringify({ hooks: { PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', ...hook }] }] } }))
+      const { command, onFailure, timeout } = hook
+      const identity = { event_name: 'pre_tool_use', hooks: [{ async: false, command, ...(onFailure && { onFailure }), timeout, type: 'command' }], matcher: '.*' }
+      const hash = createHash('sha256').update(JSON.stringify(identity)).digest('hex')
+      await fs.writeFile(join(process.env.CODEX_HOME!, 'config.toml'), `[hooks.state.${JSON.stringify(`${file}:pre_tool_use:0:0`)}]\ntrusted_hash = "sha256:${hash}"\n`)
+      return lineFor(await doctorLines(), 'Local Gates')
+    }
+    const hook = { command: `node "${gate}"`, timeout: 10 }
+    vi.stubEnv('CODEX_HOME', await fs.mkdtemp(join(dir, 'codex-home-')))
+    try {
+      expect(await trust(hook)).toMatch(/✓.*trusted its hook before/)
+      expect(await trust({ ...hook, onFailure: 'block' })).toMatch(/✓.*installed: codex$/)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  }, 60_000)
 })
 
 describe.skipIf(process.platform === 'win32')('linuxCaTrustInstalled', () => {

@@ -27,7 +27,7 @@ import { SHELL_HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { emitShellGate, SHELL_EXTRACT, emitShellFailClosed } from './gateBody.js'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
 import { hookHostFallback } from '../lib/hookHost.js'
-import { execGate, gitBash } from '../lib/gateBash.js'
+import { decidingGate, gitBash } from '../lib/gateBash.js'
 
 const log = createLogger('sync-hermes-hooks')
 
@@ -134,7 +134,7 @@ exit 0
  */
 export function hermesHookEntry(hookScriptPath: string): Record<string, unknown> {
   const command = process.platform === 'win32'
-    ? hookScriptPath.includes("'") ? `"${gitBash()}" -c "${execGate(hookScriptPath)}"` : `"${hookScriptPath}"`
+    ? hookScriptPath.includes("'") ? `"${gitBash()}" -c "${decidingGate(hookScriptPath)}"` : `"${hookScriptPath}"`
     : /[\s'"\\]/.test(hookScriptPath) ? `'${hookScriptPath.replace(/'/g, `'"'"'`)}'` : hookScriptPath
   return { command, timeout: SHELL_HOOK_TIMEOUT_SECONDS, fail_closed: true }
 }
@@ -165,7 +165,7 @@ export function mergeHermesYaml(existing: string, hookScriptPath: string): strin
   if (isSeq(list)) {
     list.items = list.items.filter((item) => {
       const command = isMap(item) ? item.get('command') : undefined
-      return !(typeof command === 'string' && /hermes-check\.sh['"]*$/.test(command))
+      return !(typeof command === 'string' && /hermes-check\.sh(['"\s]|$)/.test(command))
     })
     list.items.push(entry)
   } else {
