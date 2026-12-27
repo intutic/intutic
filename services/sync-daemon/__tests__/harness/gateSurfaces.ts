@@ -49,7 +49,7 @@ export const GATE_SURFACES: Readonly<Record<string, GateSurface>> = {
   },
   'windsurf': {
     gate: ['.intutic/hooks/windsurf-check.js'],
-    loaders: ['~/.codeium/windsurf/hooks.json', '~/.codeium/hooks.json', '.windsurf/hooks.json'],
+    loaders: ['~/.codeium/windsurf/hooks.json', '~/.codeium/hooks.json', '.windsurf/hooks.json', '.devin/hooks.v1.json'],
   },
   'codex': {
     gate: ['.intutic/hooks/codex-check.js'],

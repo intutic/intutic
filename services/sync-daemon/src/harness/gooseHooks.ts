@@ -21,7 +21,7 @@ import { createLogger } from '@intutic/logger'
 import { keepOriginal, noteWritten } from '../disconnect/originals.js'
 import { newIso } from '@intutic/id'
 import { hardenGoosePlugin, unharden } from './gooseHardener.js'
-import { HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
+import { SHELL_HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { emitShellGate, SHELL_EXTRACT, emitShellFailClosed, REVIEW_REQUESTS_BASENAME, shellQuote } from './gateBody.js'
 import { gooseConfigPath } from './mcpAutoWrite.js'
 import { execGate } from '../lib/gateBash.js'
@@ -60,8 +60,8 @@ export function gooseHooksConfig(scriptPath: string): Record<string, unknown> {
     _comment: 'Intutic governance plugin — auto-generated. DO NOT EDIT.',
     _lastSync: newIso(),
     hooks: {
-      PreToolUse: [{ hooks: [{ type: 'command', command, timeout: HOOK_TIMEOUT_SECONDS, on_failure: 'block' }] }],
-      PostToolUse: [{ hooks: [{ type: 'command', command: `${command} --event post`, timeout: HOOK_TIMEOUT_SECONDS }] }],
+      PreToolUse: [{ hooks: [{ type: 'command', command, timeout: SHELL_HOOK_TIMEOUT_SECONDS, on_failure: 'block' }] }],
+      PostToolUse: [{ hooks: [{ type: 'command', command: `${command} --event post`, timeout: SHELL_HOOK_TIMEOUT_SECONDS }] }],
     },
   }
 }

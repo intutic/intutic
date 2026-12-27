@@ -23,7 +23,7 @@ import { createLogger } from '@intutic/logger'
 import { keepOriginal, noteWritten, writeGateFile } from '../disconnect/originals.js'
 import { parseDocument, isMap, isSeq, type Document } from 'yaml'
 import { newIso } from '@intutic/id'
-import { HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
+import { SHELL_HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { emitShellGate, SHELL_EXTRACT, emitShellFailClosed } from './gateBody.js'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
 import { hookHostFallback } from '../lib/hookHost.js'
@@ -136,7 +136,7 @@ export function hermesHookEntry(hookScriptPath: string): Record<string, unknown>
   const command = process.platform === 'win32'
     ? hookScriptPath.includes("'") ? `"${gitBash()}" -c "${execGate(hookScriptPath)}"` : `"${hookScriptPath}"`
     : /[\s'"\\]/.test(hookScriptPath) ? `'${hookScriptPath.replace(/'/g, `'"'"'`)}'` : hookScriptPath
-  return { command, timeout: HOOK_TIMEOUT_SECONDS, fail_closed: true }
+  return { command, timeout: SHELL_HOOK_TIMEOUT_SECONDS, fail_closed: true }
 }
 
 /**

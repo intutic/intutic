@@ -1,13 +1,13 @@
 /**
  * hookLaunch.test.ts — the hook command written for each harness that runs a
- * bash gate, and for Cline, started the way that harness starts it: the gate
+ * bash gate, and for Cline and Windsurf, started the way that harness starts it: the gate
  * must read the call on stdin and its answer must come back.
  *
  * On Windows the commands run with the PATH Git for Windows' installer leaves:
  * `git`, and no `bash`. How each harness starts a hook is in its source:
  * Goose crates/goose/src/hooks/mod.rs, OpenHands hooks/executor.py, Gemini CLI
  * packages/core/src/hooks/hookRunner.ts, Hermes agent/shell_hooks/spawn.py,
- * Cline apps/vscode/src/core/hooks.
+ * Cline apps/vscode/src/core/hooks. Windsurf's is in its documentation of Cascade hooks.
  *
  * @module
  */
@@ -21,6 +21,7 @@ import { openHandsHooksConfig } from '../../src/harness/openhandsHooks.js'
 import { buildGeminiAfterToolEntry, buildGeminiBeforeToolEntry } from '../../src/harness/antigravityHooks.js'
 import { hermesHookEntry } from '../../src/harness/hermesHooks.js'
 import { writeClineHooks } from '../../src/harness/clineHooks.js'
+import { buildCascadeHooks } from '../../src/harness/windsurfHooks.js'
 import { gitBash } from '../../src/lib/gateBash.js'
 
 const win32 = process.platform === 'win32'
@@ -80,7 +81,7 @@ describe.each(['plain', "it's", "it's a project"])('a gate in a folder named "%s
   const script = join(base, folder, 'check.sh')
   beforeAll(() => {
     mkdirSync(dirname(script), { recursive: true })
-    writeFileSync(script, '#!/usr/bin/env bash\n[ -n "${1:-}" ] && { echo "$*"; exit 0; }\nif grep -q block; then exit 2; fi\nexit 0\n', { mode: 0o755 })
+    writeFileSync(script, '#!/usr/bin/env bash\n[ -n "${1:-}" ] && { echo "$*"; exit 0; }\ncase "$(cat)" in *block*) exit 2 ;; *crash*) exit 4 ;; esac\nexit 0\n', { mode: 0o755 })
   })
 
   it.each(HARNESSES)('$name: runs, reads the call and returns the answer', async ({ launch, decide, note }) => {
@@ -89,10 +90,42 @@ describe.each(['plain', "it's", "it's a project"])('a gate in a folder named "%s
     if (note) expect((await launch(note(script), '{}')).stdout.trim()).toMatch(/^--event \w+$/)
   })
 
+  it.runIf(win32).each(HARNESSES.filter((h) => /openhands|gemini/.test(h.name)))('$name: refuses the call when bash crashes', async ({ launch, decide }) => {
+    expect((await launch(decide(script), '{"tool": "crash"}')).code).toBe(2)
+  })
+
   it.runIf(win32).each(HARNESSES.filter((h) => /openhands|gemini/.test(h.name)))('$name: refuses the call when there is no bash', async ({ launch, decide }) => {
     const system = [join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0'), join(process.env.SystemRoot!, 'System32')].join(';')
     const command = decide(script).replace(gitBash(), 'C:\\missing\\bash.exe')
     expect((await launch(command, '{"tool": "fine"}', withPath(system))).code).toBe(2)
+  })
+})
+
+// Windsurf: `powershell -Command` with the entry's `powershell`, or its `command` where that is missing; `bash -c` elsewhere.
+// It refuses a call for exit 2 alone, and `powershell -Command` ends with 1 for a program that ended with 2.
+// Devin, as it is called now, runs the same line in a script block (seen in 3.18.13).
+describe.each([
+  ['plain', (line: string) => line],
+  ["it's a project", (line: string) => line],
+  ['devin', (line: string) => `$sb = [scriptblock]::Create('${line.replaceAll("'", "''")}'); & $sb`],
+])('the Windsurf hook, with its gate in a folder named "%s"', (folder, start) => {
+  const script = join(base, folder, 'windsurf-check.js')
+  const windsurf = (event: string, input: string, path = defaultPath) => {
+    const entry = buildCascadeHooks(`node "${script}"`)[event]![0]! as { command: string; powershell?: string }
+    return win32 ? run('powershell', ['-Command', start(entry.powershell ?? entry.command)], input, { env: withPath(path) }) : run('bash', ['-c', entry.command], input)
+  }
+  beforeAll(() => {
+    mkdirSync(dirname(script), { recursive: true })
+    writeFileSync(script, 'process.exit(require("fs").readFileSync(0, "utf8").includes("block") ? 2 : 0)\n')
+  })
+
+  it.each(['pre_run_command', 'pre_write_code', 'pre_mcp_tool_use'])('%s: the answer comes back', async (event) => {
+    expect((await windsurf(event, '{"tool": "block"}')).code).toBe(2)
+    expect((await windsurf(event, '{"tool": "fine"}')).code).toBe(0)
+  })
+
+  it.runIf(win32)('refuses the call when there is no node', async () => {
+    expect((await windsurf('pre_run_command', '{"tool": "fine"}', join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0'))).code).toBe(2)
   })
 })
 

@@ -23,9 +23,9 @@ import { GEMINI_SHELL_ENV } from './antigravityHooks.js'
 import { buildClaudeGate } from './claudeCodeHooks.js'
 import { buildCodexGate } from './codexHooks.js'
 import { buildCursorGate, buildHooksConfig, systemHooksDirFor } from './cursorHooks.js'
-import { buildCopilotGate, buildCopilotHookConfig } from './githubCopilotHooks.js'
+import { buildCopilotGate } from './githubCopilotHooks.js'
 import { buildPluginScript } from './openCodeHooks.js'
-import { buildCascadeHooks, buildWindsurfGate } from './windsurfHooks.js'
+import { buildCascadeHooks, buildDevinHooks, buildWindsurfGate } from './windsurfHooks.js'
 
 export interface SystemGatesOptions {
   /** Harness ids, as `intutic init` records them. */
@@ -55,8 +55,8 @@ export interface SystemFile {
 /**
  * What the shell that starts a hook, and the system's loader, read before the
  * hook's own command line can clear them. The user can set these for Claude
- * Code (`env` in its settings) and Gemini CLI (a `.env` file); what an
- * administrator's settings say wins over both.
+ * Code and Copilot (`env` in their settings) and Gemini CLI (a `.env` file);
+ * what an administrator's settings say wins over them.
  */
 const loaderEnv = (platform: NodeJS.Platform) => (platform === 'linux' ? { LD_PRELOAD: '', LD_AUDIT: '', LD_LIBRARY_PATH: '' } : {})
 
@@ -123,13 +123,13 @@ function folders(platform: NodeJS.Platform) {
       claude: path.win32.join(process.env.ProgramFiles || 'C:\\Program Files', 'ClaudeCode'),
       codex: data('OpenAI', 'Codex'),
       // Not ProgramData, its default: any user can make files there, so Gemini CLI skips a settings file in it.
-      gemini: path.win32.join(process.env.ProgramFiles || 'C:\\Program Files', 'Intutic', 'gemini-cli'), opencode: data('opencode'), windsurf: data('Windsurf'), copilot: data('GitHub', 'Copilot'),
+      gemini: path.win32.join(process.env.ProgramFiles || 'C:\\Program Files', 'Intutic', 'gemini-cli'), opencode: data('opencode'), windsurf: data('Windsurf'), devin: data('Devin'), copilot: data('GitHub', 'Copilot'),
     }
   }
   const app = (name: string, linux: string) => (platform === 'darwin' ? `/Library/Application Support/${name}` : `/etc/${linux}`)
   return {
     claude: app('ClaudeCode', 'claude-code'), codex: '/etc/codex', gemini: app('GeminiCli', 'gemini-cli'),
-    opencode: app('opencode', 'opencode'), windsurf: app('Windsurf', 'windsurf'), copilot: '/etc/github-copilot',
+    opencode: app('opencode', 'opencode'), windsurf: app('Windsurf', 'windsurf'), devin: app('Devin', 'devin'), copilot: '/etc/github-copilot',
   }
 }
 
@@ -207,12 +207,22 @@ export function buildSystemGates(opts: SystemGatesOptions): SystemFile[] {
     ],
     'windsurf': () => [
       file('windsurf', 'windsurf-check.js', buildWindsurfGate('', root, '')),
-      settings('windsurf', join(at.windsurf, 'hooks.json'), json({ hooks: buildCascadeHooks(run(gate('windsurf-check.js'))) })),
+      settings('windsurf', join(at.windsurf, 'hooks.json'), json({ hooks: buildCascadeHooks(run(gate('windsurf-check.js')), windows) })),
+      // Devin Desktop, as Windsurf is called now, reads the older folder only where this one has no such file.
+      settings('windsurf', join(at.devin, 'hooks.json'), json({ hooks: buildDevinHooks(run(gate('windsurf-check.js'))) })),
     ],
     'github-copilot': () => [
       file('github-copilot', 'github-copilot-check.js', buildCopilotGate('', root, '')),
+      // Copilot CLI skips a file in this folder with a key it doesn't know, and here refuses every call for a hook
+      // with `command`, which its other hook files may have.
       settings('github-copilot', join(at.copilot, 'policy.d', 'intutic-governance.json'), json({
-        version: 1, ...buildCopilotHookConfig(run(gate('github-copilot-check.js'))),
+        version: 1,
+        hooks: {
+          PreToolUse: [{
+            type: 'command', [windows ? 'powershell' : 'bash']: runDirect(gate('github-copilot-check.js')), timeoutSec: HOOK_TIMEOUT_SECONDS,
+            env: { ...GEMINI_SHELL_ENV, ...loaderEnv(platform) },
+          }],
+        },
       })),
     ],
   }

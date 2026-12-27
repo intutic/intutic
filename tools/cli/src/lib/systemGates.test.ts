@@ -95,6 +95,19 @@ describe.skipIf(windows)('the gates only an administrator can change', () => {
     expect(fs.readFileSync(cursor, 'utf-8')).toBe('{"version":1,"hooks":{}}')
   })
 
+  it('does not hide an older Windsurf file of somebody else\'s behind one of its own', async () => {
+    const other: SystemPlace = { ...place, prefix: path.join(base, 'windsurf') }
+    const windsurf = () => installSystemGates({ workspaceRoot: ws, harnesses: [HarnessType.WINDSURF], user: null, service: false, place: other, watch })
+    const [older, newer] = (await windsurf()).registered.map((f) => f.file)
+    expect(newer!.toLowerCase()).toContain('devin')
+    uninstallSystemGates(other)
+    write(older!, '{"hooks":{}}')
+    const done = await windsurf()
+    expect(done.registered).toEqual([])
+    expect(done.notOurs).toMatchObject([{ file: older }])
+    expect(fs.existsSync(newer!)).toBe(false)
+  })
+
   it('refuses a folder somebody else could change', async () => {
     const folder = path.dirname(settingsOf('codex'))
     fs.chmodSync(folder, 0o777)

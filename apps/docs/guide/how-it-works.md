@@ -56,7 +56,7 @@ Every LLM request from your agents flows through the Intutic proxy. The proxy is
 |---------|-------------|-----------|
 | Cursor | `.cursor/hooks.json`, `~/.cursor/hooks.json` | Project and user hooks; see [Cursor](/integrations/cursor) |
 | Claude Code | `.claude/settings.json`, `~/.claude/settings.json` | PreToolUse hook and deny rules |
-| Windsurf | `~/.codeium/windsurf/hooks.json`, `.windsurf/hooks.json`, Windsurf's user `settings.json` | Cascade hooks + HTTP proxy setting |
+| Windsurf | `~/.codeium/windsurf/hooks.json`, `.windsurf/hooks.json`, `.devin/hooks.v1.json`, Windsurf's user `settings.json` | Cascade hooks + HTTP proxy setting |
 | Aider | `.aider.conf.yml` | `openai-api-base`, and `ANTHROPIC_BASE_URL` under `set-env` |
 | Antigravity | `~/.gemini/settings.json`, `~/.gemini/config/hooks.json` | BeforeTool / PreToolUse hooks |
 | Codex | `~/.codex/config.toml`, `~/.codex/hooks.json`, `.codex/hooks.json`, `.env.intutic` | `openai_base_url`, a PreToolUse hook, and `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` for shells that source the env file |

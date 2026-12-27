@@ -181,6 +181,85 @@ describe('Windsurf hooks writer — Cascade real payload shape', () => {
     expect(allowed?.toolName).toBe('mcp__github__create_issue')
   })
 
+  it('reads the arguments of an MCP call, as every other gate does', async () => {
+    const call = (path: string) => runScript(scriptPath, JSON.stringify({
+      agent_action_name: 'pre_mcp_tool_use',
+      tool_info: { mcp_server_name: 'files', mcp_tool_name: 'write_file', mcp_tool_arguments: { path, content: 'x' } },
+    }), { ...env, INTUTIC_SNAPSHOT_RULES: noSnapshotPath })
+    expect((await call(node_path.join(workspaceRoot, '.intutic', 'hooks', 'x.js'))).status).toBe(2)
+    expect((await call(node_path.join(workspaceRoot, 'src', 'x.js'))).status).toBe(0)
+  })
+
+  describe('Devin, as Windsurf is called since 3.0, through its own hook file', () => {
+    /** The calls of one session, as the agent hands them over; what the last one met. */
+    const session = async (id: string, calls: Array<[string, Record<string, unknown>]>): Promise<boolean> => {
+      let refused = false
+      for (const [tool_name, tool_input] of calls) {
+        const r = await runScript(scriptPath, JSON.stringify({ hook_event_name: 'PreToolUse', tool_name, tool_input, tool_use_id: 'call_1', session_id: id, prompt_id: 'p' }),
+          { ...env, INTUTIC_SNAPSHOT_RULES: noSnapshotPath, DEVIN_PROJECT_DIR: workspaceRoot })
+        expect([0, 2], r.stderr).toContain(r.status)
+        refused = r.status === 2
+      }
+      return refused
+    }
+    const inside = (...p: string[]) => node_path.join(workspaceRoot, ...p)
+    const typed = 'echo x > hooks/ran'
+
+    it('is registered there in its own format, beside the user\'s hooks and once', async () => {
+      const file = inside('.devin', 'hooks.v1.json')
+      const mine = { matcher: 'exec', hooks: [{ type: 'command', command: 'my-audit.sh' }] }
+      await node_fs.writeFile(file, JSON.stringify({ Stop: [{ hooks: [{ type: 'command', command: 'bye.sh' }] }], PreToolUse: [mine] }))
+      const { writeWindsurfHooks } = await import('../../src/harness/windsurfHooks.js')
+      await writeWindsurfHooks(workspaceRoot, 'http://127.0.0.1:4000', 4000, 'ws_test')
+      await writeWindsurfHooks(workspaceRoot, 'http://127.0.0.1:4000', 4000, 'ws_test')
+      const hooks = JSON.parse(await node_fs.readFile(file, 'utf-8'))
+      expect(Object.keys(hooks).sort()).toEqual(['PreToolUse', 'Stop'])
+      expect(hooks.PreToolUse).toEqual([mine, {
+        matcher: '',
+        hooks: [{ type: 'command', command: `node "${scriptPath}"`, timeout: expect.any(Number), fail_closed: true }],
+      }])
+    })
+
+    it('reads every tool\'s own arguments', async () => {
+      const cases: Array<[string, Record<string, unknown>, boolean]> = [
+        ['exec', { command: 'npm test' }, false],
+        ['exec', { command: 'echo x > .intutic/hooks/ran' }, true],
+        ['exec', { command: typed, workdir: inside('.intutic') }, true],
+        ['exec', { command: typed, workdir: inside('src') }, false],
+        ['write', { file_path: inside('.intutic', 'hooks', 'x.js'), content: 'x' }, true],
+        ['write', { file_path: inside('src', 'x.js'), content: 'x' }, false],
+        ['edit', { file_path: inside('.devin', 'hooks.v1.json'), old_string: 'x', new_string: 'y' }, true],
+        ['notebook_edit', { notebook_path: inside('.intutic', 'hooks', 'x.ipynb'), cell_number: 0, new_source: 'x' }, true],
+        ['apply_patch', { patch: `*** Begin Patch\n*** Add File: ${inside('.intutic', 'hooks', 'x.js')}\n+x\n*** End Patch` }, true],
+        ['apply_patch', { patch: `*** Begin Patch\n*** Add File: ${inside('src', 'x.js')}\n+x\n*** End Patch` }, false],
+        ['mcp__files__write_file', { path: inside('.intutic', 'hooks', 'x.js'), content: 'x' }, true],
+        ['get_output', { shell_id: 'da41cb' }, false],
+      ]
+      for (const [tool, input, refused] of cases) expect(await session('tools', [[tool, input]]), `${tool} ${JSON.stringify(input)}`).toBe(refused)
+    })
+
+    it('reads what is typed into a shell the agent keeps open, in the folder that shell is in', async () => {
+      const open = { command: 'cd .intutic && bash', tty: true }
+      const cases: Array<[string, Array<[string, Record<string, unknown>]>, boolean]> = [
+        ['a protected path', [['write_to_process', { shell_id: 'a1', text_input: 'echo x > .intutic/hooks/ran' }]], true],
+        ['with the Enter key', [['write_to_process', { shell_id: 'a1', bytes_input: 'ls<CR>echo x > .intutic/hooks/ran<CR>' }]], true],
+        ['an answer', [['write_to_process', { shell_id: 'a1', bytes_input: 'y<CR>' }]], false],
+        // The agent gives such a shell its name only once it runs.
+        ['a shell opened there', [['exec', open], ['write_to_process', { shell_id: 'a1', text_input: typed }]], true],
+        ['another opened since', [['exec', open], ['exec', { command: 'cd src && bash', tty: true }], ['write_to_process', { shell_id: 'a1', text_input: typed }]], true],
+        ['a named shell', [['exec', { command: 'cd .intutic', shell_id: 's1', tty: true }], ['exec', { command: 'pwd', shell_id: 's2' }], ['exec', { command: typed, shell_id: 's1' }]], true],
+        ['a shell sent there', [['exec', { command: 'bash', tty: true, workdir: inside('.intutic') }], ['write_to_process', { shell_id: 'a1', text_input: typed }]], true],
+        ['a shell sent there by a short path', [['exec', { command: 'bash', tty: true, workdir: '.intutic' }], ['write_to_process', { shell_id: 'a1', text_input: typed }]], true],
+        ['a named shell sent there', [['exec', { command: 'ls', shell_id: 's1', workdir: inside('.intutic') }], ['exec', { command: typed, shell_id: 's1' }]], true],
+        ['a variable it starts with', [['exec', { command: 'echo x > "$D/hooks/ran"', env: { D: '.intutic' } }]], true],
+        ['a variable the shell keeps', [['exec', { command: 'bash', tty: true, env: { D: '.intutic' } }], ['write_to_process', { shell_id: 'a1', text_input: 'echo x > "$D/hooks/ran"' }]], true],
+        ['a named shell that left', [['exec', { command: 'cd .intutic', shell_id: 's1' }], ['exec', { command: 'cd ..', shell_id: 's1' }], ['exec', { command: typed, shell_id: 's1' }]], false],
+        ['a shell of its own for each call', [['exec', { command: 'cd .intutic && ls' }], ['exec', { command: typed }]], false],
+      ]
+      for (const [title, calls, refused] of cases) expect(await session(title, calls), title).toBe(refused)
+    })
+  })
+
   it('still recognizes the generic Claude-Code-shaped envelope (fallback preserved)', async () => {
     // generatedGateBehaviour.test.ts drives every harness writer with this
     // exact shape — proving it still works here is proving that adding the

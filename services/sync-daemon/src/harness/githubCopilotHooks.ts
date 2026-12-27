@@ -142,8 +142,9 @@ process.stdin.on('end', async () => {
     // restart intutic connect after upgrading so it rewrites this gate.
     intuticGuardEnvelope(ctx, ['tool_name', 'toolName', 'tool_input', 'toolInput'], logEvent);
 
-    const input = ctx.tool_input || ctx.toolInput || {};
-    const toolName = ctx.tool_name || ctx.toolName || 'tool';
+    const typed = intuticTyped(ctx.tool_name || ctx.toolName, ctx.tool_input || ctx.toolInput);
+    const input = typed ? typed.input : ctx.tool_input || ctx.toolInput || {};
+    const toolName = typed ? typed.name : ctx.tool_name || ctx.toolName || 'tool';
 
     // Every spelling any harness uses, matching the bash extractor. A field
     // name this list misses is a path guard that silently does not run — and

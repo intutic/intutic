@@ -137,6 +137,7 @@ export const UNIVERSAL_PROTECTED_PATHS: readonly string[] = [
   // plugin's copy would not touch Desktop's.
   '.codeium/hooks.json',
   '.windsurf/hooks.json',
+  '.devin/hooks.v1.json',
   '.openhands/hooks.json',
   '.gemini/settings.json',
   // Antigravity's PreToolUse gate (antigravityCliHooks.ts): registered in the
@@ -236,6 +237,9 @@ export const UNIVERSAL_PROTECTED_PATHS: readonly string[] = [
   '/etc/windsurf/hooks.json',
   'Application Support/Windsurf/hooks.json',
   'ProgramData/Windsurf/hooks.json',
+  '/etc/devin/hooks.json',
+  'Application Support/Devin/hooks.json',
+  'ProgramData/Devin/hooks.json',
   '/etc/github-copilot/policy.d',
   'GitHub/Copilot/policy.d',
   '.codex/.env',

@@ -20,7 +20,7 @@ import { keepOriginal, noteWritten, writeGateFile } from '../disconnect/original
 import { newIso } from '@intutic/id'
 import { emitShellGate, SHELL_EXTRACT, emitShellFailClosed, shellQuote } from './gateBody.js'
 import { parse as parseToml } from 'smol-toml'
-import { anthropicBaseUrl, openaiBaseUrl, HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
+import { anthropicBaseUrl, openaiBaseUrl, SHELL_HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
 import { hookHostFallback } from '../lib/hookHost.js'
 import { cmdGate } from '../lib/gateBash.js'
@@ -40,7 +40,7 @@ const log = createLogger('sync-openhands-hooks')
  */
 export function openHandsHooksConfig(hookScriptPath: string): Record<string, unknown> {
   const gate = (args = '') => (process.platform === 'win32' ? cmdGate(hookScriptPath, args) : `${shellQuote(hookScriptPath)}${args}`)
-  const hook = (command: string) => ({ type: 'command', name: 'Intutic governance hook', command, timeout: HOOK_TIMEOUT_SECONDS })
+  const hook = (command: string) => ({ type: 'command', name: 'Intutic governance hook', command, timeout: SHELL_HOOK_TIMEOUT_SECONDS })
   return {
     hooks: {
       PreToolUse: [{ matcher: '*', hooks: [hook(gate())] }],

@@ -143,7 +143,7 @@ intutic start [options]
 
 1. **Local gates.** On a machine with no login whose gates [`intutic gates install`](#intutic-gates-install) installed, refreshes them before the proxy starts (the gate scripts, the rules files from `.intutic/sops/` and the policy snapshot), and again whenever `.intutic/sops/` changes while the proxy runs. The refresh never writes routing. Each refresh also deletes the decide logs in `~/.intutic/logs/` (`decide-<date>.jsonl`, and the `decide-state-<date>.jsonl` files `--log-state` writes) more than 30 days old. With no gates installed, one line names the recorded harnesses that have none. `--no-gates` skips this step.
 
-   While it runs, `start` also **keeps those gates in force**. A gate decides a tool call before it runs, so it cannot follow what a program does once it has started. When anything other than Intutic changes or deletes a gate, an entry that registers one, the policy snapshot, or sets a [setting that turns hooks off](/reference/harness-security-matrix#kept-in-force), `start` puts it back within about a second and prints a line that names the file. Your own settings in the same file stay as they are. To change one of these files yourself, stop `start` first, or run it with `--no-gates`. A setting that already turned hooks off when `start` began is named, not changed.
+   While it runs, `start` also **keeps those gates in force**. A gate decides a tool call before it runs, so it cannot follow what a program does once it has started. When anything other than Intutic changes or deletes a gate, an entry that registers one, the policy snapshot, or sets a [setting that turns hooks off](/reference/harness-security-matrix#kept-in-force), `start` puts it back within about a second and prints a line that names the file. Your own settings in the same file stay as they are. A file the agent can no longer read, as after half an edit, is put back too, and the unreadable text is kept beside it as `<file>.unreadable-<time>`. To change one of these files yourself, stop `start` first, or run it with `--no-gates`. A setting that already turned hooks off when `start` began is named, not changed.
 2. **Decide engine (background).** When the policy snapshot carries decide rules and an engine is configured (`intutic decide configure`, or `INTUTIC_DECIDE_MODEL`), it loads the engine's model and keeps it loaded for 8 hours (Ollama's `keep_alive`, with the `logprobs` adapter only), then runs the known-answer canary and stores the result in `~/.intutic/decide/canary.json`, where the gates read it. This runs beside the proxy's start-up: each result is printed, and none stops or delays the proxy.
 3. **Valkey (best-effort).** Checks for a Valkey or Redis on `127.0.0.1:<valkey-port>`. If none is listening, it tries, in order: starting an `intutic-valkey` Docker container (`valkey/valkey:8-alpine`), which accepts connections from this machine only, then `valkey-server` or `redis-server` from `PATH`. If none of these works, it warns and continues in standalone mode: routing, policies, DLP, and local spend caps all still work; bandit learning persists to `~/.intutic`, and the response cache lasts only as long as the process.
 4. **Proxy binary.** Runs the version-matched binary in `~/.intutic/bin/` if it is there, otherwise `intutic-proxy` from `PATH`. If neither exists it prints `npm install -g @intutic/proxy` and exits with status `1`.
@@ -206,6 +206,9 @@ created when the proxy first runs) trusted; `gates install` does not trust it fo
 
 It prints each file written and the gate file of each harness, and ends with `Undo with intutic disconnect`.
 Codex skips a hook until you trust it, so for Codex it also names [that step](/integrations/codex#trust-the-hook).
+Most gates run with the `node` on your `PATH`, those of OpenHands, Goose, Hermes and Gemini CLI with `python3`. An agent lets
+every call through when it cannot start its hook, so the command says so where there is no `node`; a gate without `python3`
+refuses every call.
 Re-run it after editing `.intutic/sops/`, or keep [`intutic start`](#intutic-start) or
 [`intutic gates watch`](#intutic-gates-watch) running, which refresh the gates when the SOPs change
 and put them back when anything else changes them.
@@ -252,7 +255,7 @@ intutic gates install --system           # Windows, which asks for an administra
 | Claude Code | `managed-settings.d/50-intutic.json` in `/Library/Application Support/ClaudeCode`, `/etc/claude-code` or `C:\Program Files\ClaudeCode` |
 | Codex | `/etc/codex/requirements.toml`, or `C:\ProgramData\OpenAI\Codex\requirements.toml` |
 | Gemini CLI | `settings.json` in `/Library/Application Support/GeminiCli`, `/etc/gemini-cli` or `C:\Program Files\Intutic\gemini-cli`. On Windows also the machine-wide variable `GEMINI_CLI_SYSTEM_SETTINGS_PATH`, which names that file |
-| Cursor, Windsurf, OpenCode, GitHub Copilot | Each one's own machine-wide folder. The command prints the files |
+| Cursor, Windsurf, OpenCode, GitHub Copilot | Each one's own machine-wide folder, and for Windsurf also that of Devin Desktop, its newer name. The command prints the files |
 | Every other harness | None that Intutic knows of. The service below keeps their gates |
 
 It also installs a service that an administrator owns. It puts your own gates back when something changes them, as
@@ -271,6 +274,8 @@ not an administrator's. On Linux it needs systemd; without it, the command print
 - **It does not hold against an administrator.** An agent that may use `sudo` without a password, or that is in
   Linux's `docker` group, is one. Nor does it cover another copy of an agent, or one started in a way that leaves out
   its administrator settings. Run an agent you do not trust in the [sandbox](/guide/sandboxed-execution).
+- **A gate runs with your rights while it decides a call.** What an agent does when its gate fails to answer differs:
+  see the [timeouts table](/reference/harness-security-matrix). The sandbox does not depend on that.
 - With a Node.js that only your account has on its `PATH`, as with nvm, `sudo` does not find `intutic`: use
   `sudo env "PATH=$PATH" intutic gates install --system`.
 
@@ -291,7 +296,8 @@ sudo intutic gates uninstall --system    # Windows: without sudo
 | `--system` | The administrator's copy. Required: there is no other to remove here |
 
 Your own gates stay; [`intutic disconnect`](#intutic-disconnect) removes those, and refuses until this has run. A
-settings file that was changed after Intutic wrote it is left, and named.
+settings file that was changed after Intutic wrote it is left, and named. So is the service's log, in
+`/Library/Logs/Intutic` on macOS and `/var/log/intutic` on Linux.
 
 ---
 
@@ -800,8 +806,8 @@ that login.
    config and writes each detected harness's config file from the workspace SOPs plus the local
    SOPs under `.intutic/sops/`, then refreshes the policy snapshot. Every configured
    harness that has a tool-call hook gets its gate. Where the harness has a key for it, the hook
-   entry carries a 10-second timeout, and each gate refuses with `GATE_DEADLINE` one second
-   before its harness's timeout, at most 9 seconds (see
+   entry carries a timeout of 10 seconds (20 for Gemini CLI, Goose, OpenHands and Hermes), and
+   each gate refuses with `GATE_DEADLINE` before that, after at most 9 seconds (see
    [Hook timeouts](/reference/harness-security-matrix#hook-timeouts)).
 4. Watches the governed harness files and restores the approved version when one is edited
    locally, keeping the edited copy as `<file>.drift-backup`.

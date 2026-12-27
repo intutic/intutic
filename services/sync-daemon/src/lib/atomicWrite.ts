@@ -115,7 +115,9 @@ async function linkTarget(file: string): Promise<string> {
 
 async function currentMode(file: string): Promise<number | undefined> {
   try {
-    return (await fs.stat(file)).mode & 0o7777
+    const mode = (await fs.stat(file)).mode & 0o7777
+    // One its owner may not read is as good as none: kept, it would close the new file too.
+    return mode & 0o400 ? mode : undefined
   } catch {
     return undefined
   }

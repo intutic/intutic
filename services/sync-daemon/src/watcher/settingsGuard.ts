@@ -21,6 +21,7 @@
  * @module
  */
 
+import { readFileSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as os from 'node:os'
@@ -41,6 +42,7 @@ import { writeOpenclawHooks, OPENCLAW_PLUGIN_FILE } from '../harness/openclawHoo
 import { writeDshHooks, resolveDshHome, detectDshCoverageGap } from '../harness/dshHooks.js'
 import { writeAntigravityHooks } from '../harness/antigravityHooks.js'
 import { writeAntigravityCliHooks, antigravityHooksPath, ANTIGRAVITY_HOOK_NAME, ANTIGRAVITY_CLI_GATE } from '../harness/antigravityCliHooks.js'
+import { onPath } from '../harness/antigravityProducts.js'
 import { writeCodexHooks, codexUserDir } from '../harness/codexHooks.js'
 import { writeGithubCopilotHooks } from '../harness/githubCopilotHooks.js'
 import { writeHermesHooks, hermesHome } from '../harness/hermesHooks.js'
@@ -52,6 +54,7 @@ import { isImmutable } from '../harness/gooseHardener.js'
 import { gateFileState, sha256, writtenDigest } from '../disconnect/originals.js'
 import { DEFAULT_SNAPSHOT_DIR, SNAPSHOT_JSON, SNAPSHOT_RULES, restoreVerifiedSnapshot } from '../lib/policySnapshot.js'
 import { hookSwitches, vscodeSettingsFiles, type HookSwitch } from './hookSwitches.js'
+import { jsoncValue } from './vscodeHookSettings.js'
 import { codexUntrusted } from './codexTrust.js'
 import { lastWritten, writeFileAtomic } from '../lib/atomicWrite.js'
 
@@ -103,6 +106,7 @@ export function buildProtectedPaths(workspaceRoot: string): string[] {
     // subdirectory) — see windsurfHooks.ts's module doc comment.
     path.join(home, '.codeium', 'hooks.json'),
     path.join(workspaceRoot, '.windsurf', 'hooks.json'),
+    path.join(workspaceRoot, '.devin', 'hooks.v1.json'),
     // ── OpenHands ────────────────────────────────────────────────────
     path.join(workspaceRoot, '.openhands', 'hooks.json'),
     // ── Goose (immutable — incident on tamper, not silent restore) ───
@@ -427,10 +431,12 @@ export async function guardSettingsFile(
     const raw = await fs.readFile(changedPath, 'utf-8').catch(() => null)
     const denied = harness !== 'claude-code' || keepsDenyRules(raw, parseSopConstraints(sops, settings))
     if (raw !== null && denied && registersGate(raw, registration, workspaceRoot)) {
+      registering.set(changedPath, raw)
       return (await setAllBack((s) => s.dependsOn?.includes(changedPath) ?? false, workspaceRoot)) || switchedOff
     }
     log.warn({ action: 'hook_missing', harness, path: changedPath }, `${harness} gate registration ${raw === null ? 'deleted' : 'changed'} — restoring`)
     await safeRestore(harness, restoring(harness))
+    if (await replaceUnreadable(registration, workspaceRoot)) await safeRestore(harness, restoring(harness))
     await setAllBack((s) => s.dependsOn?.includes(changedPath) ?? false, workspaceRoot)
     return true
   }
@@ -524,6 +530,8 @@ interface GateRegistration {
   gate?: string
   /** Not JSON (or JSON with a person's comments): the marker is looked for in the text. */
   text?: true
+  /** Its agent reads past comments and trailing commas. */
+  comments?: true
   /** What must hold of the parsed file besides. */
   intact?: (doc: unknown) => boolean
 }
@@ -543,7 +551,7 @@ function gateRegistrations(workspaceRoot: string): GateRegistration[] {
     // The machine-wide file is in no `.cursor` directory (`systemHooksDirFor`).
     ...each('cursor', 'cursor-check.js', [cursorSystemHooks(), inHome('.cursor', 'hooks.json'), inRoot('.cursor', 'hooks.json')]),
     ...each('windsurf', 'windsurf-check.js', [
-      inHome('.codeium', 'windsurf', 'hooks.json'), windsurfSettingsPath(), inHome('.codeium', 'hooks.json'), inRoot('.windsurf', 'hooks.json'),
+      inHome('.codeium', 'windsurf', 'hooks.json'), windsurfSettingsPath(), inHome('.codeium', 'hooks.json'), inRoot('.windsurf', 'hooks.json'), inRoot('.devin', 'hooks.v1.json'),
     ]),
     ...each('openhands', 'openhands-check.sh', [inRoot('.openhands', 'hooks.json')]),
     ...each('muse-code', 'muse-check.js', [inRoot('.muse', 'hooks.json'), inHome('.config', 'muse', 'intutic-managed-hooks.json')]),
@@ -551,7 +559,7 @@ function gateRegistrations(workspaceRoot: string): GateRegistration[] {
     ...each('muse-code', 'intutic-managed-hooks.json', [inHome('.config', 'muse', 'settings.json')]),
     // config.toml and trusted_folders.toml are watched, not restored.
     ...each('grok', 'grok-check.js', [inHome('.grok', 'hooks', 'intutic-governance.json'), inRoot('.grok', 'hooks', 'intutic-governance.json')]),
-    ...each('antigravity', 'antigravity-check.sh', [inHome('.gemini', 'settings.json')], { intact: hasGeminiGate }),
+    ...each('antigravity', 'antigravity-check.sh', [inHome('.gemini', 'settings.json')], { intact: hasGeminiGate, comments: true }),
     ...each('antigravity', ANTIGRAVITY_CLI_GATE, [antigravityHooksPath()], { intact: hasAntigravityGate }),
     ...each('codex', 'codex-check.js', [inRoot('.codex', 'hooks.json'), path.join(codexUserDir(), 'hooks.json')], { gate: codexGate }),
     ...each('github-copilot', 'github-copilot-check.js', [
@@ -562,6 +570,44 @@ function gateRegistrations(workspaceRoot: string): GateRegistration[] {
     // OpenClaw rewrites its own config; its marker is the listed plugin path, as JSON writes it.
     ...each('openclaw', JSON.stringify(openclawPlugin).slice(1, -1), [inHome('.openclaw', 'openclaw.json')], { gate: openclawPlugin, text: true }),
   ]
+}
+
+/** What each file that registers a gate last read while it did. */
+const registering = new Map<string, string>()
+
+/** Notes what registers the gates now, for {@link replaceUnreadable}: call it as the watching starts. */
+export function rememberRegistrations(workspaceRoot: string): void {
+  for (const r of gateRegistrations(workspaceRoot)) {
+    try {
+      const raw = readFileSync(r.file, 'utf-8')
+      if (registersGate(raw, r, workspaceRoot)) registering.set(r.file, raw)
+    } catch {
+      // Not there.
+    }
+  }
+}
+
+/**
+ * A writer leaves a file it cannot read alone, since it may be somebody's
+ * half-done edit; but the agent cannot read it either, and runs without the
+ * gate. So where the file did register the gate, that text comes back, and the
+ * one nobody can read is kept beside it. Whether it did.
+ */
+async function replaceUnreadable(r: GateRegistration, workspaceRoot: string): Promise<boolean> {
+  const good = registering.get(r.file)
+  const now = await fs.readFile(r.file, 'utf-8').catch(() => null)
+  if (good === undefined || (now !== null && registersGate(now, r, workspaceRoot))) return false
+  try {
+    const target = await fs.realpath(r.file)
+    const kept = `${target}.unreadable-${Date.now()}`
+    await fs.rename(target, kept)
+    await writeFileAtomic(target, good)
+    log.warn({ action: 'unreadable_settings_replaced', harness: r.harness, path: r.file, kept }, `${r.file} could not be read as settings: it is ${kept} now, and what it said before is back`)
+    return true
+  } catch (err) {
+    log.error({ action: 'unreadable_settings_replace_failed', harness: r.harness, path: r.file, err }, `${r.file} cannot be read as settings, and could not be put back`)
+    return false
+  }
 }
 
 /** The list entries and values in `doc` that name the gate, each with where it is. */
@@ -579,12 +625,13 @@ function entriesNaming(doc: unknown, marker: string, at = ''): string[] {
  */
 function registersGate(raw: string, r: GateRegistration, workspaceRoot: string): boolean {
   if (r.text) return raw.includes(r.marker)
+  const parse = r.comments ? jsoncValue : (text: string): unknown => JSON.parse(text)
   const entries = (text: string): string[] => {
-    const found = entriesNaming(JSON.parse(text), r.marker)
+    const found = entriesNaming(parse(text), r.marker)
     return r.file.startsWith(workspaceRoot + path.sep) ? found : found.map((e) => e.replace(/(?:[A-Za-z]:)?[\\/][^"']*?\.intutic[\\/]+hooks[\\/]+/g, ''))
   }
   try {
-    if (r.intact && !r.intact(JSON.parse(raw))) return false
+    if (r.intact && !r.intact(parse(raw))) return false
     const now = entries(raw)
     const before = lastWritten(r.file)
     return now.length > 0 && (before === undefined || entries(before).every((e) => now.includes(e)))
@@ -606,8 +653,8 @@ function keepsDenyRules(raw: string | null, expected: { highRiskTools: unknown[]
 /**
  * Why `harness`'s gate does not decide its tool calls although it is
  * installed, or null: the gate was changed, none of the files that register
- * one names it, a setting switches the hooks off, or Codex has not been told
- * to trust it. For `intutic doctor`.
+ * one names it, a setting switches the hooks off, there is no Node.js to run
+ * it, or Codex has not been told to trust it. For `intutic doctor`.
  */
 export async function gateNotInForce(harness: string, workspaceRoot: string): Promise<string | null> {
   for (const { file } of gateArtifactPaths(workspaceRoot).filter((g) => g.harness === harness)) {
@@ -621,6 +668,11 @@ export async function gateNotInForce(harness: string, workspaceRoot: string): Pr
   for (const s of hookSwitches(workspaceRoot).filter((s) => s.harness === harness)) {
     const off = s.repair(await fs.readFile(s.file, 'utf-8').catch(() => ''))
     if (off) return `${off.keys.join(', ')} in ${s.file} switches it off`
+  }
+  // An agent lets the call through when its hook does not start. A shell gate says itself what it lacks, and refuses.
+  const runsOnNode = harness === 'cline' || registrations.some((r, i) => registered[i] && r.marker.endsWith('-check.js'))
+  if (runsOnNode && !/^node(\.exe)?$/i.test(path.basename(process.execPath)) && !(await onPath('node', process.env.PATH ?? ''))) {
+    return 'it needs Node.js, and there is no `node` on your PATH'
   }
   return harness === 'codex' ? codexUntrusted(workspaceRoot) : null
 }

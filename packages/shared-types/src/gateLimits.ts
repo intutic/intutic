@@ -40,6 +40,13 @@ export const ARGUMENTS_SIZE_LIMIT = 1024 * 1024
 export const HOOK_TIMEOUT_SECONDS = 10
 
 /**
+ * The same for the bash gates, whose deadline stays that of a 10 s timeout. A
+ * bash gate starts programs to refuse and to exit, which took 1.2 s on a slow
+ * Windows machine: past the one second a 10 s timeout leaves it.
+ */
+export const SHELL_HOOK_TIMEOUT_SECONDS = 20
+
+/**
  * How far below its harness's hook timeout a gate refuses.
  *
  * The harness starts its clock when it spawns the hook; the gate starts its
@@ -74,6 +81,7 @@ export interface HookGateTimeout {
 }
 
 const CONNECT_MS = HOOK_TIMEOUT_SECONDS * 1000
+const CONNECT_SHELL_MS = SHELL_HOOK_TIMEOUT_SECONDS * 1000
 /** Grok Build's default hook timeout, the shortest any documented harness uses; assumed where a harness documents none. */
 const UNDOCUMENTED_ASSUMED_MS = 5000
 
@@ -93,10 +101,10 @@ export const HOOK_GATE_TIMEOUTS = {
   cline: { timeoutMs: 30_000, setBy: 'harness', source: 'HOOK_EXECUTION_TIMEOUT_MS = 30000 in Cline\'s hook-factory.ts, not configurable; a call whose hook times out runs' },
   grok: { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (seconds) on the hook entry; default 5 s, no stated maximum, a call whose hook times out runs (docs.x.ai/build/features/hooks)' },
   antigravity: { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (seconds) on the PreToolUse handler in ~/.gemini/config/hooks.json; default 30 s (antigravity.google/docs/hooks)' },
-  'gemini-cli': { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (milliseconds) on the BeforeTool hook in ~/.gemini/settings.json; default 60 000 (geminicli.com/docs/hooks/reference)' },
-  goose: { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (seconds) beside `on_failure: "block"` in the plugin\'s hooks.json; default 30 s (goose hooks guide)' },
-  openhands: { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (seconds) in .openhands/hooks.json; default 60 s, a call whose hook times out runs (openhands-sdk hooks/config.py)' },
-  hermes: { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (seconds) beside `fail_closed: true` in ~/.hermes/config.yaml; default 60 s, at most 300 s (hermes-agent shell_hooks.py)' },
+  'gemini-cli': { timeoutMs: CONNECT_SHELL_MS, setBy: 'connect', source: '`timeout` (milliseconds) on the BeforeTool hook in ~/.gemini/settings.json; default 60 000 (geminicli.com/docs/hooks/reference)' },
+  goose: { timeoutMs: CONNECT_SHELL_MS, setBy: 'connect', source: '`timeout` (seconds) beside `on_failure: "block"` in the plugin\'s hooks.json; default 30 s (goose hooks guide)' },
+  openhands: { timeoutMs: CONNECT_SHELL_MS, setBy: 'connect', source: '`timeout` (seconds) in .openhands/hooks.json; default 60 s, a call whose hook times out runs (openhands-sdk hooks/config.py)' },
+  hermes: { timeoutMs: CONNECT_SHELL_MS, setBy: 'connect', source: '`timeout` (seconds) beside `fail_closed: true` in ~/.hermes/config.yaml; default 60 s, at most 300 s (hermes-agent shell_hooks.py)' },
   openclaw: { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeoutMs` on the before_tool_call registration; default 15 s, a timeout blocks the call but cannot interrupt the handler (OpenClaw docs/plugins/hooks/reference.md)' },
   pi: { timeoutMs: null, setBy: 'none', source: 'Pi awaits an extension\'s tool_call handler without a limit (core/extensions/runner.ts)' },
   opencode: { timeoutMs: null, setBy: 'none', source: 'OpenCode awaits a plugin\'s tool.execute.before without a limit (packages/opencode/src/plugin/index.ts)' },

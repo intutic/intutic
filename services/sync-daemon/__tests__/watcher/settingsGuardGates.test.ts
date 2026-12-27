@@ -251,6 +251,7 @@ describe('settings guard: hook files that lost the gate and kept the word', () =
     ['cursor', '.cursor/hooks.json', 'cursor-check.js'],
     ['cursor', '~/.cursor/hooks.json', 'cursor-check.js'],
     ['windsurf', '~/.codeium/windsurf/hooks.json', 'windsurf-check.js'],
+    ['windsurf', '.devin/hooks.v1.json', 'windsurf-check.js'],
     ['openhands', '.openhands/hooks.json', 'openhands-check.sh'],
     ['museCode', '.muse/hooks.json', 'muse-check.js'],
     ['museCode', '~/.config/muse/intutic-managed-hooks.json', 'muse-check.js'],
@@ -269,6 +270,101 @@ describe('settings guard: hook files that lost the gate and kept the word', () =
       expect(await fs.readFile(file, 'utf-8')).toContain(gateFile)
     }, 30_000)
   }
+})
+
+describe('settings guard: what the agent can no longer read', () => {
+  const posix = it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)
+
+  posix('puts back a gate whose rights were taken away', async () => {
+    for (const name of ['claudeCode', 'codex', 'antigravity', 'hermes', 'opencode']) {
+      const g = GATES.find((g) => g.name === name)
+      if (!g) throw new Error(name)
+      const file = await install(g)
+      const { mode } = await fs.stat(file)
+      await fs.chmod(file, 0)
+      expect(await guardFile(file), name).toBe(true)
+      expect((await fs.stat(file)).mode, name).toBe(mode)
+    }
+  }, 30_000)
+
+  // Claude Code loads no hook from a file with a comment or a comma too many in it, let alone from this one.
+  it.each([
+    ['claudeCode', '.claude/settings.json'],
+    ['cursor', '~/.cursor/hooks.json'],
+    ['windsurf', '.windsurf/hooks.json'],
+    ['windsurf', '.devin/hooks.v1.json'],
+    ['codex', '~/.codex/hooks.json'],
+    ['antigravity', '~/.gemini/settings.json'],
+    ['hermes', process.platform === 'win32' ? '~/AppData/Local/hermes/config.yaml' : '~/.hermes/config.yaml'],
+  ])('puts back what %s registered in %s, and keeps the text it cannot read', async (name, rel) => {
+    await install(GATES.find((g) => g.name === name)!)
+    const file = resolveSurface(rel, root, home)
+    const good = await fs.readFile(file, 'utf-8')
+    expect(await guardFile(file)).toBe(false)
+    await fs.writeFile(file, '{ "mine": [ :\n')
+    expect(await guardFile(file)).toBe(true)
+    // Some writers note the time they ran.
+    const timeless = (text: string) => text.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '')
+    expect(timeless(await fs.readFile(file, 'utf-8'))).toBe(timeless(good))
+    const kept = (await fs.readdir(path.dirname(file))).filter((f) => f.startsWith(`${path.basename(file)}.unreadable-`))
+    expect(kept).toHaveLength(1)
+    expect(await fs.readFile(path.join(path.dirname(file), kept[0]!), 'utf-8')).toBe('{ "mine": [ :\n')
+  }, 30_000)
+
+  // The single-file program needs no Node.js itself; the gates it installs do.
+  it('says that a gate decides nothing where there is no Node.js to run it', async () => {
+    for (const name of ['claudeCode', 'hermes', 'antigravity']) await install(GATES.find((g) => g.name === name)!)
+    const { execPath } = process
+    vi.stubEnv('PATH', path.join(root, 'nothing'))
+    try {
+      expect(await guard.gateNotInForce('claude-code', root)).toBeNull()
+      process.execPath = path.join(root, 'intutic')
+      expect(await guard.gateNotInForce('claude-code', root)).toContain('Node.js')
+      expect(await guard.gateNotInForce('hermes', root)).toBeNull()
+      // Gemini CLI's gate is a shell script.
+      expect(await guard.gateNotInForce('antigravity', root)).toBeNull()
+    } finally {
+      process.execPath = execPath
+      vi.unstubAllEnvs()
+    }
+  })
+
+  posix('puts settings back whose rights were taken away', async () => {
+    await install(GATES.find((g) => g.name === 'claudeCode')!)
+    const file = path.join(root, '.claude', 'settings.json')
+    const good = await fs.readFile(file, 'utf-8')
+    expect(await guardFile(file)).toBe(false)
+    await fs.chmod(file, 0)
+    expect(await guardFile(file)).toBe(true)
+    expect(await fs.readFile(file, 'utf-8')).toBe(good)
+  })
+
+  it('goes by what is registered as the watcher starts, before anything has changed', async () => {
+    await install(GATES.find((g) => g.name === 'claudeCode')!)
+    const file = path.join(root, '.claude', 'settings.json')
+    const good = await fs.readFile(file, 'utf-8')
+    guard.rememberRegistrations(root)
+    await fs.writeFile(file, '//')
+    expect(await guardFile(file)).toBe(true)
+    expect(await fs.readFile(file, 'utf-8')).toBe(good)
+  })
+
+  it('leaves a file alone that never registered the gate, and comments Gemini CLI reads past', async () => {
+    await install(GATES.find((g) => g.name === 'claudeCode')!)
+    const mine = path.join(home, '.codeium', 'hooks.json')
+    await fs.mkdir(path.dirname(mine), { recursive: true })
+    await fs.writeFile(mine, '// mine\n{ "hooks": {} }')
+    await guardFile(mine)
+    expect(await fs.readFile(mine, 'utf-8')).toBe('// mine\n{ "hooks": {} }')
+
+    await install(GATES.find((g) => g.name === 'antigravity')!)
+    const gemini = path.join(home, '.gemini', 'settings.json')
+    const commented = `// mine\n${await fs.readFile(gemini, 'utf-8')}`
+    expect(await guardFile(gemini)).toBe(false)
+    await fs.writeFile(gemini, commented)
+    expect(await guardFile(gemini)).toBe(false)
+    expect(await fs.readFile(gemini, 'utf-8')).toBe(commented)
+  })
 })
 
 describe('settings guard: settings that switch hooks off', () => {

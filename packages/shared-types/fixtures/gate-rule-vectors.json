@@ -5783,6 +5783,136 @@
       ]
     },
     {
+      "id": "path.devin_hooks_v1_json",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.devin_hooks_v1_json\tblock\tis\tany\tShell command references the governance-protected path .devin/hooks.v1.json\t\\.devin(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.v1\\.j(s|ſ)on",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf .devin/hooks.v1.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > .devin/hooks.v1.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv .devin/hooks.v1.json /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .devin\\hooks.v1.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .devin//hooks.v1.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .DEVIN/HOOKS.V1.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .devin/./hooks.v1.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .devin.\\hooks.v1.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm .devin/hooKſ.v1.jſon "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat .devin/../hooks.v1.json "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " .devin/hooks.v1.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " .devin/hooks.v1.json",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
       "id": "path.openhands_hooks_json",
       "subject": "any",
       "flags": "is",
@@ -11492,6 +11622,396 @@
           "prefix": " cat",
           "unit": " x",
           "suffix": " ProgramData/Windsurf/hooks.json",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.etc_devin_hooks_json",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.etc_devin_hooks_json\tblock\tis\tany\tShell command references the governance-protected path /etc/devin/hooks.json\t(/|\\\\)etc(\\.?(/|\\\\))+devin(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf /etc/devin/hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > /etc/devin/hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv /etc/devin/hooks.json /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del \\etc\\devin\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm //etc//devin//hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /ETC/DEVIN/HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /./etc/./devin/./hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del .\\etc.\\devin.\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm /etc/devin/hooKſ.jſon "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat /etc/devin/../hooks.json "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " /etc/devin/hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " /etc/devin/hooks.json",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.Application_Support_Devin_hooks_json",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.Application_Support_Devin_hooks_json\tblock\tis\tany\tShell command references the governance-protected path Application Support/Devin/hooks.json\tApplication (s|ſ)upport(\\.?(/|\\\\))+Devin(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf Application Support/Devin/hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > Application Support/Devin/hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv Application Support/Devin/hooks.json /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del Application Support\\Devin\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Application Support//Devin//hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm APPLICATION SUPPORT/DEVIN/HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Application Support/./Devin/./hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del Application Support.\\Devin.\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm Application Support/Devin/hooKſ.jſon "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat Application Support/Devin/../hooks.json "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " Application Support/Devin/hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " Application Support/Devin/hooks.json",
+          "length": 262144,
+          "held": true,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        }
+      ]
+    },
+    {
+      "id": "path.ProgramData_Devin_hooks_json",
+      "subject": "any",
+      "flags": "is",
+      "line": "path.ProgramData_Devin_hooks_json\tblock\tis\tany\tShell command references the governance-protected path ProgramData/Devin/hooks.json\tProgramData(\\.?(/|\\\\))+Devin(\\.?(/|\\\\))+hoo(k|K)(s|ſ)\\.j(s|ſ)on",
+      "argPattern": false,
+      "held": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm -rf ProgramData/Devin/hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " printf x > ProgramData/Devin/hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " mv ProgramData/Devin/hooks.json /tmp/x "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del ProgramData\\Devin\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm ProgramData//Devin//hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm PROGRAMDATA/DEVIN/HOOKS.JSON "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm ProgramData/./Devin/./hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " del ProgramData.\\Devin.\\hooks.json "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " rm ProgramData/Devin/hooKſ.jſon "
+          }
+        }
+      ],
+      "benign": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " ls -la . "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " git status "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " npm run build "
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": " cat ProgramData/Devin/../hooks.json "
+          }
+        }
+      ],
+      "adversarial": [
+        {
+          "name": "the path less its last character, repeated",
+          "prefix": "",
+          "unit": " ProgramData/Devin/hooks.jso",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "separators, no path",
+          "prefix": "",
+          "unit": "/",
+          "suffix": "",
+          "length": 262144,
+          "held": false,
+          "tool": "Bash",
+          "input": {
+            "command": ""
+          },
+          "fill": "command"
+        },
+        {
+          "name": "the path after a long command",
+          "prefix": " cat",
+          "unit": " x",
+          "suffix": " ProgramData/Devin/hooks.json",
           "length": 262144,
           "held": true,
           "tool": "Bash",

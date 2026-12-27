@@ -389,6 +389,18 @@ describe('a file Intutic created', () => {
     expect(earlier(plan)).toEqual([])
   })
 
+  it('is deleted too when an earlier install had left it there, but a rules file someone may have added to comes back', async () => {
+    const hook = join(home, '.copilot', 'hooks', 'intutic-governance.json')
+    const rules = join(ws, '.cursorrules')
+    await put(hook, '{"_comment":"Intutic governance hook"}\n')
+    await put(rules, '# Intutic Governance Rules (auto-generated)\nmine\n')
+    await writeOwnedFile(hook, home, '{"_comment":"Intutic governance hook","version":2}\n')
+    await writeOwnedFile(rules, ws, '# Intutic Governance Rules (auto-generated)\n')
+    await disconnect()
+    expect(existsSync(hook)).toBe(false)
+    expect(await read(rules)).toContain('mine')
+  })
+
   it('still says so when no record was kept (an earlier version wrote it)', async () => {
     await writeAntigravityCliHooks(ws, 'http://localhost:4000')
     await forgetOriginal(antigravityHooksPath(), home)

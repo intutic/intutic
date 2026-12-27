@@ -122,13 +122,23 @@ describe('buildSystemGates', () => {
     const at = (platform: NodeJS.Platform, folder: string) =>
       Object.fromEntries(build(platform, folder).filter((f) => f.shared).map((f) => [f.harness, f]))
     const linux = at('linux', '/etc/intutic')
+    // Windsurf is Devin Desktop now, which reads the older folder only where this one has no such file.
+    const windsurf = build('linux', '/etc/intutic').filter((f) => f.shared && f.harness === 'windsurf')
+    expect(windsurf.map((f) => f.file)).toEqual(['/etc/windsurf/hooks.json', '/etc/devin/hooks.json'])
+    // Each in its own format: an older Windsurf ignores a whole file for one event it doesn't know, and Devin says
+    // which folder a command runs in, and what is typed into an open shell, only in its own.
+    const events = windsurf.map((f) => JSON.parse(f.content).hooks)
+    expect(Object.keys(events[0])).toEqual(['pre_run_command', 'pre_write_code', 'pre_mcp_tool_use'])
+    expect(events[1]).toEqual({ PreToolUse: [{ matcher: '', hooks: [{ type: 'command', command: events[0].pre_run_command[0].command, timeout: expect.any(Number), fail_closed: true }] }] })
+    expect(at('darwin', '/x')['windsurf']!.file).toBe('/Library/Application Support/Devin/hooks.json')
+    expect(at('win32', 'C:\\x')['windsurf']!.file).toMatch(/\\ProgramData\\Devin\\hooks\.json$/)
     expect(Object.fromEntries(Object.entries(linux).map(([h, f]) => [h, f.file]))).toEqual({
       'claude-code': '/etc/claude-code/managed-settings.d/50-intutic.json',
       'codex': '/etc/codex/requirements.toml',
       'antigravity': '/etc/gemini-cli/settings.json',
       'opencode': '/etc/opencode/opencode.json',
       'cursor': '/etc/cursor/hooks.json',
-      'windsurf': '/etc/windsurf/hooks.json',
+      'windsurf': '/etc/devin/hooks.json',
       'github-copilot': '/etc/github-copilot/policy.d/intutic-governance.json',
     })
     expect(at('darwin', '/x')['claude-code']!.file).toBe('/Library/Application Support/ClaudeCode/managed-settings.d/50-intutic.json')
@@ -158,6 +168,14 @@ describe('buildSystemGates', () => {
     // Nor does a shell start its gate, which such a setting could have do nothing.
     expect(JSON.parse(linux['claude-code']!.content).hooks.PreToolUse[0].hooks[0]).toMatchObject({ command: '/etc/intutic/gates/claude-code-check.js', args: [] })
     expect(JSON.parse(linux['antigravity']!.content).hooks.BeforeTool[0].hooks[0].env).toMatchObject({ BASH_ENV: '', SHELLOPTS: '', LD_PRELOAD: '' })
+    // Copilot CLI skips a file in its policy folder with a key it doesn't know, and there reads `bash` and `powershell`, not `command`.
+    const copilot = JSON.parse(linux['github-copilot']!.content)
+    expect(Object.keys(copilot)).toEqual(['version', 'hooks'])
+    expect(copilot.hooks.PreToolUse).toEqual([{
+      type: 'command', bash: run('/etc/intutic/gates/github-copilot-check.js'), timeoutSec: 10,
+      env: expect.objectContaining({ BASH_ENV: '', SHELLOPTS: '', LD_PRELOAD: '' }),
+    }])
+    expect(JSON.parse(windows['github-copilot']!.content).hooks.PreToolUse[0].powershell).toMatch(/^C:\/Windows\/System32\/cmd\.exe \/d \/c /)
     expect(parseToml(at('win32', 'C:\\Program Data\\I')['codex']!.content)).toMatchObject({
       features: { hooks: true }, hooks: { windows_managed_dir: 'C:\\Program Data\\I\\gates' },
     })

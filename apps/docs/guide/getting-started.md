@@ -86,6 +86,8 @@ For environments without Node.js, download single-file precompiled binaries dire
 * 🐧 Linux (arm64): `intutic-proxy-linux-arm64` (proxy only)
 * 🍎 macOS (Apple Silicon): `cli-macos-arm64` / `intutic-proxy-darwin-arm64`
 * 💻 macOS (Intel): `cli-macos-x64` / `intutic-proxy-darwin-x64`
+
+These programs run without Node.js, but most [gates they install](/reference/cli#intutic-gates-install) need it: an agent starts them with `node`.
 :::
 
 <!-- ENTERPRISE_ONLY_START -->

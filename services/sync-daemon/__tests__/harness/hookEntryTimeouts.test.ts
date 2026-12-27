@@ -23,6 +23,7 @@ import {
   GATE_DEADLINE_MARGIN_MS,
   HOOK_GATE_TIMEOUTS,
   HOOK_TIMEOUT_SECONDS,
+  SHELL_HOOK_TIMEOUT_SECONDS,
   gateDeadlineMs,
   type HookGateHarness,
 } from '@intutic/shared-types'
@@ -152,7 +153,7 @@ describe('hook entries', () => {
 
   it('Gemini CLI sets an explicit timeout, in its milliseconds', () => {
     const entries = json('.gemini/settings.json').hooks.BeforeTool
-    for (const e of entries) for (const h of e.hooks) expect(h.timeout).toBe(HOOK_TIMEOUT_SECONDS * 1000)
+    for (const e of entries) for (const h of e.hooks) expect(h.timeout).toBe(SHELL_HOOK_TIMEOUT_SECONDS * 1000)
   })
 
   it('Grok Build sets an explicit timeout above its 5 s default', () => {
@@ -181,7 +182,7 @@ describe('hook entries', () => {
         for (const a of rule.hooks) {
           expect(a.type).toBe('command')
           expect(typeof a.command).toBe('string')
-          expect(a.timeout).toBe(HOOK_TIMEOUT_SECONDS)
+          expect(a.timeout).toBe(SHELL_HOOK_TIMEOUT_SECONDS)
         }
       }
     }
@@ -198,7 +199,7 @@ describe('hook entries', () => {
     expect(entries).toHaveLength(1)
     expect(entries[0]!.command).toMatch(/hermes-check\.sh['"]?$/)
     expect(entries[0]!.fail_closed).toBe(true)
-    expect(entries[0]!.timeout).toBe(HOOK_TIMEOUT_SECONDS)
+    expect(entries[0]!.timeout).toBe(SHELL_HOOK_TIMEOUT_SECONDS)
     expect(config.hooks).not.toHaveProperty('preToolUse')
   })
 
@@ -212,7 +213,7 @@ describe('hook entries', () => {
         expect(typeof m.matcher).toBe('string')
         for (const h of m.hooks) {
           expect(h.type).toBe('command')
-          expect(h.timeout).toBe(HOOK_TIMEOUT_SECONDS)
+          expect(h.timeout).toBe(SHELL_HOOK_TIMEOUT_SECONDS)
           expect(h.name).toBe('Intutic governance hook')
         }
       }

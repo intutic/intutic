@@ -36,11 +36,14 @@ export function cmdGate(script: string, args = ''): string {
   return `"${gitBash()}" "${script}"${args || ' || exit 2'}`
 }
 
+/** Any failure of the gate as a refusal: Gemini CLI runs a call whose hook ends with a code other than 0 and 2, as a bash that crashes does. */
+export const POWERSHELL_REFUSE = '; if ($LASTEXITCODE) { $LASTEXITCODE = 2 }'
+
 /**
  * The gate as a command for PowerShell. `$LASTEXITCODE` keeps the 2 when the
  * gate cannot start, and Gemini CLI, which reads it, refuses the call.
  */
 export function powershellGate(script: string, args = ''): string {
   const quote = (s: string): string => `'${s.replace(/'/g, "''")}'`
-  return `${args === '' ? '$LASTEXITCODE = 2; ' : ''}& ${quote(gitBash())} -c ${quote(execGate(script, args))}`
+  return `${args === '' ? '$LASTEXITCODE = 2; ' : ''}& ${quote(gitBash())} -c ${quote(execGate(script, args))}${args === '' ? POWERSHELL_REFUSE : ''}`
 }

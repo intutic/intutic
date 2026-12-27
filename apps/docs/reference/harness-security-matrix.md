@@ -117,7 +117,7 @@ OPAQUE workspace gets neither, as it gets no rule id.
 | `SERVER_NOT_ALLOWED` | The MCP server is not on the workspace's `mcpAllowedServers` list |
 | `POLICY_SNAPSHOT_UNVERIFIED` | The policy snapshot on this machine failed its integrity check, so it admits no MCP server; the sync daemon restores the last verified snapshot |
 | `COMMAND_TOO_LARGE` | The command is over 256 KiB, or the tool arguments over 1 MiB, the most a gate evaluates; split the work into smaller calls |
-| `GATE_DEADLINE` | The gate did not finish deciding within its deadline, a second under its harness's hook timeout and at most 9 seconds, and refuses rather than let the hook timeout allow the call |
+| `GATE_DEADLINE` | The gate did not finish deciding within its deadline, at least a second under its harness's hook timeout and at most 9 seconds, and refuses rather than let the hook timeout allow the call |
 | `UNREADABLE_CALL` | The hook received no tool call it could read, and refuses rather than allow a call it cannot evaluate |
 | `GATE_CRASHED` | The gate failed while deciding, and refuses rather than allow an unevaluated call; also a chaos run's `INTUTIC_CHAOS_PLAN` that is set but unreadable |
 | `DECIDE_REFUSED` | The rule asked its questions of the self-hosted decide engine and the answers made its `when` true |
@@ -282,11 +282,13 @@ fails, as if the hook had allowed it. So a gate that is slow on a crafted call
 is no gate, and every gate bounds itself:
 
 - **A deadline.** A hook gate still deciding at its deadline refuses the call
-  with `GATE_DEADLINE` in its reason. Each gate's deadline is one second under
-  the hook timeout its harness applies, and at most 9 seconds, the table below.
-  The second covers starting the interpreter and getting the refusal read: on a
+  with `GATE_DEADLINE` in its reason. Each gate's deadline is at least one second
+  under the hook timeout its harness applies, and at most 9 seconds, the table below.
+  The rest covers starting the interpreter and getting the refusal read: on a
   14-core machine running every package's test suite beside 100 busy threads,
-  a refusal reached the harness at most 260 ms after the deadline. The bash gates run a detached watchdog that
+  a refusal reached the harness at most 260 ms after the deadline. On a slow
+  Windows machine a bash gate's took up to 1.3 seconds, so the harnesses that run
+  one wait 20 seconds. The bash gates run a detached watchdog that
   stops the gate's `grep` or `python3` and signals it; the JavaScript gates
   run their rules under a `vm` timeout that interrupts even a regular
   expression mid-match. The in-process gates (the OpenCode plugin, the Pi
@@ -309,7 +311,8 @@ same loaded machine, a call at the size limits took the bash gates (which start
 1.2 seconds; the 4-second deadlines are all JavaScript gates'.
 
 Where a harness has a setting to refuse on a failed or timed-out hook, connect
-sets it; where it has a key for the hook's timeout, connect sets 10 seconds.
+sets it; where it has a key for the hook's timeout, connect sets 10 seconds, or
+20 where the gate is a bash script.
 
 | Harness | Default timeout | On timeout | What connect sets | Gate deadline |
 |---|---|---|---|---|
@@ -317,13 +320,13 @@ sets it; where it has a key for the hook's timeout, connect sets 10 seconds.
 | Cursor | not documented | refuses (`failClosed`) | `timeout: 10`, `failClosed: true` | 9 s |
 | Windsurf | not documented | not documented; any exit but 2 runs the call | nothing to set | 4 s |
 | Codex CLI | 600 s | runs the call | `timeout: 10` | 9 s |
-| Gemini CLI | 60 s (`timeout` in ms) | runs the call | `timeout: 10000` | 9 s |
+| Gemini CLI | 60 s (`timeout` in ms) | runs the call | `timeout: 20000` | 9 s |
 | Antigravity | 30 s | not documented | `timeout: 10` | 9 s |
 | Cline | 30 s, fixed | runs the call | nothing to set | 9 s |
 | GitHub Copilot (VS Code agent hooks, CLI, cloud agent) | 30 s | runs the call, admin policy hooks included | `timeout: 10` (the CLI's alias for `timeoutSec`) | 9 s |
-| Goose | 30 s | runs the call; refuses with `on_failure: "block"` | `on_failure: "block"`, `timeout: 10` | 9 s |
-| OpenHands | 60 s | runs the call | `timeout: 10` | 9 s |
-| Hermes (shell hooks) | 60 s | runs the call; refuses with `fail_closed: true` | `fail_closed: true`, `timeout: 10` | 9 s |
+| Goose | 30 s | runs the call; refuses with `on_failure: "block"` | `on_failure: "block"`, `timeout: 20` | 9 s |
+| OpenHands | 60 s | runs the call | `timeout: 20` | 9 s |
+| Hermes (shell hooks) | 60 s | runs the call; refuses with `fail_closed: true` | `fail_closed: true`, `timeout: 20` | 9 s |
 | Grok Build | 5 s | runs the call | `timeout: 10` | 9 s |
 | Muse Code | not documented | not documented | nothing to set | 4 s |
 | OpenClaw (plugin hook) | 15 s | refuses (the hook runner fails closed) | `timeoutMs: 10000` on the hook registration | 9 s |
@@ -349,7 +352,7 @@ reported. Where a row says MCP servers are wrapped, see [How a server gets here 
 |---|---|
 | Claude Code (`claude-code`) | `.claude/rules/intutic-governance.md` (not `CLAUDE.md`); `permissions.deny` and PreToolUse hooks merged into `.claude/settings.json` and `~/.claude/settings.json`; gate `.intutic/hooks/claude-code-check.js`; MCP servers in `~/.claude.json` wrapped. |
 | Cursor (`cursor`) | `.cursor/rules/intutic-governance.mdc` (`alwaysApply: true`); hooks merged into `.cursor/hooks.json` and `~/.cursor/hooks.json`; gate `.intutic/hooks/cursor-check.js`; MCP servers in `.cursor/mcp.json` and Cursor's global settings wrapped. |
-| Windsurf (`windsurf`) | `.windsurf/rules/intutic-governance.md` (`trigger: always_on`); hooks merged into `~/.codeium/windsurf/hooks.json`, `~/.codeium/hooks.json` and `.windsurf/hooks.json`; `http.proxy`/`codeium.proxy` merged into Windsurf's user `settings.json`, pointing at the proxy's port (the port of `INTUTIC_PROXY_URL`, 4000 by default), which serves TLS interception on the same listener; the proxy's CA added to the trusted roots on macOS and Windows, and on Linux when connect runs as root (otherwise it prints the `sudo` commands); the IDE proxy of JetBrains IDEs where the Windsurf plugin is set up. See the [Windsurf page](/integrations/windsurf#proxy-and-certificate). |
+| Windsurf (`windsurf`) | `.windsurf/rules/intutic-governance.md` (`trigger: always_on`); hooks merged into `~/.codeium/windsurf/hooks.json`, `~/.codeium/hooks.json`, `.windsurf/hooks.json` and `.devin/hooks.v1.json`; `http.proxy`/`codeium.proxy` merged into Windsurf's user `settings.json`, pointing at the proxy's port (the port of `INTUTIC_PROXY_URL`, 4000 by default), which serves TLS interception on the same listener; the proxy's CA added to the trusted roots on macOS and Windows, and on Linux when connect runs as root (otherwise it prints the `sudo` commands); the IDE proxy of JetBrains IDEs where the Windsurf plugin is set up. See the [Windsurf page](/integrations/windsurf#proxy-and-certificate). |
 | Cline (`cline`) | `.clinerules/intutic-governance.md`; the file hook `.clinerules/hooks/PreToolUse`, and `PreToolUse.ps1` on Windows. Route the LLM through the proxy in Cline's own settings. |
 | Roo Code (`roo-code`) | A marked section of the workspace's `AGENTS.md`, shared with the other `AGENTS.md` readers (not `.roorules`). No hook system; route the LLM in Roo Code's own settings. |
 | Aider (`aider`) | Merged into `.aider.conf.yml`: `openai-api-base`, an `ANTHROPIC_BASE_URL` `set-env` entry and a `read` entry for `.intutic/aider-sops.md` by absolute path; `test-cmd`, `lint-cmd`, `auto-test` and `auto-lint` removed (Aider runs them unprompted). |

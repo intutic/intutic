@@ -166,7 +166,9 @@ function forgetMissing(plan: DisconnectPlan, file: string, record: OriginalRecor
  *
  * With a record: an unedited file gets its original back, or is deleted
  * along with the directories Intutic made for it; an edited one stays, with
- * a note. Without one (an earlier version wrote it): a file `isOurs` does not
+ * a note. An original that Intutic itself had written, at an earlier install,
+ * is deleted too, unless git has it or `mayHoldEdits` says someone may have
+ * added to it. Without one (an earlier version wrote it): a file `isOurs` does not
  * recognise is not Intutic's and is left alone; one it does is deleted when
  * untracked, or put back to the committed version when git has one that is
  * not Intutic's.
@@ -176,7 +178,7 @@ export async function reverseOwnedFile(
   file: string,
   workspaceRoot: string,
   isOurs: (text: string) => boolean,
-  options: { beforeApply?: () => Promise<void> } = {},
+  options: { beforeApply?: () => Promise<void>; mayHoldEdits?: boolean } = {},
 ): Promise<void> {
   if (!plan.claim(file)) return
   const current = await readText(file)
@@ -195,8 +197,8 @@ export async function reverseOwnedFile(
       plan.quiet(file, forget)
       return
     }
-    if (record.existed && record.content) {
-      const original = record.content
+    const original = record.existed ? record.content : null
+    if (original && (options.mayHoldEdits || !isOurs(original.toString('utf-8')) || committedVersion(file) !== null)) {
       plan.change(file, 'restore the original', async () => {
         await before()
         await writeAtomic(file, original, record.mode)

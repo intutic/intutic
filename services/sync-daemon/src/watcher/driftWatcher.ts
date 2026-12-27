@@ -22,7 +22,7 @@ import { HARNESS_FILES } from '../configWriter.js'
 import type { HarnessType } from '@intutic/shared-types'
 import { createLogger } from '@intutic/logger'
 import { rememberCodexTrust } from './codexTrust.js'
-import { buildProtectedPaths, isDshProfilesRoot } from './settingsGuard.js'
+import { buildProtectedPaths, isDshProfilesRoot, rememberRegistrations } from './settingsGuard.js'
 
 const log = createLogger('sync-drift-watcher')
 
@@ -144,6 +144,7 @@ export function startWatcher(
   // dsh's profiles are a directory whose files only the machine knows, so
   // chokidar watches it; every other guarded path is one file, and polled.
   rememberCodexTrust(workspaceRoot)
+  rememberRegistrations(workspaceRoot)
   const guarded = [...new Set(buildProtectedPaths(workspaceRoot))]
   const polled = guarded.filter((p) => !isDshProfilesRoot(p))
   filePaths.push(...guarded.filter(isDshProfilesRoot))

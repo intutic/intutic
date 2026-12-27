@@ -124,8 +124,8 @@ function restrict(file: string): void {
 /** Replaces `file`, never leaving a moment without one: an agent may be running. */
 function put(file: string, content: string | { copyOf: string }, mode = 0o644): void {
   const tmp = `${file}.${process.pid}.tmp`
-  if (typeof content === 'string') fs.writeFileSync(tmp, content)
-  else fs.copyFileSync(content.copyOf, tmp)
+  // Not copyFileSync: for root, macOS gives the copy its original's owner, and Homebrew's Node.js is the user's.
+  fs.writeFileSync(tmp, typeof content === 'string' ? content : fs.readFileSync(content.copyOf))
   fs.chmodSync(tmp, mode)
   if (process.platform !== 'win32') return fs.renameSync(tmp, file)
   restrict(tmp)
@@ -325,6 +325,8 @@ export async function applySystemGates(job: SystemJob, { place = HERE, watch }: 
         lines[file] = f.content
         continue
       }
+      // Windsurf reads one of two files: ours would hide somebody else's in the older folder.
+      if (f.shared && notOurs.some((n) => n.harness === f.harness)) continue
       // Another path in the variable: that file is somebody's too.
       const named = f.variable ? machineVariable(f.variable) : null
       if ((named !== null && named !== file) || (f.shared && there !== null && there !== f.content && before?.files[file] !== sha256(there))) {

@@ -111,6 +111,15 @@ function parseJsonc(text: string): JsoncNode {
   return root
 }
 
+/** The value of a JSONC text. Throws on anything else. */
+export function jsoncValue(text: string): unknown {
+  const value = (node: JsoncNode): unknown =>
+    node.kind === 'object' ? Object.fromEntries(node.members.map((m) => [m.key, value(m.value)]))
+    : node.kind === 'array' ? node.items.map(value)
+    : JSON.parse(node.source)
+  return value(parseJsonc(text))
+}
+
 /** The files the Copilot gate is registered in, workspace and user level. */
 export function copilotHookFiles(workspaceRoot: string): string[] {
   return [

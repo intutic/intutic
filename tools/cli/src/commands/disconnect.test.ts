@@ -213,6 +213,7 @@ const CASES: Case[] = [
     harness: 'windsurf',
     seed: async () => {
       await put(join(ws, '.windsurfrules'), 'Explain before editing.\n')
+      await put(join(ws, '.devin', 'hooks.v1.json'), { PreToolUse: [{ matcher: 'exec', hooks: [{ type: 'command', command: './audit.sh' }] }] })
       await put(appSupport('Windsurf', 'User', 'settings.json'), { 'editor.fontSize': 13, 'http.proxy': 'http://corp-proxy:3128' })
       await put(join(home, '.codeium', 'windsurf', 'mcp_config.json'), { mcpServers: { fs: { command: 'npx', args: ['fs-mcp'] } } })
       await put(
