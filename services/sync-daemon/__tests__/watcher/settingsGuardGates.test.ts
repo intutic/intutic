@@ -425,9 +425,16 @@ describe('settings guard: settings that switch hooks off', () => {
       const { command, timeout, onFailure } = groups[at]!.hooks[0]!
       // The same hashes as Codex 0.180's `hooks/list` gives, with `onFailure` and without.
       const hash = (hook: object) => `sha256:${crypto.createHash('sha256').update(JSON.stringify({
-        event_name: 'pre_tool_use', hooks: [{ async: false, command, ...hook, timeout, type: 'command' }], matcher: groups[at]!.matcher,
+        event_name: 'pre_tool_use', hooks: [{ async: false, ...hook, type: 'command' }], matcher: groups[at]!.matcher,
       })).digest('hex')}`
-      return { key: `${await fs.realpath(file)}:pre_tool_use:${at}:0`, hash: hash({ onFailure }), before: hash({}) }
+      return {
+        key: `${await fs.realpath(file)}:pre_tool_use:${at}:0`,
+        hash: hash({ command, onFailure, timeout }),
+        // As a Codex that doesn't know `onFailure` hashes the same hook.
+        older: hash({ command, timeout }),
+        // What 3.3.4 wrote.
+        before: hash({ command: /node "[^"]*"/.exec(command)![0], timeout: 10 }),
+      }
     }
     const trusted = async () => {
       const { key, hash } = await record()
@@ -450,6 +457,17 @@ describe('settings guard: settings that switch hooks off', () => {
       const { key, hash } = await record(path.join(root, '.codex', 'hooks.json'))
       await fs.writeFile(config(), `[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = "${hash}"\n`)
       expect(await inForce()).toBeNull()
+    })
+
+    it('knows a hook trusted with a Codex from before 0.173.0, and that a later one skips it', async () => {
+      const { key, older } = await record()
+      const text = `[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = "${older}"\n`
+      await fs.writeFile(config(), text)
+      expect(await inForce()).toContain('from before 0.173.0')
+      expect(await guardFile(config())).toBe(false)
+      await fs.writeFile(config(), text.replace(/sha256:\w+/, 'sha256:0'))
+      expect(await guardFile(config())).toBe(true)
+      expect(await fs.readFile(config(), 'utf-8')).toBe(text)
     })
 
     // Codex hashes `onFailure` too: adding it to a trusted hook would have Codex skip the gate.

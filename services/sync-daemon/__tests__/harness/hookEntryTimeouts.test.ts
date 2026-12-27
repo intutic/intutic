@@ -15,7 +15,7 @@
  * registrations used to be shapes those harnesses skip.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -142,19 +142,24 @@ describe('gate deadlines', () => {
 })
 
 describe('hook entries', () => {
-  it('Claude Code and Codex set an explicit timeout', () => {
-    const entries = [...json('.claude/settings.json').hooks.PreToolUse, ...json('.codex/hooks.json').hooks.PreToolUse]
-    expect(entries.length).toBeGreaterThanOrEqual(2)
-    for (const e of entries) for (const h of e.hooks) expect(h.timeout, JSON.stringify(h)).toBe(HOOK_TIMEOUT_SECONDS)
-  })
-
-  it('Copilot / VS Code and Antigravity, which run a call whose hook timed out, wait a minute', () => {
+  it('Claude Code, Codex, Copilot / VS Code and Antigravity wait for a paused gate: they, or older versions of them, run a call whose hook timed out', () => {
     const entries = [
+      ...json('.claude/settings.json').hooks.PreToolUse,
+      ...json('.codex/hooks.json').hooks.PreToolUse,
       ...json('.github/hooks/intutic-governance.json').hooks.PreToolUse,
       ...json('.gemini/config/hooks.json')['intutic-governance'].PreToolUse,
     ]
-    expect(entries.length).toBeGreaterThanOrEqual(2)
+    expect(entries.length).toBeGreaterThanOrEqual(4)
     for (const e of entries) for (const h of e.hooks) expect(h.timeout, JSON.stringify(h)).toBe(OPEN_HOOK_TIMEOUT_SECONDS)
+    // Node's timers and Python's poll take 32 bits of milliseconds, and fire at once for more.
+    expect(OPEN_HOOK_TIMEOUT_SECONDS * 1000).toBeLessThan(2 ** 31)
+  })
+
+  it('what only records gives up in seconds', () => {
+    const claude = json('.claude/settings.json').hooks
+    for (const h of commandHooks([...claude.PostToolUse, ...claude.PostToolUseFailure])) expect(h.timeout).toBe(HOOK_TIMEOUT_SECONDS)
+    for (const h of commandHooks(json('.gemini/settings.json').hooks.AfterTool)) expect(h.timeout).toBe(SHELL_HOOK_TIMEOUT_SECONDS * 1000)
+    for (const h of commandHooks(json('.openhands/hooks.json').hooks.Stop)) expect(h.timeout).toBe(SHELL_HOOK_TIMEOUT_SECONDS)
   })
 
   it('Claude Code and Codex refuse a call whose gate gives no answer; what only records never does', () => {
@@ -164,7 +169,25 @@ describe('hook entries', () => {
   })
 
   it('Devin fails closed, with an explicit timeout', () => {
-    for (const h of commandHooks(json('.devin/hooks.v1.json').PreToolUse)) expect(h).toMatchObject({ timeout: HOOK_TIMEOUT_SECONDS, fail_closed: true })
+    for (const h of commandHooks(json('.devin/hooks.v1.json').PreToolUse)) expect(h).toMatchObject({ timeout: OPEN_HOOK_TIMEOUT_SECONDS, fail_closed: true })
+  })
+
+  it.each([
+    ['claudeCode', '.claude/settings.json', 'hooks', (script: string) => `node ${JSON.stringify(script)}`],
+    ['codex', '.codex/hooks.json', 'hooks', (script: string) => `node "${script}"`],
+    ['windsurf', '.devin/hooks.v1.json', '', (script: string) => `node "${script}"`],
+    ['antigravity', '.gemini/settings.json', 'hooks', (script: string) => `bash ${JSON.stringify(script)}`],
+  ])('%s: what 3.3.4 wrote is replaced, not kept beside the new entry', async (name, file, key, before) => {
+    const gate = GATES.find((g) => g.name === name)!
+    const now = json(file)
+    delete now.description // the time it was written
+    const old = structuredClone(now)
+    const [entry] = commandHooks((key ? old[key] : old)[name === 'antigravity' ? 'BeforeTool' : 'PreToolUse'])
+    entry!.command = before(join(root, gate.artifact))
+    delete entry!.onFailure
+    writeFileSync(join(root, file), JSON.stringify(old))
+    await gate.invoke(await import(gate.module), root)
+    expect(json(file)).toMatchObject(now)
   })
 
   it('Gemini CLI sets an explicit timeout, in its milliseconds', () => {
@@ -230,11 +253,11 @@ describe('hook entries', () => {
         expect(typeof m.matcher).toBe('string')
         for (const h of m.hooks) {
           expect(h.type).toBe('command')
-          expect(h.timeout).toBe(OPEN_HOOK_TIMEOUT_SECONDS)
+          expect(h.timeout).toBe(event === 'PreToolUse' ? OPEN_HOOK_TIMEOUT_SECONDS : SHELL_HOOK_TIMEOUT_SECONDS)
           expect(h.name).toBe('Intutic governance hook')
         }
       }
     }
-    expect(file.hooks.PreToolUse[0].hooks[0].command).toMatch(/openhands-check\.sh['"] \|\| exit 2$/)
+    expect(file.hooks.PreToolUse[0].hooks[0].command).toMatch(/^echo '?\{"decision":"deny".*openhands-check\.sh['"].*exit 2/)
   })
 })

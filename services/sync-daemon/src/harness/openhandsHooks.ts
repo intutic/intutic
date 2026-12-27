@@ -20,10 +20,10 @@ import { keepOriginal, noteWritten, writeGateFile } from '../disconnect/original
 import { newIso } from '@intutic/id'
 import { emitShellGate, SHELL_EXTRACT, emitShellFailClosed, shellQuote } from './gateBody.js'
 import { parse as parseToml } from 'smol-toml'
-import { anthropicBaseUrl, openaiBaseUrl, OPEN_HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
+import { anthropicBaseUrl, openaiBaseUrl, OPEN_HOOK_TIMEOUT_SECONDS, SHELL_HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
 import { hookHostFallback } from '../lib/hookHost.js'
-import { cmdGate, OR_REFUSE } from '../lib/gateBash.js'
+import { cmdGate, openHandsGate } from '../lib/gateBash.js'
 
 const log = createLogger('sync-openhands-hooks')
 
@@ -40,12 +40,12 @@ const log = createLogger('sync-openhands-hooks')
  * \`sh\` elsewhere.
  */
 export function openHandsHooksConfig(hookScriptPath: string): Record<string, unknown> {
-  const gate = (args = '') => (process.platform === 'win32' ? cmdGate(hookScriptPath, args) : `${shellQuote(hookScriptPath)}${args || OR_REFUSE}`)
-  const hook = (command: string) => ({ type: 'command', name: 'Intutic governance hook', command, timeout: OPEN_HOOK_TIMEOUT_SECONDS })
+  const stop = process.platform === 'win32' ? cmdGate(hookScriptPath, ' --event stop') : `${shellQuote(hookScriptPath)} --event stop`
+  const hook = (command: string, timeout: number) => ({ type: 'command', name: 'Intutic governance hook', command, timeout })
   return {
     hooks: {
-      PreToolUse: [{ matcher: '*', hooks: [hook(gate())] }],
-      Stop: [{ matcher: '*', hooks: [hook(gate(' --event stop'))] }],
+      PreToolUse: [{ matcher: '*', hooks: [hook(openHandsGate(hookScriptPath), OPEN_HOOK_TIMEOUT_SECONDS)] }],
+      Stop: [{ matcher: '*', hooks: [hook(stop, SHELL_HOOK_TIMEOUT_SECONDS)] }],
     },
   }
 }

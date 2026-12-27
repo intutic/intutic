@@ -135,8 +135,9 @@ it or turns the hook off.
 ### Trusted before 3.3.5 {#trusted-before-3-3-5}
 
 Since Intutic 3.3.5 the hook has Codex refuse a call when the gate gives no answer, for example because another
-program ended it. Codex 0.173.0 or later is needed for that. A hook you trusted before keeps its old form, so that it
-goes on working without a new question from Codex, and `intutic doctor` says so. To change to the new form:
+program ended it. Codex 0.173.0 or later also refuses it when the whole hook was ended. A hook you trusted before keeps
+its old form, so that it goes on working without a new question from Codex, and `intutic doctor` says so. On Windows the
+old form needs Codex 0.174.0 or later; the new form works in earlier versions too. To change to the new form:
 
 1. Stop `intutic start`, `intutic gates watch`<!-- ENTERPRISE_ONLY_START --> and `intutic connect`<!-- ENTERPRISE_ONLY_END -->, which would put the old answer back.
 2. In `~/.codex/config.toml`, delete the `[hooks.state."…"]` table whose name has the path of the `hooks.json` with the Intutic hook.

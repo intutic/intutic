@@ -47,7 +47,7 @@ export function decidingGate(script: string): string {
 }
 
 /**
- * After a gate's command, for `sh`, `bash` and `cmd`: no answer refuses the
+ * After a gate's command, for `sh` and `bash`: no answer refuses the
  * call. The harnesses it is for run a call whose hook was ended, crashed or
  * could not start, and only the shell around the gate is left to say no then.
  */
@@ -56,37 +56,72 @@ export const OR_REFUSE = ' || exit 2'
 /** Said for a gate that gave no answer. No character `sh`, `cmd` or PowerShell reads in quotes. */
 export const NO_ANSWER = '[Intutic Governance] The gate gave no answer: it was ended or could not start.'
 
-/** {@link OR_REFUSE} for Gemini CLI, which runs the call for a 2 that came with no text. */
-export const OR_REFUSE_SAYING = ` || { [ $? -eq 2 ] || echo '${NO_ANSWER}' >&2; exit 2; }`
+/**
+ * What a hook says before its gate starts. Gemini CLI and OpenHands refuse the
+ * call for it even when the whole hook is then ended, so each line below takes
+ * it back only once the gate has answered.
+ */
+export const NO_FIRST = JSON.stringify({ decision: 'deny', reason: NO_ANSWER })
 
-/** The gate as a command for Windows' `cmd`. Without `args` it decides a call, so it exits 2 when the gate gives no answer. */
-export function cmdGate(script: string, args = ''): string {
-  return `"${gitBash()}" "${script}"${args || OR_REFUSE}`
+/** {@link OR_REFUSE} for Codex: before 0.173.0 it runs the call for a 2 that came with no text. */
+export const OR_REFUSE_SAYING = ` || { [ $? -eq 2 ] || echo "${NO_ANSWER}" >&2; exit 2; }`
+
+/**
+ * `command` with {@link OR_REFUSE}, or on Windows with what each shell there reads: Git's bash for Claude Code and
+ * Devin, PowerShell where Git is missing, and PowerShell 5 for Copilot, which runs Claude Code's line too.
+ * PowerShell 5 knows no `||`, and both end with 1 for a gate that ended with 2. In bash `${intutic-1}` is 1 and
+ * `$?` a number, in PowerShell they are nothing and true or false: either way the line ends with 0 or 2.
+ */
+export const orRefuse = (command: string, windows = process.platform === 'win32'): string =>
+  command + (windows ? ' ; exit $((2*!!(${intutic-1}-!$?)))' : OR_REFUSE)
+
+/**
+ * A gate for Gemini CLI, as a command for bash. It reads stdout, and stderr
+ * only where that is empty: {@link NO_FIRST} goes to stderr, and what the gate
+ * says, or `{}` for an allowed call, to stdout. No `${…}`: Gemini CLI puts
+ * variables into its settings itself.
+ */
+export function geminiGate(command: string): string {
+  return `echo '${NO_FIRST}' >&2; if intutic=$(${command} 2>&1); then [ "$intutic" ] || intutic='{}'; printf '%s\\n' "$intutic"; else [ $? -eq 2 ] && printf '%s\\n' "$intutic"; exit 2; fi`
+}
+
+/** A gate for OpenHands, as a command for `sh` or `cmd`. It reads stdout, and the exit code where that is not JSON. */
+export function openHandsGate(script: string, windows = process.platform === 'win32'): string {
+  return windows
+    ? `echo ${NO_FIRST}& "${gitBash()}" "${script}" && (echo .& exit 0) || (if errorlevel 2 if not errorlevel 3 echo .) & exit 2`
+    : `echo '${NO_FIRST}'; ${shellQuote(script)}; case $? in 0) echo .;; 2) echo .; exit 2;; *) exit 2;; esac`
+}
+
+/** The gate as a command for Windows' `cmd` that decides no call. */
+export function cmdGate(script: string, args: string): string {
+  return `"${gitBash()}" "${script}"${args}`
 }
 
 /**
  * {@link OR_REFUSE} for a command that Windows' `powershell -Command` runs. That ends with 1 for a
- * program that ended with 2, and only 2 refuses the call, so the line ends itself. Devin runs
- * Windsurf's in a script block, where a variable that is not global would stay at 2.
+ * program that ended with 2, and only 2 refuses the call, so the line ends itself. It says why, as
+ * {@link OR_REFUSE_SAYING} does. Devin runs Windsurf's in a script block, where a variable that is
+ * not global would stay at 2.
  */
 export function powershellRefusing(command: string): string {
-  return `$global:LASTEXITCODE = 2; ${command}; if ($LASTEXITCODE) { exit 2 }; exit 0`
+  return `$global:LASTEXITCODE = 2; ${command}; if ($LASTEXITCODE -notin 0, 2) { [Console]::Error.WriteLine('${NO_ANSWER}') }; if ($LASTEXITCODE) { exit 2 }; exit 0`
 }
 
 /** Whether `line` starts `command`: as it is, which it was up to 3.3.4, or refusing without an answer. */
 export const startsGate = (line: unknown, command: string): boolean =>
-  line === command || line === command + OR_REFUSE || line === powershellRefusing(command)
-
-/** {@link OR_REFUSE_SAYING} for PowerShell, whose `$LASTEXITCODE` Gemini CLI ends with. */
-export const POWERSHELL_REFUSE = `; if ($LASTEXITCODE -notin 0, 2) { '${NO_ANSWER}'; $LASTEXITCODE = 2 }`
+  [command, orRefuse(command), powershellRefusing(command)].includes(line as string)
 
 /**
- * The gate as a command for PowerShell. `$LASTEXITCODE` keeps the 2 when the
- * gate cannot start, and Gemini CLI, which reads it, refuses the call.
+ * {@link geminiGate} for PowerShell, whose `$LASTEXITCODE` Gemini CLI ends with. It keeps the 2 when
+ * the gate cannot start. `command` sends what it says to stdout by itself: PowerShell 5 rewrites it.
  */
+export function geminiGatePowershell(command: string, allowed = 0): string {
+  return `[Console]::Error.WriteLine('${NO_FIRST}'); $LASTEXITCODE = 2; $intutic = ${command}; if ($LASTEXITCODE -eq ${allowed}) { if ($intutic) { $intutic } else { '{}' }; $LASTEXITCODE = 0 } else { if ($LASTEXITCODE -eq 2) { $intutic }; $LASTEXITCODE = 2 }`
+}
+
+/** A bash gate as a command for PowerShell. */
 export function powershellGate(script: string, args = ''): string {
-  if (args) return powershellGate334(script, args)
-  return `$LASTEXITCODE = 2; ${powershellGate334(script, ` --allowed ${ALLOWED}`)}; if ($LASTEXITCODE -eq ${ALLOWED}) { $LASTEXITCODE = 0 } elseif ($LASTEXITCODE -ne 2) { '${NO_ANSWER}'; $LASTEXITCODE = 2 }`
+  return args ? powershellGate334(script, args) : geminiGatePowershell(powershellGate334(script, ` --allowed ${ALLOWED} 2>&1`), ALLOWED)
 }
 
 /** Whether `line` is {@link powershellGate}'s for this gate, now or up to 3.3.4, whichever bash it names. */

@@ -94,11 +94,11 @@ import { createLogger } from '@intutic/logger'
 import { keepOriginal, noteProxyUrl, writeGateFile } from '../disconnect/originals.js'
 import { newIso } from '@intutic/id'
 import { readJsonObjectForMerge } from './jsonMergeTarget.js'
-import { HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
+import { OPEN_HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { emitJsGate, emitJsFailClosedPrelude } from './gateBody.js'
 import { configureJetBrainsWindsurfProxy } from './windsurfJetBrainsProxy.js'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
-import { OR_REFUSE, powershellRefusing, startsGate } from '../lib/gateBash.js'
+import { OR_REFUSE, orRefuse, powershellRefusing, startsGate } from '../lib/gateBash.js'
 import { hookHostFallback } from '../lib/hookHost.js'
 
 const log = createLogger('sync-windsurf-hooks')
@@ -165,9 +165,10 @@ export function buildCascadeHooks(command: string, windows = process.platform ==
  * runs the Cascade entries too, but tells those neither which folder a command
  * runs in nor what is typed into a shell it keeps open. An older Windsurf
  * ignores a whole file for one event it does not know, so the two never share one.
+ * Devin before 3000.11.205 knows no `fail_closed`: the command says no then, and the timeout is long.
  */
-export function buildDevinHooks(command: string): { PreToolUse: [{ matcher: ''; hooks: [{ type: 'command'; command: string; timeout: number; fail_closed: true }] }] } {
-  return { PreToolUse: [{ matcher: '', hooks: [{ type: 'command', command, timeout: HOOK_TIMEOUT_SECONDS, fail_closed: true }] }] }
+export function buildDevinHooks(command: string, windows = process.platform === 'win32'): { PreToolUse: [{ matcher: ''; hooks: [{ type: 'command'; command: string; timeout: number; fail_closed: true }] }] } {
+  return { PreToolUse: [{ matcher: '', hooks: [{ type: 'command', command: orRefuse(command, windows), timeout: OPEN_HOOK_TIMEOUT_SECONDS, fail_closed: true }] }] }
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -205,7 +206,7 @@ async function mergeDevinHooksJson(filePath: string, hookScriptPath: string, wor
   if (existing === null) return
   const command = `node "${hookScriptPath}"`
   const current = Array.isArray(existing.PreToolUse) ? (existing.PreToolUse as unknown[]) : []
-  const isOurs = (e: unknown) => isRecord(e) && Array.isArray(e.hooks) && e.hooks.length > 0 && e.hooks.every((h) => isRecord(h) && h.command === command)
+  const isOurs = (e: unknown) => isRecord(e) && Array.isArray(e.hooks) && e.hooks.length > 0 && e.hooks.every((h) => isRecord(h) && startsGate(h.command, command))
   await fs.mkdir(path.dirname(filePath), { recursive: true })
   await atomicWriteJson(filePath, { ...existing, PreToolUse: [...current.filter((e) => !isOurs(e)), ...buildDevinHooks(command).PreToolUse] })
 }

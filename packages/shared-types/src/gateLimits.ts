@@ -47,12 +47,13 @@ export const HOOK_TIMEOUT_SECONDS = 10
 export const SHELL_HOOK_TIMEOUT_SECONDS = 20
 
 /**
- * The same for the harnesses that run a call whose hook timed out and have no
- * setting to refuse it. The gate refuses at its deadline, so only one that
- * could not start by then, or was paused, gets this far: a machine too busy to
- * start a program has a minute, not a second.
+ * The same for the harnesses that run a call whose hook timed out, or whose
+ * older versions do: a day. The gate refuses at its deadline, so only one that
+ * was paused, or that the machine is too busy to start, gets this far, and the
+ * call waits for it. In milliseconds it has to fit in 32 bits: Node's timers
+ * fire at once for more.
  */
-export const OPEN_HOOK_TIMEOUT_SECONDS = 60
+export const OPEN_HOOK_TIMEOUT_SECONDS = 86_400
 
 /**
  * How far below its harness's hook timeout a gate refuses.
@@ -101,10 +102,10 @@ const UNDOCUMENTED_ASSUMED_MS = 5000
  * reads each written hook entry back against it.
  */
 export const HOOK_GATE_TIMEOUTS = {
-  'claude-code': { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (seconds) on the hook entry in .claude/settings.json; default 600 s, a call whose hook times out runs unless `onFailure` is "block" (code.claude.com/docs/en/hooks)' },
+  'claude-code': { timeoutMs: CONNECT_OPEN_MS, setBy: 'connect', source: '`timeout` (seconds) on the hook entry in .claude/settings.json; default 600 s, a call whose hook times out runs before 2.1.295, and after it unless `onFailure` is "block" (code.claude.com/docs/en/hooks)' },
   cursor: { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (seconds) on the hooks.json entry, beside `failClosed: true`; default not stated (cursor.com/docs/agent/hooks)' },
   windsurf: { timeoutMs: UNDOCUMENTED_ASSUMED_MS, setBy: 'undocumented', source: 'hooks.json entries have no timeout key and Windsurf documents no timeout; any exit but 2 runs the call (docs.devin.ai/desktop/cascade/hooks)' },
-  codex: { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (seconds) on the hooks.json entry; default 600 s (Codex hooks documentation)' },
+  codex: { timeoutMs: CONNECT_OPEN_MS, setBy: 'connect', source: '`timeout` (seconds) on the hooks.json entry; default 600 s, a call whose hook times out runs before 0.173, and after it unless `onFailure` is "block" (Codex hooks documentation)' },
   'muse-code': { timeoutMs: UNDOCUMENTED_ASSUMED_MS, setBy: 'undocumented', source: 'Muse Code documents no hook timeout and no key for one (dev.meta.ai/docs/muse-code)' },
   'github-copilot': { timeoutMs: CONNECT_OPEN_MS, setBy: 'connect', source: '`timeout` (seconds) on the hook entry, the Copilot CLI\'s alias for `timeoutSec` and VS Code\'s key; default 30 s, a call whose hook times out runs (docs.github.com/en/copilot/reference/hooks-configuration)' },
   cline: { timeoutMs: 30_000, setBy: 'harness', source: 'HOOK_EXECUTION_TIMEOUT_MS = 30000 in Cline\'s hook-factory.ts, not configurable; a call whose hook times out runs' },

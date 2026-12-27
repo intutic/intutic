@@ -143,7 +143,7 @@ results Intutic can read".
 
 | Harness | Post-tool event registered | What the gate reads | Session id |
 |---|---|---|---|
-| Claude Code | `PostToolUse` and `PostToolUseFailure`, matcher `Bash` | the success event's `tool_response.stdout` and `stderr` (no exit code: a run passes on a runner summary with passes and no failures); the failure event's `error`, whose first line is `Exit code N` (captured from Claude Code 2.1.233) | `session_id` |
+| Claude Code | `PostToolUse` and `PostToolUseFailure`, for `Bash` and `PowerShell` | the success event's `tool_response.stdout` and `stderr` (no exit code: a run passes on a runner summary with passes and no failures); the failure event's `error`, whose first line is `Exit code N` (captured from Claude Code 2.1.233) | `session_id` |
 | Gemini CLI (Antigravity's bash gate) | `AfterTool`, matcher `run_shell_command` | `tool_response.llmContent`, which carries `Exit Code: N` when the command failed (captured from Gemini CLI 0.36.0) | `session_id` |
 | Goose | `PostToolUse` (registered before v23; it no longer re-runs the pre-tool gate) | nothing: not captured | — |
 | Cursor, Windsurf, Codex CLI, Muse Code, GitHub Copilot, Cline, Grok Build, Google Antigravity, OpenHands, Hermes, OpenCode, Pi, OpenClaw | none | not observable: no payload captured | Cursor `conversation_id`, Cline `taskId`, Codex and Muse `session_id`, the in-process gates their host's session |
@@ -286,7 +286,9 @@ bounds itself, and its hook refuses the call when the gate gives no answer:
   start, the call is refused. Claude Code, Codex, Cursor, Grok Build, Devin,
   Goose, Hermes and OpenClaw have a setting for that, and connect sets it; it
   also covers a hook that outlives its timeout. In Windsurf, Gemini CLI,
-  Antigravity, Cline, GitHub Copilot and OpenHands the hook's own command refuses.
+  Antigravity, Cline, GitHub Copilot and OpenHands the hook's own command refuses,
+  and so it does in the versions of Claude Code, Codex and Devin that do not know
+  the setting yet.
 - **A deadline.** A hook gate still deciding at its deadline refuses the call
   with `GATE_DEADLINE` in its reason. Each gate's deadline is at least one second
   under the hook timeout its harness applies, and at most 9 seconds, the table below.
@@ -318,22 +320,23 @@ same loaded machine, a call at the size limits took the bash gates (which start
 
 Where a harness has a setting to refuse on a failed or timed-out hook, connect
 sets it. Where it has a key for the hook's timeout, connect sets 10 seconds, or
-20 where the gate is a bash script. It sets 60 where the harness runs a timed-out
-call whatever is set, so that only a gate stopped for a minute reaches it.
+20 where the gate is a bash script. Where the harness, or an earlier version of it,
+runs a timed-out call, connect sets a day: the gate answers within its deadline all
+the same, and one that is paused holds the call until it goes on.
 
 | Harness | Default timeout | On timeout | What connect sets | Gate deadline |
 |---|---|---|---|---|
-| Claude Code | 600 s | runs the call; refuses with `onFailure: "block"` (2.1.295 or later) | `onFailure: "block"`, `timeout: 10` | 9 s |
+| Claude Code | 600 s | runs the call; refuses with `onFailure: "block"` (2.1.295 or later) | `onFailure: "block"`, `timeout: 86400` | 9 s |
 | Cursor | not documented | refuses (`failClosed`) | `timeout: 10`, `failClosed: true` | 9 s |
 | Windsurf (Cascade) | not documented | not documented; any exit but 2 runs the call | nothing to set | 4 s |
-| Devin Desktop, Devin CLI | not documented | runs the call; refuses with `fail_closed: true` (Devin CLI 3000.11.205 or later) | `fail_closed: true`, `timeout: 10` | 4 s |
-| Codex CLI | 600 s | runs the call; refuses with `onFailure: "block"` (0.173.0 or later) | `onFailure: "block"`, `timeout: 10` ([if you trusted the hook before 3.3.5](/integrations/codex#trusted-before-3-3-5)) | 9 s |
-| Gemini CLI | 60 s (`timeout` in ms) | runs the call | `timeout: 60000` | 9 s |
-| Antigravity | 30 s | runs the call | `timeout: 60` | 9 s |
-| Cline | 30 s, fixed | runs the call | nothing to set | 9 s |
-| GitHub Copilot (VS Code agent hooks, CLI, cloud agent) | 30 s | runs the call, admin policy hooks included | `timeout: 60` (the CLI's alias for `timeoutSec`) | 9 s |
+| Devin Desktop, Devin CLI | not documented | runs the call; refuses with `fail_closed: true` (Devin CLI 3000.11.205 or later) | `fail_closed: true`, `timeout: 86400` | 4 s |
+| Codex CLI | 600 s | runs the call; refuses with `onFailure: "block"` (0.173.0 or later) | `onFailure: "block"`, `timeout: 86400` ([if you trusted the hook before 3.3.5](/integrations/codex#trusted-before-3-3-5)) | 9 s |
+| Gemini CLI | 60 s (`timeout` in ms) | runs the call | `timeout: 86400000` | 9 s |
+| Antigravity | 30 s | runs the call | `timeout: 86400` | 9 s |
+| Cline | 30 s (CLI: 120 s), fixed | runs the call | nothing to set | 9 s |
+| GitHub Copilot (VS Code agent hooks, CLI, cloud agent) | 30 s | runs the call, admin policy hooks included | `timeout: 86400` (the CLI's alias for `timeoutSec`) | 9 s |
 | Goose | 30 s | runs the call; refuses with `on_failure: "block"` | `on_failure: "block"`, `timeout: 20` | 9 s |
-| OpenHands | 60 s | runs the call | `timeout: 60` | 9 s |
+| OpenHands | 60 s | runs the call | `timeout: 86400` | 9 s |
 | Hermes (shell hooks) | 60 s | runs the call; refuses with `fail_closed: true` | `fail_closed: true`, `timeout: 20` | 9 s |
 | Grok Build | 5 s | runs the call; refuses with `failClosed: true` | `failClosed: true`, `timeout: 10` | 9 s |
 | Muse Code | not documented | not documented | nothing to set | 4 s |
@@ -346,9 +349,15 @@ Windsurf and Muse Code document no hook timeout, so their gates assume the
 shortest default of any harness that runs a timed-out call, Grok Build's 5
 seconds.
 
-Update the agent to get its setting: Claude Code, Codex and Devin from before the
-versions in the table run a call whose gate was ended. A harness without a setting
-runs a call when it stops waiting for the whole hook.
+### What a hook cannot cover {#what-a-hook-cannot-cover}
+
+A few harnesses run the call when the whole hook was ended, not only the gate in it:
+GitHub Copilot in VS Code, Antigravity, Windsurf's Cascade, and Claude Code, Codex and
+Devin from before the versions in the table. Update those three to get their setting.
+Cline and Cascade also run it when they stop waiting for a hook, and have no setting for
+how long they wait. A program that can end or pause your agent's hook runs with your
+rights, so it could make the same change without the agent. The
+[sandbox](/guide/sandboxed-execution) does not depend on a hook.
 
 ## Per-Harness Onboarding Guide
 

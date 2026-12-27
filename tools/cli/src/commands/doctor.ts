@@ -715,7 +715,8 @@ export async function checkLocalGates(): Promise<CheckResult> {
   }
   if (missing.length === 0) {
     const note = hooked.includes(HarnessType.CODEX) && codexTrustedBefore(config.workspaceRoot)
-      ? '. Codex runs a call whose gate was ended: you trusted its hook before Intutic 3.3.5. To have it refuse, see "Trusted before 3.3.5" in the Codex CLI guide'
+      ? '. Codex runs a call whose gate was ended: you trusted its hook before Intutic 3.3.5. ' + (process.platform === 'win32' ? 'On Windows that hook also needs Codex 0.174.0 or later. ' : '') +
+        'To have it refuse, see "Trusted before 3.3.5" in the Codex CLI guide'
       : ''
     return { name, passed: true, detail: `${hooked.length} gate(s) installed: ${hooked.join(', ')}${note}` }
   }

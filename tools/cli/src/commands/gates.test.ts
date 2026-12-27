@@ -123,7 +123,7 @@ describe('intutic gates install', () => {
       digest: (await fs.readFile(snapshotRules, 'utf-8')).split('\n').find((l) => l.startsWith('#digest ')),
     })
     const before = await read()
-    expect(JSON.parse(before.settings).hooks.PreToolUse).toHaveLength(5)
+    expect(JSON.parse(before.settings).hooks.PreToolUse).toHaveLength(8)
 
     const second = await gates()
     expect(second.code).toBe(0)

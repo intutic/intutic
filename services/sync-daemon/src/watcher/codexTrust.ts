@@ -38,6 +38,8 @@ const isTable = (v: unknown): v is Table => typeof v === 'object' && v !== null 
 interface Entry {
   keys: string[]
   hash: string
+  /** What a Codex from before 0.173.0 hashes, which doesn't know `onFailure`. */
+  older: string
   /** Codex refuses the call when the gate gives no answer. */
   refuses: boolean
 }
@@ -72,6 +74,7 @@ function readEntry(file: string): Entry | null {
         return {
           keys: namesOf(file).map((f) => `${f}:pre_tool_use:${g}:${h}`),
           hash: hashOf(group.matcher, hook),
+          older: hashOf(group.matcher, { ...hook, onFailure: undefined }),
           refuses: hook.onFailure === 'block',
         }
       }
@@ -92,8 +95,8 @@ const parsed = (toml: string): Table | null => {
 
 const table = (v: unknown): Table => (isTable(v) ? v : {})
 const recordOf = (doc: Table, key: string): Table => table(table(table(doc.hooks).state)[key])
-const runs = (doc: Table, entry: Entry): boolean =>
-  entry.keys.some((k) => recordOf(doc, k).trusted_hash === entry.hash && recordOf(doc, k).enabled !== false)
+const runs = (doc: Table, { keys, hash }: Pick<Entry, 'keys' | 'hash'>): boolean =>
+  keys.some((k) => recordOf(doc, k).trusted_hash === hash && recordOf(doc, k).enabled !== false)
 
 /** Without prototypes and key order, which the parser and a literal differ in. */
 const plain = (v: unknown): unknown => JSON.parse(JSON.stringify(v))
@@ -145,8 +148,10 @@ export function repairCodexTrust(toml: string, workspaceRoot: string): Repair | 
     if (!entry) continue
     for (const key of entry.keys) {
       const record = recordOf(parsed(out) ?? {}, key)
-      if (record.trusted_hash === entry.hash) seen.set(fileOf(key), entry.hash)
-      else if (seen.get(fileOf(key)) === entry.hash) set(key, 'trusted_hash', entry.hash)
+      const now = [entry.hash, entry.older].find((h) => h === record.trusted_hash)
+      const before = [entry.hash, entry.older].find((h) => h === seen.get(fileOf(key)))
+      if (now) seen.set(fileOf(key), now)
+      else if (before) set(key, 'trusted_hash', before)
       if (record.enabled === false) set(key, 'enabled', true)
     }
     if (runs(parsed(out) ?? {}, entry)) break
@@ -187,5 +192,8 @@ export function codexUntrusted(workspaceRoot: string): string | null {
   const doc = parsed(readConfig()) ?? {}
   const entries = codexHookFiles(workspaceRoot).map(readEntry).filter((e) => e !== null)
   if (entries.length === 0 || entries.some((e) => runs(doc, e))) return null
+  if (entries.some((e) => runs(doc, { ...e, hash: e.older }))) {
+    return 'you trusted it with a Codex from before 0.173.0, and a later one skips it until you trust it again: update Codex, then type /hooks in it and trust the Intutic hook'
+  }
   return `${userConfig()} does not say that you trust it, and Codex skips a hook until you do: type /hooks in Codex and trust the Intutic hook`
 }

@@ -242,9 +242,7 @@ describe('Antigravity (Gemini CLI) ~/.gemini/settings.json', () => {
     const settings = JSON.parse(await fs.readFile(settingsPath, 'utf-8'))
     const now = settings.hooks.BeforeTool[0].hooks[0].command
     const otherBash = now.replace(/& '.*?' -c/, "& 'D:\\Git\\bin\\bash.exe' -c")
-    // 3.3.4 passed on any exit code.
-    const old = version === '3.3.4' ? otherBash.replace(' --allowed 77', '').replace(/; if \(.*$/, '') : otherBash
-    if (version === '3.3.4') expect(old).toMatch(/^\$LASTEXITCODE = 2; & 'D:\\Git\\bin\\bash\.exe' -c 'exec ''[^']*\/antigravity-check\.sh'''$/)
+    const old = version === '3.3.4' ? `$LASTEXITCODE = 2; & 'D:\\Git\\bin\\bash.exe' -c '${/exec ''[^']*\/antigravity-check\.sh''/.exec(now)![0]}'` : otherBash
     expect(old).not.toBe(now)
     settings.hooks.BeforeTool[0].hooks[0].command = old
     await fs.writeFile(settingsPath, JSON.stringify(settings))

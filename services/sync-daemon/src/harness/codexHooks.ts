@@ -34,10 +34,11 @@ import * as os from 'node:os'
 import { createLogger } from '@intutic/logger'
 import { keepOriginal, writeGateFile } from '../disconnect/originals.js'
 import { newIso } from '@intutic/id'
-import { HOOK_TIMEOUT_SECONDS, type HookGateHarness } from '@intutic/shared-types'
-import { emitJsGate, emitJsFailClosedPrelude } from './gateBody.js'
+import { HOOK_TIMEOUT_SECONDS, OPEN_HOOK_TIMEOUT_SECONDS, type HookGateHarness } from '@intutic/shared-types'
+import { emitJsGate, emitJsFailClosedPrelude, shellQuote } from './gateBody.js'
 import { readJsonObjectForMerge } from './jsonMergeTarget.js'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
+import { OR_REFUSE_SAYING, powershellRefusing } from '../lib/gateBash.js'
 import { hookHostFallback } from '../lib/hookHost.js'
 import { codexTrusts } from '../watcher/codexTrust.js'
 
@@ -162,6 +163,15 @@ process.stdin.on('end', async () => {
 }
 
 /**
+ * The gate as Codex starts it: with PowerShell on Windows, and elsewhere with the
+ * person's own shell, which may be one that knows no `||`, so `sh` reads it.
+ */
+export function codexGateCommand(script: string, windows = process.platform === 'win32'): string {
+  const command = `node "${script}"`
+  return windows ? powershellRefusing(command) : `/bin/sh -c ${shellQuote(command + OR_REFUSE_SAYING)}`
+}
+
+/**
  * Merge the Intutic PreToolUse entry into a Codex hooks.json, preserving
  * everything the user registered themselves.
  *
@@ -178,8 +188,9 @@ async function mergeCodexHooksJson(configPath: string, hookScriptPath: string): 
     ? (existingHooks.PreToolUse as unknown[])
     : []
 
-  const intuticCmd = `node "${hookScriptPath}"`
-  const hook = { type: 'command', command: intuticCmd, timeout: HOOK_TIMEOUT_SECONDS }
+  const command = codexGateCommand(hookScriptPath)
+  /** As it was up to 3.3.4. */
+  const before = { type: 'command', command: `node "${hookScriptPath}"`, timeout: HOOK_TIMEOUT_SECONDS }
   const isOurs = (entry: unknown): boolean => {
     if (typeof entry !== 'object' || entry === null) return false
     const inner = ((entry as Record<string, unknown>).hooks as unknown[]) ?? []
@@ -187,7 +198,7 @@ async function mergeCodexHooksJson(configPath: string, hookScriptPath: string): 
       inner.length > 0 &&
       inner.every(
         (h: unknown) =>
-          typeof h === 'object' && h !== null && (h as Record<string, unknown>).command === intuticCmd,
+          typeof h === 'object' && h !== null && [command, before.command].includes((h as Record<string, unknown>).command as string),
       )
     )
   }
@@ -200,9 +211,10 @@ async function mergeCodexHooksJson(configPath: string, hookScriptPath: string): 
     // decides from the arguments, so a tool name nobody anticipated is
     // still evaluated rather than silently unmatched.
     matcher: '.*',
-    // Codex 0.173 and later refuse the call when the gate is ended, crashes, times out or cannot start; an earlier
-    // one ignores the key. Not added to a hook the person trusted without it: Codex would skip the changed one.
-    hooks: [codexTrusts(configPath, '.*', hook) ? hook : { ...hook, onFailure: 'block' }],
+    // Codex 0.173 and later refuse the call when the hook is ended, crashes, times out or cannot start. An earlier
+    // one ignores the key: the command says no then, and the timeout is long. A hook the person trusted before stays
+    // as it was: Codex would skip the changed one.
+    hooks: [codexTrusts(configPath, '.*', before) ? before : { type: 'command', command, timeout: OPEN_HOOK_TIMEOUT_SECONDS, onFailure: 'block' }],
   })
 
   // Provenance lives in `description` and NOWHERE else: Codex parses

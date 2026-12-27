@@ -28,6 +28,8 @@ import { writeClineHooks } from '../../src/harness/clineHooks.js'
 import { buildAntigravityHookEntry } from '../../src/harness/antigravityCliHooks.js'
 import { buildCopilotHookConfig } from '../../src/harness/githubCopilotHooks.js'
 import { buildCascadeHooks, buildDevinHooks } from '../../src/harness/windsurfHooks.js'
+import { claudeGateCommand } from '../../src/harness/claudeCodeHooks.js'
+import { codexGateCommand } from '../../src/harness/codexHooks.js'
 import { gitBash } from '../../src/lib/gateBash.js'
 
 const win32 = process.platform === 'win32'
@@ -43,19 +45,25 @@ const withPath = (path: string): NodeJS.ProcessEnv => ({
   PATH: path,
 })
 
+/** The PATH of a Windows machine with neither Git nor Node. */
+const system = win32 ? [join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0'), join(process.env.SystemRoot!, 'System32')].join(';') : ''
+/** The shells an agent on Windows may start a line with. */
+const WINDOWS_SHELLS = win32 ? [gitBash(), 'powershell', ...['C:\\Program Files\\PowerShell\\7\\pwsh.exe'].filter((s) => existsSync(s))] : []
 /** A PATH on which every program is found but `node`. */
-const noNode = win32 ? [join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0'), join(process.env.SystemRoot!, 'System32')].join(';') : join(base, 'nothing')
+const noNode = win32 ? system : join(base, 'nothing')
 /** A gate that refuses a call naming "block", and gives no answer for "crash" and "ended". */
 const NODE_GATE = `const input = require('fs').readFileSync(0, 'utf8')
 if (input.includes('crash')) process.exit(1)
 if (input.includes('ended')) process.kill(process.pid, 'SIGKILL')
 else if (input.includes('block')) process.exit(2)
+else if (input.includes('paused')) require('fs').writeFileSync(__filename + '.pid', String(process.pid)), setTimeout(() => {}, 10000)
 else process.exit(0)
 `
 
 function run(file: string, args: string[], input: string, opts: { env?: NodeJS.ProcessEnv; shell?: boolean; windowsVerbatimArguments?: boolean } = {}): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(file, args, { env: withPath(defaultPath), windowsHide: true, ...opts })
+    started = child
     let stdout = ''
     let stderr = ''
     child.stdout.on('data', (d) => { stdout += d })
@@ -67,13 +75,17 @@ function run(file: string, args: string[], input: string, opts: { env?: NodeJS.P
   })
 }
 
-/** Ends the gate that wrote its process number to `file`, as another program would. */
-async function endGate(file: string): Promise<void> {
+/** The program the agent started last: the shell its hook runs in. */
+let started: ReturnType<typeof spawn>
+
+/** Ends the gate that wrote its process number to `file`, as another program would, and first what started it for `whole`. */
+async function endGate(file: string, whole = false): Promise<void> {
   for (let i = 0; !existsSync(file) || readFileSync(file, 'utf8').trim() === ''; i++) {
     if (i > 300) throw new Error('the gate did not start')
     await new Promise((r) => setTimeout(r, 50))
   }
   const pid = readFileSync(file, 'utf8').trim()
+  if (whole) started.kill('SIGKILL')
   if (win32) execFileSync('taskkill', ['/F', '/PID', pid])
   else process.kill(Number(pid), 'SIGKILL')
 }
@@ -92,6 +104,26 @@ const hermes: Launch = (command, input) => {
   const [first, ...rest] = [...command.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]!)
   if (win32) return first!.endsWith('.sh') ? run(gitBash(), [first!, ...rest], input) : run(first!, rest, input)
   return run(command.replace(/^'|'$/g, '').replaceAll(`'"'"'`, "'"), [], input)
+}
+
+/** What Gemini CLI makes of a hook's answer: hookRunner.ts. */
+const geminiDecides = (r: { code: number | null; stdout: string; stderr: string }): string | undefined => {
+  const text = r.stdout.trim() || r.stderr.trim()
+  if (!text) return undefined
+  try {
+    return (JSON.parse(text) as { decision?: string }).decision
+  } catch {
+    return (r.code ?? 0) > 1 ? 'deny' : 'allow'
+  }
+}
+/** What OpenHands does: hooks/executor.py. */
+const openhandsDecides = (r: { code: number | null; stdout: string }): string | undefined => {
+  try {
+    if ((JSON.parse(r.stdout) as { decision?: string }).decision === 'deny') return 'deny'
+  } catch {
+    // Not JSON: the exit code decides.
+  }
+  return r.code === 2 ? 'deny' : undefined
 }
 
 type Hooks = { hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> }
@@ -153,8 +185,17 @@ exit "$allowed"
     expect(r.code).not.toBe(0)
   })
 
+  // They run a call whose hook was ended, but not when it had said no by then.
+  it.each(HARNESSES.filter((h) => /openhands|gemini/.test(h.name)))('$name: refuses the call when its whole hook is ended', async ({ name, launch, decide }) => {
+    const decides = name === 'openhands' ? openhandsDecides : geminiDecides
+    rmSync(`${script}.pid`, { force: true })
+    const [r] = await Promise.all([launch(decide(script), '{"tool": "paused"}'), endGate(`${script}.pid`, true)])
+    expect(decides(r)).toBe('deny')
+    expect(decides(await launch(decide(script), '{"tool": "fine"}'))).not.toBe('deny')
+    expect(decides(await launch(decide(script), '{"tool": "block"}'))).toBe('deny')
+  })
+
   it.runIf(win32).each(HARNESSES.filter((h) => /openhands|gemini/.test(h.name)))('$name: refuses the call when there is no bash', async ({ launch, decide }) => {
-    const system = [join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0'), join(process.env.SystemRoot!, 'System32')].join(';')
     const command = decide(script).replace(gitBash(), 'C:\\missing\\bash.exe')
     expect((await launch(command, '{"tool": "fine"}', withPath(system))).code).toBe(2)
   })
@@ -201,14 +242,41 @@ describe.each([
 
   it("Devin's own entry: the answer comes back, and no answer is a failure", async () => {
     const { command } = buildDevinHooks(`node "${script}"`).PreToolUse[0].hooks[0]
-    for (const bash of win32 ? [gitBash(), null] : ['/bin/bash']) {
-      const devin = (input: string, path = defaultPath) => bash ? run(bash, ['-c', command], input, { env: withPath(path) }) : run('powershell', ['-Command', command], input, { env: withPath(path) })
-      // `powershell -Command` turns the 2 into a 1; the reason the gate gave goes with the refusal either way.
-      expect((await devin('{"tool": "block"}')).code).toBe(bash ? 2 : 1)
-      expect((await devin('{"tool": "fine"}')).code).toBe(0)
-      expect((await devin('{"tool": "crash"}')).code).not.toBe(0)
-      expect((await devin('{"tool": "ended"}')).code).not.toBe(0)
-      expect((await devin('{"tool": "fine"}', noNode)).code).not.toBe(0)
+    for (const shell of win32 ? WINDOWS_SHELLS : ['/bin/bash']) {
+      const devin = (input: string, path = defaultPath) => run(shell, [/bash/.test(shell) ? '-c' : '-Command', command], input, { env: withPath(path) })
+      expect((await devin('{"tool": "fine"}')).code, shell).toBe(0)
+      for (const [input, path] of [['block'], ['crash'], ['ended'], ['fine', noNode]]) {
+        expect((await devin(`{"tool": "${input}"}`, path)).code, `${shell} ${input}`).toBe(2)
+      }
+    }
+  })
+})
+
+// Claude Code: `sh -c`, and Git Bash on Windows, or PowerShell without Git. Copilot CLI runs Claude Code's line too, with
+// PowerShell 5. Codex: `$SHELL -lc`, and on Windows PowerShell 7 or 5.
+// Before 2.1.295 and 0.173 they know no `onFailure` and refuse a call for exit 2 alone, Codex only with a text on stderr.
+describe.each(['plain', "it's a project"])('the Claude Code and Codex hooks, with the gate in a folder named "%s"', (folder) => {
+  const script = join(base, folder, 'claude-code-check.js')
+  const inShell = (shell: string, line: (script: string) => string) => (input: string, path = defaultPath) =>
+    run(shell, [/pwsh|powershell/.test(shell) ? '-Command' : '-c', line(script)], input, { env: withPath(path) })
+  const shells = win32 ? WINDOWS_SHELLS : ['/bin/sh', '/bin/bash', '/bin/zsh', '/bin/csh'].filter((s) => existsSync(s))
+  beforeAll(() => {
+    mkdirSync(dirname(script), { recursive: true })
+    writeFileSync(script, NODE_GATE)
+  })
+
+  it.each((win32 ? shells : ['/bin/sh']).map((s) => [s, inShell(s, claudeGateCommand)] as const))('Claude Code in %s: the answer comes back, and no answer refuses the call', async (_name, decide) => {
+    expect((await decide('{"tool": "fine"}')).code).toBe(0)
+    for (const [input, path] of [['block'], ['crash'], ['ended'], ['fine', noNode]]) expect((await decide(`{"tool": "${input}"}`, path)).code, input).toBe(2)
+  })
+
+  it.each(shells.filter((s) => !win32 || !/bash/.test(s)).map((s) => [s, inShell(s, codexGateCommand)] as const))('Codex in %s: the answer comes back, and no answer refuses the call and says so', async (_name, decide) => {
+    expect((await decide('{"tool": "fine"}')).code).toBe(0)
+    expect(await decide('{"tool": "block"}')).toMatchObject({ code: 2, stderr: '' })
+    for (const [input, path] of [['crash'], ['ended'], ['fine', noNode]]) {
+      const { code, stderr } = await decide(`{"tool": "${input}"}`, path)
+      expect(code, input).toBe(2)
+      expect(stderr, input).toMatch(path && win32 ? /node/ : /The gate gave no answer/)
     }
   })
 })
@@ -263,18 +331,35 @@ describe.each(['plain', "it's a project"])('the Antigravity hook, with its gate 
 })
 
 // Cline: the extension starts the file through `sh` and reads its output only when it ends with 0; the CLI starts what
-// the file's first line names, with the file's path, and reads its output whatever it ends with.
+// the file's first line names, with the file's path, and reads its output whatever it ends with. The extension takes the
+// last JSON object in it, the CLI the last line that starts with `HOOK_CONTROL` and a tab.
+const extensionCancels = (stdout: string): boolean | undefined => {
+  let text = ''
+  let braces = 0
+  for (const line of stdout.split('\n').reverse()) {
+    braces += line.split('}').length - line.split('{').length
+    if (text || line.includes('}')) text = `${line}\n${text}`
+    if (text && braces === 0) break
+  }
+  try {
+    return (JSON.parse(text.slice(text.indexOf('{'))) as { cancel: boolean }).cancel
+  } catch {
+    return undefined // runs the call
+  }
+}
+const cliCancels = (stdout: string): boolean =>
+  (JSON.parse(stdout.trim().split('\n').map((l) => l.trim()).filter((l) => l.startsWith('HOOK_CONTROL\t')).at(-1)!.slice(13)) as { cancel: boolean }).cancel
 describe.skipIf(win32)("Cline's hook", () => {
   const root = join(base, "it's a cline project")
   const gate = join(root, '.clinerules', 'hooks', 'PreToolUse')
   const call = (command: string): string => JSON.stringify({ hookName: 'tool_call', taskId: 't', tool_call: { id: '1', name: 'run_commands', input: { commands: [command] } } })
   const extension = async (input: string, env: NodeJS.ProcessEnv = withPath(defaultPath)): Promise<unknown> => {
     const r = await run('/bin/sh', ['-c', `'${gate.replaceAll("'", `'"'"'`)}'`], input, { env })
-    return r.code === 0 ? (JSON.parse(r.stdout) as { cancel: boolean }).cancel : `failed with ${r.code}`
+    return r.code === 0 ? extensionCancels(r.stdout) : `failed with ${r.code}`
   }
   const cli = async (input: string, env: NodeJS.ProcessEnv = withPath(defaultPath)): Promise<unknown> => {
     const [interpreter] = readFileSync(gate, 'utf8').split('\n')[0]!.slice(2).trim().split(' ').slice(-1)
-    return (JSON.parse((await run(interpreter!, [gate], input, { env })).stdout) as { cancel: boolean }).cancel
+    return cliCancels((await run(interpreter!, [gate], input, { env })).stdout)
   }
   /** Has every node end itself as it starts. */
   const ended = join(base, 'ended.cjs')
@@ -287,9 +372,18 @@ describe.skipIf(win32)("Cline's hook", () => {
 
   it.each([['the extension', extension], ['the CLI', cli]])('%s: the answer comes back, and no answer refuses the call', async (_name, decide) => {
     expect(await decide(call('rm -rf .intutic/hooks — now'))).toBe(true)
+    // The reason has a brace in it.
+    expect(await decide('{{{ not JSON')).toBe(true)
     expect(await decide(call('npm test'))).toBe(false)
     expect(await decide(call('npm test'), { ...withPath(defaultPath), NODE_OPTIONS: `--require "${ended}"` })).toBe(true)
     expect(await decide(call('npm test'), withPath(noNode))).toBe(true)
+  })
+
+  it('the CLI refuses the call when its whole hook is ended', async () => {
+    const paused = join(base, 'paused.cjs')
+    writeFileSync(paused, `require('fs').writeFileSync(${JSON.stringify(`${paused}.pid`)}, String(process.pid)); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000)\n`)
+    const [answer] = await Promise.all([cli(call('npm test'), { ...withPath(defaultPath), NODE_OPTIONS: `--require "${paused}"` }), endGate(`${paused}.pid`, true)])
+    expect(answer).toBe(true)
   })
 
   it('refuses the call when its gate does not parse', async () => {
@@ -312,7 +406,11 @@ describe.runIf(win32)("Cline's hook on Windows", () => {
   const cli = (command: string): string => JSON.stringify({ hookName: 'tool_call', taskId: 't', tool_call: { id: '1', name: 'run_commands', input: { commands: [command] } } })
   const viaExtension = (input: string, path = defaultPath) =>
     run('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file('PreToolUse.ps1')], input, { env: withPath(path) })
-  const cancelled = (r: { stdout: string }): boolean => (JSON.parse(r.stdout) as { cancel: boolean }).cancel
+  /** The extension and the CLI read the same answer. */
+  const cancelled = (r: { stdout: string }): boolean => {
+    expect(cliCancels(r.stdout)).toBe(extensionCancels(r.stdout))
+    return cliCancels(r.stdout)
+  }
 
   beforeAll(async () => {
     mkdirSync(root, { recursive: true })
@@ -328,7 +426,7 @@ describe.runIf(win32)("Cline's hook on Windows", () => {
   it('leaves a call from the CLI, which runs both files, to the other one', async () => {
     const input = cli('rm -rf .intutic\\hooks')
     expect(cancelled(await viaExtension(input))).toBe(false)
-    expect(cancelled(await run(process.execPath, [file('PreToolUse')], input))).toBe(true)
+    expect(cancelled(await viaCli(input))).toBe(true)
   })
 
   // The CLI starts what the file's first line names, split at each space, with the file's path.

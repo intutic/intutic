@@ -18,9 +18,10 @@
 import { existsSync } from 'node:fs'
 import * as path from 'node:path'
 import { GEMINI_CLI_GATE_ID, HOOK_TIMEOUT_SECONDS, OPEN_HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
-import { OR_REFUSE_SAYING, POWERSHELL_REFUSE } from '../lib/gateBash.js'
+import { geminiGate, geminiGatePowershell, OR_REFUSE_SAYING, powershellRefusing } from '../lib/gateBash.js'
 import { SNAPSHOT_RULES } from '../lib/policySnapshot.js'
 import { GEMINI_SHELL_ENV } from './antigravityHooks.js'
+import { shellQuote } from './gateBody.js'
 import { buildClaudeGate } from './claudeCodeHooks.js'
 import { buildCodexGate } from './codexHooks.js'
 import { buildCursorGate, buildHooksConfig, systemHooksDirFor } from './cursorHooks.js'
@@ -144,7 +145,7 @@ export function buildSystemGates(opts: SystemGatesOptions): SystemFile[] {
   // For the agents that pass the line to cmd or PowerShell: with a cmd of its own no setting of the user's says what
   // starts a .cmd file, or what runs before it. Git Bash, which others use, would take /d and /c for folders.
   const runDirect = (script: string) => (windows ? `C:/Windows/System32/cmd.exe /d /c ${run(script)}` : run(script))
-  const refusingGemini = (script: string) => (windows ? `$LASTEXITCODE = 2; ${runDirect(script)}${POWERSHELL_REFUSE}` : runDirect(script) + OR_REFUSE_SAYING)
+  const geminiCommand = (script: string) => (windows ? geminiGatePowershell(`C:/Windows/System32/cmd.exe /d /c '${run(script)} 2>&1'`) : geminiGate(run(script)))
   const at = folders(platform)
   const { join } = windows ? path.win32 : path.posix
   const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n'
@@ -155,27 +156,30 @@ export function buildSystemGates(opts: SystemGatesOptions): SystemFile[] {
   const builders: Record<string, () => SystemFile[]> = {
     'claude-code': () => {
       const script = gate('claude-code-check.js')
-      const after = [{ matcher: 'Bash', hooks: [{ type: 'command', command: `${run(script)} --event post`, timeout: HOOK_TIMEOUT_SECONDS }] }]
+      const after = [{ matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: `${run(script)} --event post`, timeout: HOOK_TIMEOUT_SECONDS }] }]
       // With `args` no shell starts it, which the user's `env` settings could have do nothing; Claude Code before
-      // 2.1.139 passes the command to a shell, as it does the ones that only record.
+      // 2.1.139 passes the command to a shell, as it does the ones that only record. Before 2.1.295 it runs the call
+      // when the hook was ended, so what it starts says no for the gate: gate.cmd, or a shell with no environment.
+      const launcher = gate('claude-code-check')
       const direct = windows
         ? { type: 'command', command: 'C:\\Windows\\System32\\cmd.exe', args: ['/d', '/c', ...run(script).split(' ')] }
-        : { type: 'command', command: script, args: [] }
+        : { type: 'command', command: launcher, args: [] }
       // macOS splits this line at each space, whatever is quoted; there is none in the paths.
       const claudeScript = `#!${interpreter.replace('/usr/bin/env ', '/usr/bin/env -S ').replaceAll('"', '')}\n` +
         // The user's own gate keeps the copies `intutic rollback` restores: two of each would fill its list sooner.
         buildClaudeGate(root, []).replace('function _intuticRollbackEnabled() {', '$&\n  return false;')
       return [
         { ...file('claude-code', 'claude-code-check.js', claudeScript), executable: true },
+        ...(windows ? [] : [{ harness: 'claude-code', file: launcher, content: `#!/usr/bin/env -S -i /bin/sh\n"${script}" "$@" || exit 2\n`, executable: true as const }]),
         settings('claude-code', join(at.claude, 'managed-settings.d', '50-intutic.json'), json({
           env: loaderEnv(platform),
-          hooks: { PreToolUse: [{ matcher: '.*', hooks: [{ ...direct, timeout: HOOK_TIMEOUT_SECONDS, onFailure: 'block' }] }], PostToolUse: after, PostToolUseFailure: after },
+          hooks: { PreToolUse: [{ matcher: '.*', hooks: [{ ...direct, timeout: OPEN_HOOK_TIMEOUT_SECONDS, onFailure: 'block' }] }], PostToolUse: after, PostToolUseFailure: after },
         })),
       ]
     },
     'codex': () => [
       file('codex', 'codex-check.js', buildCodexGate('', root, '')),
-      settings('codex', join(at.codex, 'requirements.toml'), codexRequirements(join(dir, 'gates'), runDirect(gate('codex-check.js')))),
+      settings('codex', join(at.codex, 'requirements.toml'), codexRequirements(join(dir, 'gates'), windows ? powershellRefusing(runDirect(gate('codex-check.js'))) : `/bin/sh -c ${shellQuote(run(gate('codex-check.js')) + OR_REFUSE_SAYING)}`)),
       ...(windows ? [] : [{
         harness: 'codex', file: zshenv(platform), line: true as const,
         content: `[[ $ZSH_EXECUTION_STRING == *${JSON.stringify(gate('codex-check.js'))}* ]] && unsetopt RCS # intutic system gates\n`,
@@ -190,7 +194,7 @@ export function buildSystemGates(opts: SystemGatesOptions): SystemFile[] {
           BeforeTool: [{
             matcher: '.*',
             // Milliseconds, unlike the others.
-            hooks: [{ name: 'intutic-system', type: 'command', command: refusingGemini(gate('gemini-cli-check.js')), timeout: OPEN_HOOK_TIMEOUT_SECONDS * 1000, env: { ...GEMINI_SHELL_ENV, ...loaderEnv(platform) } }],
+            hooks: [{ name: 'intutic-system', type: 'command', command: geminiCommand(gate('gemini-cli-check.js')), timeout: OPEN_HOOK_TIMEOUT_SECONDS * 1000, env: { ...GEMINI_SHELL_ENV, ...loaderEnv(platform) } }],
           }],
         },
       })) },
@@ -211,7 +215,7 @@ export function buildSystemGates(opts: SystemGatesOptions): SystemFile[] {
       file('windsurf', 'windsurf-check.js', buildWindsurfGate('', root, '')),
       settings('windsurf', join(at.windsurf, 'hooks.json'), json({ hooks: buildCascadeHooks(run(gate('windsurf-check.js')), windows) })),
       // Devin Desktop, as Windsurf is called now, reads the older folder only where this one has no such file.
-      settings('windsurf', join(at.devin, 'hooks.json'), json({ hooks: buildDevinHooks(run(gate('windsurf-check.js'))) })),
+      settings('windsurf', join(at.devin, 'hooks.json'), json({ hooks: buildDevinHooks(run(gate('windsurf-check.js')), windows) })),
     ],
     'github-copilot': () => [
       file('github-copilot', 'github-copilot-check.js', buildCopilotGate('', root, '')),
@@ -247,7 +251,7 @@ matcher = ".*"
 [[hooks.PreToolUse.hooks]]
 type = "command"
 command = ${JSON.stringify(command)}
-timeout = ${HOOK_TIMEOUT_SECONDS}
+timeout = ${OPEN_HOOK_TIMEOUT_SECONDS}
 onFailure = "block"
 `
 }

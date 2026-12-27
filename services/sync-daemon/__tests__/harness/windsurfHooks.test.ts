@@ -216,7 +216,7 @@ describe('Windsurf hooks writer — Cascade real payload shape', () => {
       expect(Object.keys(hooks).sort()).toEqual(['PreToolUse', 'Stop'])
       expect(hooks.PreToolUse).toEqual([mine, {
         matcher: '',
-        hooks: [{ type: 'command', command: `node "${scriptPath}"`, timeout: expect.any(Number), fail_closed: true }],
+        hooks: [{ type: 'command', command: `node "${scriptPath}"${process.platform === 'win32' ? ' ; exit $((2*!!(${intutic-1}-!$?)))' : ' || exit 2'}`, timeout: 86_400, fail_closed: true }],
       }])
     })
 

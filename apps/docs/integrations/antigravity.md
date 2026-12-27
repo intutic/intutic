@@ -55,7 +55,7 @@ Antigravity runs hooks from `~/.gemini/config/hooks.json` (all your projects) an
     "PreToolUse": [
       {
         "matcher": "*",
-        "hooks": [{ "type": "command", "command": "answer=$(node \"/path/to/project/.intutic/hooks/antigravity-cli-check.js\") && …", "timeout": 60 }]
+        "hooks": [{ "type": "command", "command": "answer=$(node \"/path/to/project/.intutic/hooks/antigravity-cli-check.js\") && …", "timeout": 86400 }]
       }
     ]
   }
@@ -78,7 +78,7 @@ Gemini CLI runs command hooks registered under `hooks.BeforeTool` in `~/.gemini/
     "BeforeTool": [
       {
         "matcher": ".*",
-        "hooks": [{ "name": "intutic-governance", "type": "command", "command": "bash \"/path/to/project/.intutic/hooks/antigravity-check.sh\" || …", "timeout": 60000 }]
+        "hooks": [{ "name": "intutic-governance", "type": "command", "command": "…; if intutic=$(bash \"/path/to/project/.intutic/hooks/antigravity-check.sh\" 2>&1); then …", "timeout": 86400000 }]
       }
     ]
   }

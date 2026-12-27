@@ -91,7 +91,7 @@ import { PHRASES_JS_SOURCE } from './phrases.js'
 import { SEQUENCE_JS_SOURCE } from './sequence.js'
 import { scopeFoldKey, scopeKeyedBy } from './scopeMatch.js'
 import { DISK_PLACE_RULE, diskPlaces } from './snapshot.js'
-import { ARGUMENTS_SIZE_LIMIT, COMMAND_SIZE_LIMIT, GATE_DEADLINE_MS, HOOK_TIMEOUT_SECONDS } from './limits.js'
+import { ARGUMENTS_SIZE_LIMIT, COMMAND_SIZE_LIMIT, GATE_DEADLINE_MS, OPEN_HOOK_TIMEOUT_SECONDS } from './limits.js'
 
 /** Structural copy of `ai`'s `ToolApprovalResponse` prompt part (re-exported
  *  from `@ai-sdk/provider-utils` — confirmed field-for-field on 5.0.27 and
@@ -955,7 +955,8 @@ process.stdin.on('data', (chunk) => { inputData += chunk; });
 process.stdin.on('end', () => {
   try {
     const ctx = JSON.parse(inputData || '{}');
-    const toolName = String(ctx.tool_name || ctx.toolName || '');
+    // PowerShell and Monitor, which Claude Code can have beside Bash, are Bash to the rules.
+    const toolName = String(ctx.tool_name || ctx.toolName || '').replace(/^(PowerShell|Monitor)$/, 'Bash');
     const toolInput = ctx.tool_input || ctx.toolInput || {};
     // Every listed key, each in any letter case: the tool may read any of
     // their values, so each is checked, never joined into one subject, paired
@@ -1034,7 +1035,7 @@ process.stdin.on('end', () => {
  * Compiles the `.claude/settings.json` content that registers the generated
  * hook script — same matcher set and hook shape as the laptop writer's
  * `hookEntry()` (`services/sync-daemon/src/harness/claudeCodeHooks.ts`):
- * `Bash`, `Edit`, `Write`, `MultiEdit`, and `mcp__.*`.
+ * `Bash`, `PowerShell`, `Monitor`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit` and `mcp__.*`.
  */
 function renderSandboxClaudeSettings(hookScriptSandboxPath: string): string {
   return JSON.stringify(sandboxClaudeSettings(hookScriptSandboxPath), null, 2) + '\n'
@@ -1049,9 +1050,10 @@ function sandboxClaudeSettings(hookScriptSandboxPath: string): {
     hooks: [
       {
         type: 'command',
-        command: `node ${hookScriptSandboxPath}`,
-        timeout: HOOK_TIMEOUT_SECONDS,
         // Claude Code 2.1.295 and later refuse the call when the hook is ended, crashes, times out or cannot start.
+        // An earlier one refuses it for exit 2 alone, which the shell gives when the script gives no answer.
+        command: `node ${hookScriptSandboxPath} || exit 2`,
+        timeout: OPEN_HOOK_TIMEOUT_SECONDS,
         onFailure: 'block',
         statusMessage: 'Verifying tool execution against Intutic SOP policy...',
       },
@@ -1060,7 +1062,7 @@ function sandboxClaudeSettings(hookScriptSandboxPath: string): {
   return {
     permissions: { deny: [] as string[] },
     hooks: {
-      PreToolUse: [hookEntry('Bash'), hookEntry('Edit'), hookEntry('Write'), hookEntry('MultiEdit'), hookEntry('mcp__.*')],
+      PreToolUse: ['Bash', 'PowerShell', 'Monitor', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'mcp__.*'].map(hookEntry),
     },
   }
 }
@@ -1107,10 +1109,11 @@ async function writeSandboxUserSettings(
     }
     const base = existing !== null && typeof existing === 'object' && !Array.isArray(existing) ? (existing as Record<string, unknown>) : {}
     const hooks = (base.hooks ?? {}) as Record<string, unknown>
-    const ourCommand = `node ${hookScriptSandboxPath}`
+    /** Up to 3.3.4 without the refusal at its end. */
+    const ourCommands: unknown[] = [`node ${hookScriptSandboxPath}`, `node ${hookScriptSandboxPath} || exit 2`]
     const isOurs = (entry: unknown): boolean =>
       Array.isArray((entry as { hooks?: unknown } | null)?.hooks) &&
-      ((entry as { hooks: unknown[] }).hooks).some((h) => (h as { command?: unknown } | null)?.command === ourCommand)
+      ((entry as { hooks: unknown[] }).hooks).some((h) => ourCommands.includes((h as { command?: unknown } | null)?.command))
     const pre = (Array.isArray(hooks.PreToolUse) ? hooks.PreToolUse : []).filter((e: unknown) => !isOurs(e))
     merged = { ...base, hooks: { ...hooks, PreToolUse: [...pre, ...ours.hooks.PreToolUse] } }
   }

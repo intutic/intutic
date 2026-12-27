@@ -579,7 +579,9 @@ export const DESTROY_TOKEN = 'action:destroy'
  * The (lower-cased) tool names whose `command` the classifier reads: every
  * harness's shell tool. The same list as the proxy's `SHELL_TOOLS` in
  * `actions.rs` (`hookActionParity.test.ts` holds them equal), so a hold the
- * proxy would classify is one the gate can hold before the call runs.
+ * proxy would classify is one the gate can hold before the call runs. A name
+ * that ends in one of them counts too, as `tool_is` there has it: `powershell`
+ * is Copilot's on Windows.
  * `run_shell_command` is Gemini CLI's, `run_command` Antigravity's and
  * `execute_command` Cline's.
  */
@@ -1009,7 +1011,7 @@ def _intutic_removes_outside_tree(args):
 ${PY_NEEDLE_HELPERS}
 
 def intutic_actions(tool, command):
-    if str(tool or "").lower() not in _INTUTIC_ACTION_TOOLS:
+    if not str(tool or "").lower().endswith(tuple(_INTUTIC_ACTION_TOOLS)):
         return " "
     text = drop_carried_text(str(command or ""))
     words = phrase_text(text)
@@ -1610,7 +1612,7 @@ function intuticCommandWords(command) {
 
 /** Space-padded action tokens for a shell command (" action:deploy "), or " ". */
 function intuticActions(toolName, command) {
-  if (INTUTIC_ACTION_TOOLS.indexOf(String(toolName || '').toLowerCase()) === -1) return ' ';
+  if (!INTUTIC_ACTION_TOOLS.some(function (t) { return String(toolName || '').toLowerCase().endsWith(t); })) return ' ';
   var text = dropCarriedText(String(command == null ? '' : command));
   var words = phraseText(text), out = ' ';
   for (var i = 0; i < INTUTIC_ACTION_NEEDLES.length; i++) {

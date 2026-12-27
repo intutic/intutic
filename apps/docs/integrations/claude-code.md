@@ -7,7 +7,7 @@ Integrate Intutic governance with [Claude Code](https://docs.anthropic.com/en/do
 Intutic governs Claude Code in three layers:
 
 - **Rules** — governance SOPs written to `.claude/rules/intutic-governance.md`, which Claude Code loads at launch alongside your `CLAUDE.md`. Your `CLAUDE.md` is not touched.
-- **A blocking gate** — a PreToolUse hook registered in `.claude/settings.json` and `~/.claude/settings.json` that runs `.intutic/hooks/claude-code-check.js` before every `Bash`, `Edit`, `Write`, `MultiEdit` and MCP (`mcp__*`) tool call and refuses the call with exit code 2 when it breaks a rule, plus `permissions.deny` entries derived from your SOPs.
+- **A blocking gate** — a PreToolUse hook registered in `.claude/settings.json` and `~/.claude/settings.json` that runs `.intutic/hooks/claude-code-check.js` before every `Bash`, `PowerShell`, `Monitor`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit` and MCP (`mcp__*`) tool call and refuses the call with exit code 2 when it breaks a rule, plus `permissions.deny` entries derived from your SOPs.
 - **Proxy routing** — LLM traffic through the Intutic proxy, and your MCP servers wrapped by the MCP governance proxy.
 
 ## Setup
@@ -88,18 +88,18 @@ Never commit secrets, API keys, or credentials to version control...
     "PreToolUse": [
       {
         "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "node /path/to/project/.intutic/hooks/claude-code-check.js", "timeout": 10, "onFailure": "block" }]
+        "hooks": [{ "type": "command", "command": "node /path/to/project/.intutic/hooks/claude-code-check.js || exit 2", "timeout": 86400, "onFailure": "block" }]
       }
     ]
   }
 }
 ```
 
-There is one PreToolUse entry each for `Bash`, `Edit`, `Write`, `MultiEdit` and `mcp__.*`. Your own PreToolUse hooks and every other setting are kept; only the Intutic entries are replaced each time they are written. `permissions.deny` gets the entries derived from your SOPs' blocked tools and patterns, added to your own: in the project file the entries an earlier install wrote give way to the current set, and in the user file they accumulate until `intutic disconnect` removes them. A settings file that is not plain JSON (for example one with comments) is left untouched and reported.
+There is one PreToolUse entry each for `Bash`, `PowerShell`, `Monitor`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit` and `mcp__.*`. Claude Code can also run a shell command with its `Monitor` tool and, on Windows, its `PowerShell` tool; a rule that names `Bash` applies to all three. Your own PreToolUse hooks and every other setting are kept; only the Intutic entries are replaced each time they are written. `permissions.deny` gets the entries derived from your SOPs' blocked tools and patterns, added to your own: in the project file the entries an earlier install wrote give way to the current set, and in the user file they accumulate until `intutic disconnect` removes them. A settings file that is not plain JSON (for example one with comments) is left untouched and reported.
 
-It also registers the same script with `--event post` under `PostToolUse` and `PostToolUseFailure`, matcher `Bash`. That post-tool call records whether a test run passed, for a [`requires_before: action:run_tests[ok] -> …`](/reference/harness-security-matrix#post-tool-outcome) rule, and always allows: the tool has already run. Claude Code fires `PostToolUseFailure` when a command exits non-zero, with an `error` starting `Exit code N`; a passing run is recognised by its runner's summary. `PostToolUseFailure` needs a Claude Code version that has the event (2.1 or later).
+It also registers the same script with `--event post` under `PostToolUse` and `PostToolUseFailure`, matcher `Bash|PowerShell`. That post-tool call records whether a test run passed, for a [`requires_before: action:run_tests[ok] -> …`](/reference/harness-security-matrix#post-tool-outcome) rule, and always allows: the tool has already run. Claude Code fires `PostToolUseFailure` when a command exits non-zero, with an `error` starting `Exit code N`; a passing run is recognised by its runner's summary. `PostToolUseFailure` needs a Claude Code version that has the event (2.1 or later).
 
-The gate fails closed: if it cannot read the tool call or crashes, the call is refused. `onFailure: "block"` has Claude Code 2.1.295 or later refuse it too when the gate was ended or could not start. Every decision is appended to `.intutic/events/hook-events.jsonl`<!-- ENTERPRISE_ONLY_START --> and, under `intutic connect`, forwarded to the control plane<!-- ENTERPRISE_ONLY_END -->.
+The gate fails closed: if it cannot read the tool call or crashes, the call is refused. `onFailure: "block"` has Claude Code 2.1.295 or later refuse it too when the hook was ended, timed out or could not start; `|| exit 2`, written differently on Windows, has an earlier version refuse it when the gate was ended or could not start. The gate itself answers within 9 seconds; the timeout of a day has an earlier version, which runs a call whose hook timed out, wait for it. To keep earlier versions out, an administrator can set `"requiredMinimumVersion": "2.1.295"` in Claude Code's [managed settings](https://code.claude.com/docs/en/settings). Every decision is appended to `.intutic/events/hook-events.jsonl`<!-- ENTERPRISE_ONLY_START --> and, under `intutic connect`, forwarded to the control plane<!-- ENTERPRISE_ONLY_END -->.
 
 The rules file is Intutic's own and is replaced each time it is written; keep your own instructions in `CLAUDE.md` or in other files in `.claude/rules/`. See [Where rule sets go](/guide/how-it-works#where-rule-sets-go).
 

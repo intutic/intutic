@@ -1406,7 +1406,7 @@ def _intutic_has_needle(words, needle, whole=False):
     return has_phrase(words, needle, whole)
 
 def intutic_actions(tool, command):
-    if str(tool or "").lower() not in _INTUTIC_ACTION_TOOLS:
+    if not str(tool or "").lower().endswith(tuple(_INTUTIC_ACTION_TOOLS)):
         return " "
     text = drop_carried_text(str(command or ""))
     words = phrase_text(text)
@@ -6711,7 +6711,7 @@ def _intutic_has_needle(words, needle, whole=False):
     return has_phrase(words, needle, whole)
 
 def intutic_actions(tool, command):
-    if str(tool or "").lower() not in _INTUTIC_ACTION_TOOLS:
+    if not str(tool or "").lower().endswith(tuple(_INTUTIC_ACTION_TOOLS)):
         return " "
     text = drop_carried_text(str(command or ""))
     words = phrase_text(text)
@@ -12023,7 +12023,7 @@ def _intutic_has_needle(words, needle, whole=False):
     return has_phrase(words, needle, whole)
 
 def intutic_actions(tool, command):
-    if str(tool or "").lower() not in _INTUTIC_ACTION_TOOLS:
+    if not str(tool or "").lower().endswith(tuple(_INTUTIC_ACTION_TOOLS)):
         return " "
     text = drop_carried_text(str(command or ""))
     words = phrase_text(text)
@@ -17324,7 +17324,7 @@ def _intutic_has_needle(words, needle, whole=False):
     return has_phrase(words, needle, whole)
 
 def intutic_actions(tool, command):
-    if str(tool or "").lower() not in _INTUTIC_ACTION_TOOLS:
+    if not str(tool or "").lower().endswith(tuple(_INTUTIC_ACTION_TOOLS)):
         return " "
     text = drop_carried_text(str(command or ""))
     words = phrase_text(text)

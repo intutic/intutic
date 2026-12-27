@@ -2533,18 +2533,30 @@ for (const g of GATES) {
       expect(wasBlocked(g, unrelated), `${g.name} held \`apt-get update\` as a database write`).toBe(false)
     })
 
-    it("holds a deploy run through Gemini CLI's shell tool, run_shell_command", async () => {
+    it.each(['run_shell_command', 'powershell'])("holds a deploy run through %s, Gemini CLI's shell tool and Copilot's on Windows", async (tool) => {
       // The classifier only reads the command of a tool on ACTION_TOOL_NAMES,
-      // and Gemini CLI's shell tool was not on it: the deploy classified as no
-      // action, so `review_before: action:deploy` let it run.
+      // and neither was on it: the deploy classified as no action, so
+      // `review_before: action:deploy` let it run.
       const snap = writeRulesFixture(join(home, `hold-gemini-${g.name}.rules`), [{
         id: 'sop.local.review_before.action:deploy', source: ' (action:deploy) ', subject: 'action', ignoreCase: true, severity: 'hold',
         reason: 'Held for human review: action:deploy — declared in review_before:', rationale: '', matches: [], notMatches: [],
       }], 'ws_test')
-      const held = await runGate(g, { command: 'git push origin main' }, { tool: 'run_shell_command', snapshot: snap })
-      assertCleanExit(g, held, 'a deploy through run_shell_command under a hold rule')
-      expect(wasBlocked(g, held), `${g.name} let a held deploy run through run_shell_command`).toBe(true)
+      const held = await runGate(g, { command: 'git push origin main' }, { tool, snapshot: snap })
+      assertCleanExit(g, held, `a deploy through ${tool} under a hold rule`)
+      expect(wasBlocked(g, held), `${g.name} let a held deploy run through ${tool}`).toBe(true)
       expect(held.stderr).toMatch(/HELD/)
+    })
+
+    it.runIf(g.name === 'claudeCode')("applies a rule on Bash to PowerShell and Monitor, which Claude Code has beside it", async () => {
+      const snap = writeRulesFixture(join(home, `hold-powershell-${g.name}.rules`), [{
+        id: 'sop.local.review_before.Bash', source: ' (Bash) ', subject: 'tool', ignoreCase: false, severity: 'hold',
+        reason: 'Held for human review: Bash — declared in review_before:', rationale: '', matches: [], notMatches: [],
+      }], 'ws_test')
+      for (const [tool, held] of [['Bash', true], ['PowerShell', true], ['Monitor', true], ['Glob', false]] as const) {
+        const r = await runGate(g, { command: 'echo hi' }, { tool, snapshot: snap })
+        assertCleanExit(g, r, `${tool} under a hold on Bash`)
+        expect(wasBlocked(g, r), tool).toBe(held)
+      }
     })
 
     if (g.contract === 'stdout-cancel' || g.contract === 'stdout-decision-deny') {
