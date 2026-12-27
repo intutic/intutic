@@ -4834,7 +4834,7 @@ does not start the agent.
 | Does not work for the agent | `sudo`, `open`, `launchctl`, AppleScript, its own sandbox | `sudo`, its own sandbox | – |
 | While it runs | No sign of it in the project | Settings files that did not exist are there, empty, and `git status` can show them. They are removed afterwards | The same. The files are locked for you and your other programs too |
 | It ends | With the agent | With the agent | When the agent and all it started have ended. `exec` names what is still running |
-| Not locked | | With a kernel before 5.2, or without Perl: a protected file that is a link, which can then be pointed at another file. `exec` names each one | |
+| Not locked | | With a kernel before 5.2, without Perl, or [on Ubuntu](#lock-gates-ubuntu): a protected file or folder that is a link, which can then be pointed somewhere else. `exec` names each one | |
 
 - **Turn the agent's own sandbox off** on macOS and Linux, such as Codex's or Claude Code's sandboxed Bash: under the
   lock it cannot start. Where you need it, or `sudo`, use [`intutic gates install --system`](#system-gates) instead.
@@ -4842,6 +4842,9 @@ does not start the agent.
   answer to "always allow". Set them outside the lock, or use `gates install --system`, which leaves those files alone.
 - **On macOS and Linux it covers what this command starts,** not a program that was already running, such as Docker or
   tmux. `gates install --system` covers those too.
+- **On Linux, a locked file that something outside the lock replaces,** such as your editor or `intutic gates install`,
+  is no longer locked for an agent that is already running. `exec` still puts back what the agent changes in it. Start
+  the agent again to lock the new file.
 - **On Windows, if an administrator ends the program that holds the files,** they stay locked until you sign in again.
 - What it does not reach is under [What keeps a gate in force](/reference/harness-security-matrix#kept-in-force).
 
@@ -4853,6 +4856,23 @@ intutic exec --lock-gates -- claude
 intutic exec -- aider --model openai/gpt-4o
 intutic exec -- python my_agent.py
 ```
+
+##### On Ubuntu {#lock-gates-ubuntu}
+
+Ubuntu 24.04 lets a program create namespaces only when an AppArmor profile allows it, and has none for bubblewrap
+switched on. `exec` then stops with `setting up uid map: Permission denied`. Ubuntu supplies the profile in a package;
+this switches it on:
+
+```bash
+sudo apt install bubblewrap apparmor-profiles
+sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+```
+
+With this profile the files themselves are locked, but a link cannot be: if, for example, `~/.claude` is a link into a
+dotfiles folder, it can be pointed somewhere else. `exec` names such a link when it starts, and puts the gate's
+registration back in the new place within about a second. Use a real folder there to have it locked, or
+[`intutic gates install --system`](#system-gates).
 
 ---
 

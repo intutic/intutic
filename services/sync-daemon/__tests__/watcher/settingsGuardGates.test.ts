@@ -212,6 +212,18 @@ describe('settings guard: configs that name the gate', () => {
     expect(JSON.parse(await fs.readFile(project, 'utf-8'))).toEqual({ hooks: {} })
   })
 
+  it('is not kept busy by a long row of slashes beside the gate', async () => {
+    await install(GATES.find((g) => g.name === 'codex')!)
+    const file = path.join(home, '.codex', 'hooks.json')
+    const doc = JSON.parse(await fs.readFile(file, 'utf-8'))
+    doc.hooks.PreToolUse[0].hooks[0].command = `${'/'.repeat(300_000)} codex-check.js`
+    await fs.writeFile(file, JSON.stringify(doc))
+    const start = performance.now()
+    expect(await guardFile(file)).toBe(true)
+    expect(performance.now() - start).toBeLessThan(5_000)
+    expect(await guardFile(file), 'the gate is registered again').toBe(false)
+  }, 60_000)
+
   it("puts GitHub Copilot's hook files back", async () => {
     await install(GATES.find((g) => g.name === 'githubCopilot')!)
     for (const file of [

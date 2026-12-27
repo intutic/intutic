@@ -56,7 +56,8 @@ export interface OriginalRecord {
 }
 
 export function sha256(content: string | Buffer): string {
-  return node_crypto.createHash('sha256').update(content).digest('hex')
+  // Tells whether a file changed. A file with a key in it is no stored password.
+  return node_crypto.createHash('sha256').update(content).digest('hex') // codeql[js/insufficient-password-hash]
 }
 
 /** The directory whose `.intutic/originals` holds `filePath`'s record. */

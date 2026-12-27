@@ -149,7 +149,8 @@ export function snapshotRulesVerify(text: string): boolean {
   const header = lines.find((l) => l.startsWith('#digest '))
   if (!header) return false
   const body = lines.filter((l) => l && !l.startsWith('#')).join('\n')
-  return createHash('sha256').update(body).digest('hex').slice(0, 32) === header.slice(8).trim()
+  // A checksum of the rules, not a stored password.
+  return createHash('sha256').update(body).digest('hex').slice(0, 32) === header.slice(8).trim() // codeql[js/insufficient-password-hash]
 }
 
 /**

@@ -255,7 +255,8 @@ export async function runExec(
   const unguard = await keepWhileRunning(exe)
   console.log('')
 
-  launch(...(lock?.command(exe, args) ?? [exe, args]), childEnv, async () => {
+  const [file, fileArgs] = lock?.command(exe, args) ?? [exe, args]
+  launch(file, fileArgs, childEnv, async () => {
     await unguard()
     await lock?.release()
   })

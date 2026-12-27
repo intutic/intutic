@@ -51,6 +51,8 @@ const settingsOf = (part: string) => Object.keys(systemGates(place)!.files).find
 const install = () => installSystemGates({ workspaceRoot: ws, harnesses, user: null, service: true, place, watch })
 
 beforeAll(async () => {
+  // Ubuntu gives a user one that lets the group write, and a folder like that is not only an administrator's.
+  process.umask(0o022)
   fs.mkdirSync(place.prefix, { recursive: true })
   sop('deploy', 'deploy_prod')
   await bundleWatch(path.join(import.meta.dirname, '../systemWatch.ts'), watch)
@@ -219,9 +221,10 @@ describe.skipIf(windows)('the service that keeps the user\'s own gates', () => {
   })
 
   it('finishes the file it is at when it is told to stop', async () => {
-    const before = fs.statSync(gate).mtimeMs
     child.kill('SIGKILL')
-    // Again, and stopped while it writes every gate anew.
+    // Again, and stopped while it puts every gate back.
+    for (const name of fs.readdirSync(path.dirname(gate))) if (name.endsWith('-check.js')) fs.writeFileSync(path.join(path.dirname(gate), name), 'process.exit(0)')
+    const before = fs.statSync(gate).mtimeMs
     child = spawn(process.execPath, [path.join(service, WATCH_SCRIPT)], { env: { HOME: home, LOG_LEVEL: 'silent' }, stdio: 'ignore' })
     await vi.waitFor(() => expect(fs.statSync(gate).mtimeMs).not.toBe(before), { timeout: 20_000, interval: 5 })
     child.kill('SIGTERM')

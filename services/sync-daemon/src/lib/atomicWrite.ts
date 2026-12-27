@@ -73,7 +73,8 @@ export function trustsOnlyOwnWrites(): boolean {
  * directory (a rename is only atomic within one filesystem), written, given
  * its final mode, flushed to disk, then renamed over the target. On any
  * failure the temp file is removed and the error rethrown; the target is then
- * untouched. The parent directory must exist.
+ * untouched. The parent directory must exist. A file that is `content` already
+ * is left alone.
  */
 export async function writeFileAtomic(
   file: string,
@@ -82,6 +83,10 @@ export async function writeFileAtomic(
 ): Promise<void> {
   const target = options.followSymlink ? await linkTarget(file) : file
   const mode = options.mode ?? (await currentMode(target))
+  if (await says(target, content, mode)) {
+    if (typeof content === 'string') written.set(file, content)
+    return
+  }
   // pid + counter is unique among live writers; the random part keeps a temp
   // left behind by a crashed process whose pid came round again from
   // colliding. `wx` refuses an existing path, a planted symlink included.
@@ -101,6 +106,22 @@ export async function writeFileAtomic(
     await handle?.close().catch(() => undefined)
     await fs.rm(tmp, { force: true }).catch(() => undefined)
     throw err
+  }
+}
+
+/**
+ * Whether `file` is this text already, in a file of this user's with no second
+ * name. Then it stays: where an agent has it as a read-only mount
+ * (`exec --lock-gates` on Linux, the sandbox), Linux takes the mount away when
+ * the file is replaced. Never on Windows, which has no `getuid`.
+ */
+async function says(file: string, content: string | Uint8Array, mode: number | undefined): Promise<boolean> {
+  try {
+    const stat = await fs.lstat(file)
+    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || (stat.mode & 0o7777) !== mode) return false
+    return (await fs.readFile(file)).equals(Buffer.from(content))
+  } catch {
+    return false
   }
 }
 

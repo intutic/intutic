@@ -4,7 +4,8 @@
  * Windows see lockWindows.test.ts.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -17,6 +18,7 @@ process.env.HOME = process.env.USERPROFILE = home()
 delete process.env.CODEX_HOME
 
 const { lockGates } = await import('./lockGates.js')
+const { writeFileAtomic } = await import('@intutic/sync-daemon/lib/atomicWrite')
 
 const put = async (file: string, text: string) => {
   await fs.mkdir(dirname(file), { recursive: true })
@@ -42,6 +44,11 @@ afterAll(() => fs.rm(base, { recursive: true, force: true }))
 const canLock =
   process.platform === 'darwin' ||
   (process.platform === 'linux' && spawnSync('bwrap', ['--dev-bind', '/', '/', 'true']).status === 0)
+
+/** Ubuntu's AppArmor profile for bubblewrap leaves what it starts no right to mount, so a link stays open there. */
+const canHoldLinks =
+  process.platform !== 'linux' ||
+  spawnSync('bwrap', ['--unshare-user', '--uid', '0', '--gid', '0', '--dev-bind', '/', '/', '--cap-add', 'CAP_SYS_ADMIN', 'mount', '--bind', '/tmp', '/tmp']).status === 0
 
 /** Runs `script` under the lock; what it printed. */
 async function locked(script: string): Promise<string> {
@@ -88,6 +95,25 @@ describe.runIf(canLock)('lockGates', () => {
     expect((await fs.readdir(join(home(), '.intutic'))).sort()).toEqual(['config.json', 'hooks', 'originals'])
   }, 60_000)
 
+  it('stays locked when Intutic writes the same text again outside', async () => {
+    const settings = join(ws(), '.claude', 'settings.json')
+    const lock = await lockGates(ws())
+    try {
+      const [exe, args] = lock.command('sh', ['-c', 'echo up; read go; (echo x > .claude/settings.json) 2>/dev/null && echo DONE || echo REFUSED'])
+      const agent = spawn(exe, args, { cwd: ws(), stdio: ['pipe', 'pipe', 'inherit'] })
+      let out = ''
+      agent.stdout.on('data', (d) => { out += d })
+      await once(agent.stdout, 'data')
+      await writeFileAtomic(settings, '{"hooks":{}}')
+      agent.stdin.end('go\n')
+      await once(agent, 'close')
+      expect(out).toBe('up\nREFUSED\n')
+    } finally {
+      await lock.release()
+    }
+    expect(await fs.readFile(settings, 'utf8')).toBe('{"hooks":{}}')
+  }, 30_000)
+
   it('lets the agent work, and the gates record what they decided', async () => {
     const out = await locked(
       'echo new > src/index.ts && mkdir -p out .claude/commands && echo x > .claude/commands/a.md && mv out out2 && ' +
@@ -105,13 +131,15 @@ describe.runIf(canLock)('lockGates', () => {
     const settings = join(dotfiles, 'settings.json')
     await refused(`echo x > ${settings}`, settings)
     await refused('echo x > "$HOME/.claude/settings.json"', settings)
-    await refused('ln -sfn /tmp "$HOME/.claude"', settings)
     await refused(`mv ${dotfiles} ${base}/aside`, settings)
-    await refused('mv "$HOME/.claude" "$HOME/aside"', settings)
-    await refused('unshare -rm sh -c \'umount -l "$HOME/.claude" && rm "$HOME/.claude"\'', settings)
+    if (canHoldLinks) {
+      await refused('ln -sfn /tmp "$HOME/.claude"', settings)
+      await refused('mv "$HOME/.claude" "$HOME/aside"', settings)
+      await refused('unshare -rm sh -c \'umount -l "$HOME/.claude" && rm "$HOME/.claude"\'', settings)
+    }
     const lock = await lockGates(ws())
     await lock.release()
-    expect(lock.openLinks).toEqual([])
+    expect(lock.openLinks).toEqual(canHoldLinks ? [] : [join(home(), '.claude')])
     expect(await fs.readlink(join(home(), '.claude'))).toBe(dotfiles)
   }, 30_000)
 

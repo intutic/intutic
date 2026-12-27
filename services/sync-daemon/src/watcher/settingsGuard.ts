@@ -228,7 +228,7 @@ async function reportTamper(
       ...event,
       workspaceId: await resolveWorkspaceId(workspaceRoot),
       timestamp: new Date().toISOString(),
-      incidentId: crypto.createHash('sha1').update(event.filePath + Date.now()).digest('hex').slice(0, 16),
+      incidentId: crypto.randomBytes(8).toString('hex'),
       // Made once and resent with this line: processed once however often the drain retries.
       eventId: crypto.randomBytes(16).toString('hex'),
     }) + '\n'
@@ -618,6 +618,23 @@ function entriesNaming(doc: unknown, marker: string, at = ''): string[] {
 }
 
 /**
+ * `entry` with the absolute folder of each gate in it left out. Not one regular
+ * expression: another program can fill the file with slashes, and that would
+ * keep the guard busy.
+ */
+function withoutGateFolder(entry: string): string {
+  const parts = entry.split(/(\.intutic[\\/]+hooks[\\/]+)/)
+  let out = ''
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const before = parts[i]!
+    const word = Math.max(before.lastIndexOf('"'), before.lastIndexOf("'")) + 1
+    const slash = before.slice(word).search(/[\\/]/)
+    out += slash < 0 ? before + parts[i + 1]! : before.slice(0, word + slash).replace(/[A-Za-z]:$/, '')
+  }
+  return out + parts[parts.length - 1]!
+}
+
+/**
  * Whether the file still registers the gate: it names it, and no entry this
  * process wrote there is gone or altered. The gate's directory is not compared
  * in a user-level file, which a sync of another workspace may have pointed at
@@ -628,7 +645,7 @@ function registersGate(raw: string, r: GateRegistration, workspaceRoot: string):
   const parse = r.comments ? jsoncValue : (text: string): unknown => JSON.parse(text)
   const entries = (text: string): string[] => {
     const found = entriesNaming(parse(text), r.marker)
-    return r.file.startsWith(workspaceRoot + path.sep) ? found : found.map((e) => e.replace(/(?:[A-Za-z]:)?[\\/][^"']*?\.intutic[\\/]+hooks[\\/]+/g, ''))
+    return r.file.startsWith(workspaceRoot + path.sep) ? found : found.map(withoutGateFolder)
   }
   try {
     if (r.intact && !r.intact(parse(raw))) return false
