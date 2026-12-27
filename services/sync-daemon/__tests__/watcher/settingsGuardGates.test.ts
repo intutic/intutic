@@ -42,6 +42,13 @@ let codexTrustedBefore: typeof import('../../src/watcher/codexTrust.js').codexTr
 const guardFile = (file: string) => guard.guardSettingsFile(file, root, [], PROXY_URL)
 const exists = (file: string) => fs.access(file).then(() => true, () => false)
 
+/** The guard from the same modules as the writers {@link install} imports: each remembers what it wrote. */
+async function load(): Promise<void> {
+  guard = await import('../../src/watcher/settingsGuard.js')
+  ;({ rememberCodexTrust, codexTrustedBefore } = await import('../../src/watcher/codexTrust.js'))
+  ;({ startWatcher } = await import('../../src/watcher/driftWatcher.js'))
+}
+
 beforeAll(async () => {
   home = await fs.mkdtemp(path.join(os.tmpdir(), 'intutic-guard-gates-home-'))
   root = path.join(home, 'project')
@@ -50,9 +57,7 @@ beforeAll(async () => {
   process.env.INTUTIC_WORKSPACE_ID = 'ws_test'
   delete process.env.CODEX_HOME
   delete process.env.DSH_HOME
-  guard = await import('../../src/watcher/settingsGuard.js')
-  ;({ rememberCodexTrust, codexTrustedBefore } = await import('../../src/watcher/codexTrust.js'))
-  ;({ startWatcher } = await import('../../src/watcher/driftWatcher.js'))
+  await load()
 })
 
 afterAll(async () => {
@@ -147,6 +152,7 @@ describe('settings guard: gate files', () => {
       await (await import('../../src/disconnect/originals.js')).writeGateFile(file, root, theirs)
       expect(await guardFile(file), name).toBe(false)
       expect(await fs.readFile(file, 'utf-8')).toBe(theirs)
+      await load()
     }
   }, 30_000)
 
