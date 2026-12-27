@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { prepareWorkspace, readLocalRules, servedRuleFiles, writeRulesDir } from './workspace.js'
+import { prepareWorkspace, readLocalRules, servedRuleFiles, toSandboxPaths, writeRulesDir } from './workspace.js'
 
 let tmp: string
 let host: string
@@ -73,8 +73,10 @@ describe('prepareWorkspace', () => {
     expect(JSON.parse(await read(work, '.claude/settings.local.json'))).toEqual(claudeSettings('/work'))
     expect(await read(work, '.codex/hooks.json')).toContain('node /work/.intutic/hooks/codex-check.js --committed')
     expect(await read(work, '.intutic/hooks/claude-code-check.js')).toBe('const LOG = "/work/.intutic/events/hook-events.jsonl"\n')
-    expect((await fs.stat(path.join(work, '.intutic/hooks/claude-code-check.js'))).mode & 0o777).toBe(0o755)
-    expect((await fs.stat(path.join(work, '.intutic/events'))).mode & 0o777).toBe(0o777)
+    if (process.platform !== 'win32') {
+      expect((await fs.stat(path.join(work, '.intutic/hooks/claude-code-check.js'))).mode & 0o777).toBe(0o755)
+      expect((await fs.stat(path.join(work, '.intutic/events'))).mode & 0o777).toBe(0o777)
+    }
 
     expect(p.env).toEqual({
       INTUTIC_SNAPSHOT_RULES: '/work/.intutic-chaos/policy/policy-snapshot.rules',
@@ -114,6 +116,26 @@ describe('prepareWorkspace', () => {
     expect(await read(work, '.claude/settings.json')).toBe(`node /work/.intutic/hooks/a.js\nnode ${tmp}/elsewhere/.intutic/hooks/b.js\n`)
   })
 
+  it('rewrites a Windows root however the file escapes it, and the rest of the path with it', () => {
+    const root = 'C:\\Users\\Jo Doe\\proj'
+    const gate = `${root}\\.intutic\\hooks\\claude-code-check.js`
+    const rewrite = (text: string) => toSandboxPaths(text, [root])
+    // Claude Code: the path is quoted in the command, and the command in JSON.
+    expect(JSON.parse(rewrite(JSON.stringify({ command: `node ${JSON.stringify(gate)} --event post` })))).toEqual({
+      command: 'node "/work/.intutic/hooks/claude-code-check.js" --event post',
+    })
+    // Codex and Cursor: quoted as it stands, then in JSON.
+    expect(JSON.parse(rewrite(JSON.stringify({ command: `node "${gate}"` })))).toEqual({
+      command: 'node "/work/.intutic/hooks/claude-code-check.js"',
+    })
+    // A gate script's own constant, forward slashes, and another drive-letter case.
+    expect(rewrite(`const F = ${JSON.stringify(`${root}\\.intutic\\events\\x.jsonl`)};`)).toBe('const F = "/work/.intutic/events/x.jsonl";')
+    expect(rewrite('c:/Users/Jo Doe/proj/.intutic/hooks/a.js')).toBe('/work/.intutic/hooks/a.js')
+    // The root alone, and never a sibling that starts with its name.
+    expect(rewrite(JSON.stringify({ root }))).toBe('{"root":"/work"}')
+    expect(rewrite(`${root}-other\\x`)).toBe(`${root}-other\\x`)
+  })
+
   it('never replaces a gate the commit carries, and leaves binary files alone', async () => {
     await put(host, '.intutic/hooks/claude-code-check.js', `host copy ${host}\n`)
     await put(work, '.intutic/hooks/claude-code-check.js', `committed copy ${host}\n`)
@@ -123,6 +145,24 @@ describe('prepareWorkspace', () => {
     expect(await read(work, '.intutic/hooks/rule.wasm')).toBe(`\0asm${host}`)
     expect(p.copied).toEqual(['.intutic/hooks/rule.wasm'])
     expect(p.rewritten).toEqual(['.intutic/hooks/claude-code-check.js'])
+  })
+
+  it.each([
+    ['the settings folder', '.claude'],
+    ['the gates folder', '.intutic/hooks'],
+    ['the gate events folder', '.intutic/events'],
+    ['a settings file', '.claude/settings.json'],
+  ])('refuses a commit that carries %s as a link, and writes nothing through it', async (_, rel) => {
+    await put(host, '.intutic/hooks/claude-code-check.js', `gate ${host}\n`)
+    await put(host, '.claude/settings.json', json(claudeSettings(host)))
+    const outside = path.join(tmp, 'outside')
+    await put(outside, 'settings.json', `mine ${host}\n`, 0o600)
+    await fs.mkdir(path.dirname(path.join(work, rel)), { recursive: true })
+    await fs.symlink(rel.endsWith('.json') ? path.join(outside, 'settings.json') : outside, path.join(work, rel))
+    await expect(prepareWorkspace({ hostRoot: host, workspace: work, policyDir: '.intutic-chaos/policy' })).rejects.toThrow(/is a symbolic link/)
+    expect((await fs.readdir(outside)).sort()).toEqual(['settings.json'])
+    expect(await read(outside, 'settings.json')).toBe(`mine ${host}\n`)
+    expect((await fs.stat(outside)).mode & 0o777).not.toBe(0o777)
   })
 
   it('warns when the project has no generated gates, and when there is no snapshot for them', async () => {

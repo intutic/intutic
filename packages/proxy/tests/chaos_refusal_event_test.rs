@@ -245,7 +245,7 @@ async fn record() -> Recorded {
         std::fs::write(rules.join(format!("{stem}.md")), content).expect("rule file");
     }
     // Without a plan the proxy appends its traces under the home directory.
-    std::env::set_var("HOME", &home);
+    std::env::set_var(intutic_proxy::paths::HOME_VAR, &home);
     std::env::set_var("INTUTIC_SOPS_DIR", &rules);
 
     let upstream = MockServer::start().await;
@@ -320,13 +320,9 @@ async fn run_cases() -> BTreeMap<&'static str, Reply> {
         axum::serve(listener, app).await.ok();
     });
 
-    // Runtime-assembled: no contiguous credential-shaped literal in source.
-    let key = [
-        "Bearer vk_",
-        "0123456789abcdef0123456789abcdef",
-        "_ws_refusal_test",
-    ]
-    .concat();
+    // The agent's own provider key: a chaos run's proxy serves a caller on
+    // the key it brought, never on the operator's.
+    let key = ["Bearer ", "test", "-agent-", "key"].concat();
     let client = reqwest::Client::new();
     let mut replies = BTreeMap::new();
     for case in &CASES {

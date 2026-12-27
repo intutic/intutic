@@ -62,14 +62,14 @@ Every LLM request from your agents flows through the Intutic proxy. The proxy is
 | Codex | `~/.codex/config.toml`, `~/.codex/hooks.json`, `.codex/hooks.json`, `.env.intutic` | `openai_base_url`, a PreToolUse hook, and `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` for shells that source the env file |
 | OpenHands | `config.toml` | `[llm] base_url` merged in, plus a PreToolUse hook in `.openhands/hooks.json` |
 | n8n | `~/.intutic/hooks/n8n-governance-hook.js` | External hook the n8n server loads through `EXTERNAL_HOOK_FILES` |
-| Cline | `.clinerules/hooks/PreToolUse` | PreToolUse hook; the base URL is set by hand in Cline's settings panel |
+| Cline | `.clinerules/hooks/PreToolUse`, and `PreToolUse.ps1` beside it on Windows | PreToolUse hook; the base URL is set by hand in Cline's settings panel |
 | Roo Code | none | Base URL set by hand in Roo Code's settings panel; no hook system |
 | Continue | `~/.continue/config.yaml` | `apiBase` on each OpenAI and Anthropic model (no gate: `cn` never fires its PreToolUse hooks) |
 | Claude Desktop | `claude_desktop_config.json` | MCP server wrapping; no proxy override (the file is drift-watched) |
-| Goose | `~/.agents/plugins/intutic-governance/hooks/hooks.json`, `~/.config/goose/config.yaml` | JSON plugin hook structure, plus the proxy URL |
+| Goose | `~/.agents/plugins/intutic-governance/hooks/hooks.json`, `~/.config/goose/config.yaml` (`%APPDATA%\Block\goose\config\config.yaml` on Windows) | JSON plugin hook structure, plus the proxy URL |
 | Open WebUI | `~/.open-webui/intutic-governance-filter.py` | Python inlet() filter hook |
 | OpenClaw | `~/.openclaw/openclaw.json`, `~/.intutic/hooks/openclaw/intutic-governance.cjs` | `before_tool_call` plugin, listed in `plugins.load.paths` and enabled in `plugins.entries` |
-| Hermes | `~/.hermes/config.yaml`, `~/.intutic/hooks/hermes-check.sh` | Shell hook registered under `hooks.pre_tool_call` |
+| Hermes | `~/.hermes/config.yaml` (`%LOCALAPPDATA%\hermes\config.yaml` on Windows), `~/.intutic/hooks/hermes-check.sh` | Shell hook registered under `hooks.pre_tool_call` |
 | Pi | `~/.pi/agent/extensions/intutic-governance.js`, `~/.pi/agent/models.json` | `tool_call` extension; `baseUrl` for the Anthropic and OpenAI providers |
 
 Where the rule sets themselves go is a separate question; see [Where rule sets go](#where-rule-sets-go).

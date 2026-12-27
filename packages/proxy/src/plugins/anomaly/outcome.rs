@@ -600,7 +600,8 @@ fn result_text(v: &serde_json::Value) -> String {
 /// Does this call change files? Q1: an `[ok]` is stale after one
 /// (`isFileWriteCall`): a path mutation the change manifest records, or a
 /// shell command naming one of `actions::FILE_WRITE_SHELL_PHRASES`
-/// (`sed -i`, `git checkout`, …) in its `command`, `cmd` or `script`.
+/// (`sed -i`, `git checkout`, …) in its `command`, `cmd` or `script`, the key
+/// in any letter case and every spelling of it.
 pub fn is_file_write(call: &ToolInvocation) -> bool {
     if call.source != InvocationSource::Call {
         return false;
@@ -617,14 +618,9 @@ pub fn is_file_write_call(tool: &str, input: &serde_json::Value) -> bool {
     if !tool_is(tool, SHELL_TOOLS) {
         return false;
     }
-    let Some(command) = input.as_object().and_then(|o| {
-        ["command", "cmd", "script"]
-            .iter()
-            .find_map(|k| o.get(*k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()))
-    }) else {
-        return false;
-    };
-    crate::plugins::anomaly::actions::is_file_write_command(command)
+    crate::manifest::keyed(input, &["command", "cmd", "script"])
+        .iter()
+        .any(|c| crate::plugins::anomaly::actions::is_file_write_command(c))
 }
 
 /// The record of the last `action:run_tests` result in `history`, paired to

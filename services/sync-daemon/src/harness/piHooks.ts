@@ -165,8 +165,9 @@ async function intuticEvaluate(event, ctx) {
     try { logEvent('tool_blocked', tool, reason); } catch (e) {}
     throw new Error(reason);
   }
-  const target = input.path || input.file_path || input.filePath || input.target || '';
-  const command = input.command || input.cmd || input.script || '';
+  // Each key in any letter case, every spelling of it (intuticArg).
+  const target = intuticArg(input, ['path', 'file_path', 'filepath', 'target']);
+  const command = intuticArg(input, ['command', 'cmd', 'script']);
   await intuticGateWithDecide(tool, target, command, logEvent, _intuticWsId, input, _intuticSessionId);
   logEvent('tool_allowed', tool, '');
 }

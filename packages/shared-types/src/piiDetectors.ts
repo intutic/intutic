@@ -7,8 +7,7 @@
  * cannot read this package, and this package ships to npm without the Rust
  * tree — hence two copies, each tested against the other (`dlp/pii.rs` and
  * the MCP proxy's `dlpPii.test.ts`). The validators the definition names are
- * implemented in `packages/proxy/src/dlp/pii.rs` and
- * `packages/mcp-proxy/src/dlpPii.ts`.
+ * implemented in `packages/proxy/src/dlp/pii.rs` and `./piiDetect.ts`.
  */
 import { z } from 'zod'
 import definition from './piiDetectors.json'

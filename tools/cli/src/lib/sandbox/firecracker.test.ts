@@ -72,7 +72,8 @@ describe('FirecrackerBackend.health', () => {
   })
 })
 
-describe('firecracker-launch.sh', () => {
+// The script runs on a Linux host.
+describe.skipIf(process.platform === 'win32')('firecracker-launch.sh', () => {
   const script = resolve(__dirname, '../../../resources/sandbox/firecracker-launch.sh')
 
   /** The console logs the script leaves in /tmp, which it never removes. */
@@ -144,7 +145,7 @@ describe('firecracker-launch.sh', () => {
 
   // The port goes into a firewall rule. nft reads a leading zero as octal, so
   // `010` would open port 8.
-  it('takes only a port for --proxy-port, before touching the host', async () => {
+  it.skipIf(process.platform === 'win32')('takes only a port for --proxy-port, before touching the host', async () => {
     for (const port of ['', 'abc', '0', '010', '70000', '4000; drop', '4000\naccept']) {
       const res = await launch(withKey, ['--proxy-port', port])
       expect(res.status, JSON.stringify(port)).toBe(2)

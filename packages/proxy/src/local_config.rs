@@ -122,7 +122,7 @@ mod tests {
     fn fresh_home() -> (std::sync::MutexGuard<'static, ()>, tempfile_dir::TempDir) {
         let guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile_dir::TempDir::new();
-        std::env::set_var("HOME", dir.path());
+        std::env::set_var(crate::paths::HOME_VAR, dir.path());
         *LOCAL_CONFIG_CACHE.lock().unwrap() = None;
         (guard, dir)
     }

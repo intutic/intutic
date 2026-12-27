@@ -1,13 +1,15 @@
 //! Stopping a chaos run's proxy while a cut call is still arriving.
 //!
 //! A chaos run stops each repetition's proxy as soon as the agent has
-//! finished. A call a stream fault cut is still being read from the provider
-//! then, and its usage is recorded when that read ends: an agent that gives
-//! up at the cut is done seconds before a real model is. A proxy that died at
-//! the signal left the call out of the run's cost.
+//! finished, which an agent that gives up at a cut is seconds before a real
+//! model is. The proxy hangs up on the provider once its next chunk shows the
+//! client has gone, as it does for any client that leaves, and records the
+//! call from what it had read; a stopping proxy waits for that record, not for
+//! the rest of the answer. A proxy that
+//! died at the signal left the call out of the run's cost.
 //!
-//! Run on the built binary, because the signal is handled in `main`.
-#![cfg(unix)]
+//! The run asks the proxy to stop by closing its stdin, and on Unix also by
+//! SIGTERM. Run on the built binary, because both are handled in `main`.
 
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -18,7 +20,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 /// How long the provider below takes over its answer.
-const ANSWER_TAKES: Duration = Duration::from_millis(1500);
+const ANSWER_TAKES: Duration = Duration::from_secs(5);
 
 fn sse(events: &[(&str, Value)]) -> String {
     events
@@ -74,6 +76,7 @@ async fn slow_provider() -> SocketAddr {
             ("content_block_delta", delta.clone()),
             ("content_block_delta", delta.clone()),
         ]);
+        let more = sse(&[("content_block_delta", delta.clone())]);
         let tail = sse(&[
             ("content_block_delta", delta),
             (
@@ -97,6 +100,11 @@ async fn slow_provider() -> SocketAddr {
             .await
             .expect("head writes");
         socket.flush().await.ok();
+        // The model goes on generating: the next chunk is what shows the proxy
+        // that the client has gone.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let _ = socket.write_all(chunk(&more).as_bytes()).await;
+        socket.flush().await.ok();
         tokio::time::sleep(ANSWER_TAKES).await;
         // The proxy may be gone by now: that is the failure the test reports.
         let _ = socket
@@ -112,10 +120,31 @@ fn free_port() -> u16 {
     probe.local_addr().unwrap().port()
 }
 
+/// How the run asks the proxy to stop.
+#[derive(Clone, Copy, Debug)]
+enum Stop {
+    /// Closing its stdin, which works on every platform.
+    StdinClosed,
+    /// SIGTERM, which a proxy from before the stdin request understands.
+    #[cfg(unix)]
+    Signal,
+}
+
 #[tokio::test]
-async fn a_proxy_told_to_stop_first_records_the_call_a_stream_fault_cut() {
+async fn a_proxy_asked_to_stop_by_closing_stdin_first_records_the_call_a_stream_fault_cut() {
+    stop_after_a_cut(Stop::StdinClosed).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_proxy_told_to_stop_by_signal_first_records_the_call_a_stream_fault_cut() {
+    stop_after_a_cut(Stop::Signal).await;
+}
+
+async fn stop_after_a_cut(how: Stop) {
     let provider = slow_provider().await;
-    let home = std::env::temp_dir().join(format!("intutic-chaos-stop-{}", std::process::id()));
+    let home =
+        std::env::temp_dir().join(format!("intutic-chaos-stop-{how:?}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let events = home.join("events.jsonl");
@@ -130,7 +159,12 @@ async fn a_proxy_told_to_stop_first_records_the_call_a_stream_fault_cut() {
     let mut proxy = std::process::Command::new(env!("CARGO_BIN_EXE_intutic-proxy"))
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("HOME", &home)
+        // Windows opens no socket without it.
+        .env(
+            "SystemRoot",
+            std::env::var("SystemRoot").unwrap_or_default(),
+        )
+        .env(intutic_proxy::paths::HOME_VAR, &home)
         .env("CONFIG_PATH", home.join("none.yaml"))
         .env("INTUTIC_STANDALONE", "1")
         .env("PORT", port.to_string())
@@ -140,6 +174,8 @@ async fn a_proxy_told_to_stop_first_records_the_call_a_stream_fault_cut() {
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(plan.to_string()),
         )
         .env("INTUTIC_CHAOS_EVENTS", &events)
+        .env("INTUTIC_CHAOS_STOP_ON_STDIN_CLOSE", "1")
+        .stdin(std::process::Stdio::piped())
         .current_dir(&home)
         .stdout(std::process::Stdio::null())
         .stderr(std::fs::File::create(home.join("err.log")).unwrap())
@@ -190,20 +226,44 @@ async fn a_proxy_told_to_stop_first_records_the_call_a_stream_fault_cut() {
     );
 
     // What `intutic chaos run` does when the agent has finished.
-    let stopped = std::process::Command::new("kill")
-        .args(["-TERM", &proxy.id().to_string()])
-        .status()
-        .expect("kill runs");
-    assert!(stopped.success());
-    let exit = tokio::time::timeout(
-        Duration::from_secs(20),
-        tokio::task::spawn_blocking(move || proxy.wait()),
-    )
-    .await;
+    let told = Instant::now();
+    let stdin = proxy.stdin.take().expect("stdin is piped");
+    match how {
+        Stop::StdinClosed => drop(stdin),
+        #[cfg(unix)]
+        Stop::Signal => {
+            // stdin stays open, so only the signal asks.
+            std::mem::forget(stdin);
+            let stopped = std::process::Command::new("kill")
+                .args(["-TERM", &proxy.id().to_string()])
+                .status()
+                .expect("kill runs");
+            assert!(stopped.success());
+        }
+    }
+    // Polled, not waited on: a proxy that never stops is killed, so the test
+    // fails instead of hanging.
+    let mut stopped = false;
+    for _ in 0..200 {
+        if proxy.try_wait().unwrap().is_some() {
+            stopped = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    if !stopped {
+        let _ = proxy.kill();
+        let _ = proxy.wait();
+    }
     assert!(
-        exit.is_ok(),
+        stopped,
         "the proxy stops once the call is on record: {}",
         said()
+    );
+    assert!(
+        told.elapsed() < ANSWER_TAKES / 2,
+        "it did not wait for the rest of the provider's answer: {:?}",
+        told.elapsed()
     );
 
     let lines: Vec<Value> = std::fs::read_to_string(&events)

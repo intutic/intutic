@@ -11,7 +11,7 @@
  * RPC on a long run.
  */
 import { spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { GateEntry } from './gateRegistry.js'
 
@@ -35,6 +35,15 @@ function run(args: string[], input: string, env: NodeJS.ProcessEnv, cwd: string)
     child.stdin.write(input)
     child.stdin.end()
   })
+}
+
+/**
+ * Writes a driver script unless it is there already. A call started a moment
+ * before may be reading it, and Node given a file just emptied runs nothing
+ * and exits 0, as if the gate had allowed the call.
+ */
+export function writeDriver(path: string, text: string): void {
+  if (!existsSync(path) || readFileSync(path, 'utf8') !== text) writeFileSync(path, text)
 }
 
 /**
@@ -90,7 +99,7 @@ export async function runInProcessGate(
           "if (res && res.requireApproval) { console.error('ASKED ' + JSON.stringify(res)); process.exit(5); }",
           'process.exit(0);',
         ]
-  writeFileSync(driver, lines.join('\n'))
+  writeDriver(driver, lines.join('\n'))
   const argv = g.contract === 'plugin-throw' ? [driver, join(root, g.artifact), tool] : [driver, join(root, g.artifact), g.name, tool]
   const res = await run(argv, JSON.stringify(args), { ...process.env, HOME: root, USERPROFILE: root, ...env }, root)
   if (res.status === 4 || res.status === 6 || res.status === -1) {

@@ -151,7 +151,7 @@ describe('an unprivileged user', () => {
     expect((await readEnforcementState(locked, user))?.caTrust).toEqual(caTrust)
   })
 
-  it('still fails on a leg that takes the privilege it lacks', async () => {
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('still fails on a leg that takes the privilege it lacks', async () => {
     const locked = await denyMachineDir()
     const firewall = { active: true, backend: 'pf', reportedAt: caTrust.reportedAt }
     await expect(writeEnforcementState({ firewall }, '1.0.0', locked, user)).rejects.toMatchObject({ code: 'EACCES' })

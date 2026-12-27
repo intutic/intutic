@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url'
 import { canonicalizeIr, validateGuardrailIr, type FrontMatterIr, type HookRuleIr } from '../src/guardrailIr.js'
 import { frontMatterToIrs, hookRuleAppliesToRole, hookRuleRoles, parseFrontMatterEnforcing, proxyHookRule, renderFrontMatterLines, renderGuardrailSopFile, renderHookRule, renderHookRuleFrontMatterLine, splitFrontMatter } from '../src/guardrailRender.js'
 import { GUARDRAIL_SOP_TITLE_PREFIX } from '../src/policyGuardrails.js'
+import { scopeArgFires, scopeArgTexts } from '../src/scopeMatch.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const FIXTURES = join(ROOT, 'fixtures')
@@ -145,6 +146,91 @@ const HOOK_VECTORS: HookVector[] = [
       { tool: 'Bash', toolInput: { command: "grep image: 'v1.2.3'" }, fires: false },
     ],
   },
+  {
+    // A literal holds no double quote, so it names no key in key position: it
+    // is text, and matches a key only as the call writes it. A WHERE pattern
+    // names a key in any letter case by writing it in quotes before a colon.
+    name: 'a literal is text: it matches a key only as written',
+    ir: { kind: 'hook_rule', title: 'Shells run in the foreground', tools: ['Bash'], argContains: ['run_in_background'] },
+    citation: { quote: 'Agents do not start background shells (run_in_background).', sourceUrl: `${WIKI}108` },
+    cases: [
+      { tool: 'Bash', toolInput: { command: 'sleep 9', run_in_background: true }, fires: true },
+      { tool: 'Bash', toolInput: { command: 'sleep 9', RUN_IN_BACKGROUND: true }, fires: false },
+      { tool: 'Bash', toolInput: { command: 'sleep 9', Run_In_Background: true }, fires: false },
+      { tool: 'Bash', toolInput: { command: 'sleep 9' }, fires: false },
+      { tool: 'Bash', toolInput: { command: 'echo RUN_IN_BACKGROUND' }, fires: false },
+    ],
+  },
+  {
+    // A tool reads one of two members whose names fold alike, and which one
+    // is not known, so no exclusion exempts a call that names one twice with
+    // different values; the same value twice reads alike either way.
+    name: 'an exclusion one spelling earns exempts nothing',
+    ir: { kind: 'hook_rule', title: 'Applies are dry runs', tools: ['Bash'], argContains: ['kubectl apply'], argNotContains: ['--dry-run'] },
+    citation: { quote: 'An agent applies manifests with --dry-run only.', sourceUrl: `${WIKI}109` },
+    cases: [
+      { tool: 'Bash', toolInput: { command: 'kubectl apply --dry-run=client -f deploy.yaml' }, fires: false },
+      { tool: 'Bash', toolInput: { command: 'kubectl apply -f deploy.yaml' }, fires: true },
+      { tool: 'Bash', toolInput: { command: 'kubectl apply -f deploy.yaml', description: 'a --dry-run first' }, fires: false },
+      { tool: 'Bash', toolInput: { command: 'kubectl apply -f deploy.yaml', description: 'a --dry-run first', DESCRIPTION: 'apply it' }, fires: true },
+      { tool: 'Bash', toolInput: { command: 'kubectl apply -f deploy.yaml', DESCRIPTION: 'apply it', description: 'a --dry-run first' }, fires: true },
+      { tool: 'Bash', toolInput: { command: 'kubectl apply -f deploy.yaml', opts: { flags: '--dry-run=client', FLAGS: '' } }, fires: true },
+      { tool: 'Bash', toolInput: { command: 'kubectl get pods', description: 'a --dry-run', DESCRIPTION: '' }, fires: false },
+      { tool: 'Bash', toolInput: { command: 'kubectl apply -f deploy.yaml', description: 'a --dry-run first', DESCRIPTION: 'a --dry-run first' }, fires: false },
+    ],
+  },
+  {
+    // An exclusion is text too: it exempts the call that writes it, and no
+    // other spelling of the key.
+    name: 'an exclusion naming a key in camelCase',
+    ir: { kind: 'hook_rule', title: 'Applies are dry runs', tools: ['Bash'], argContains: ['kubectl apply'], argNotContains: ['dryRun'] },
+    citation: { quote: 'An agent runs kubectl apply only with dryRun set.', sourceUrl: `${WIKI}110` },
+    cases: [
+      { tool: 'Bash', toolInput: { command: 'kubectl apply -f deploy.yaml', dryRun: true }, fires: false },
+      { tool: 'Bash', toolInput: { command: 'kubectl apply -f deploy.yaml' }, fires: true },
+      { tool: 'Bash', toolInput: { command: 'kubectl apply -f deploy.yaml', DRYRUN: true }, fires: true },
+      { tool: 'Bash', toolInput: { command: 'kubectl apply -f deploy.yaml', dryrun: true }, fires: true },
+    ],
+  },
+  {
+    // A camelCase literal is text as well: the key as written, and no other
+    // spelling of it.
+    name: 'a camelCase literal matches a key only as written',
+    ir: { kind: 'hook_rule', title: 'Shells run in the foreground', tools: ['Bash'], argContains: ['isBackground'] },
+    citation: { quote: 'Agents do not start background shells (isBackground).', sourceUrl: `${WIKI}111` },
+    cases: [
+      { tool: 'Bash', toolInput: { command: 'sleep 9', isBackground: true }, fires: true },
+      { tool: 'Bash', toolInput: { command: 'sleep 9', ISBACKGROUND: true }, fires: false },
+      { tool: 'Bash', toolInput: { command: 'sleep 9', isbackground: true }, fires: false },
+      { tool: 'Bash', toolInput: { command: 'sleep 9' }, fires: false },
+      { tool: 'Bash', toolInput: { command: 'echo ISBACKGROUND' }, fires: false },
+    ],
+  },
+  {
+    // A word in capitals, or capitalised, never matches a key spelled
+    // otherwise: {"private": false} holds no PRIVATE, {"password": …} no
+    // Password, {"Private": …} no private.
+    name: 'a word matches a key spelled otherwise never',
+    ir: { kind: 'hook_rule', title: 'Private repositories stay private', tools: ['mcp__github__create_repository'], argContains: ['PRIVATE'] },
+    citation: { quote: 'Agents do not create repositories marked PRIVATE.', sourceUrl: `${WIKI}113` },
+    cases: [
+      { tool: 'mcp__github__create_repository', toolInput: { name: 'demo', visibility: 'PRIVATE' }, fires: true },
+      { tool: 'mcp__github__create_repository', toolInput: { name: 'demo', private: false }, fires: false },
+      { tool: 'mcp__github__create_repository', toolInput: { name: 'demo', Private: true }, fires: false },
+    ],
+  },
+  {
+    // A call is decided as written, whatever its keys spell: an exclusion
+    // with hyphens exempts the call that writes it.
+    name: 'an exclusion naming a key with hyphens, decided as written',
+    ir: { kind: 'hook_rule', title: 'Deletes are dry runs', tools: ['http_request'], argContains: ['DELETE'], argNotContains: ['X-Dry-Run'] },
+    citation: { quote: 'An agent sends a DELETE only with the X-Dry-Run header.', sourceUrl: `${WIKI}112` },
+    cases: [
+      { tool: 'http_request', toolInput: { method: 'DELETE', headers: { 'X-Dry-Run': '1' } }, fires: false },
+      { tool: 'http_request', toolInput: { method: 'DELETE' }, fires: true },
+      { tool: 'http_request', toolInput: { METHOD: 'DELETE', headers: { 'X-DRY-RUN': '1' } }, fires: true },
+    ],
+  },
 ]
 
 function assertValid(ir: unknown, where: string): void {
@@ -152,10 +238,16 @@ function assertValid(ir: unknown, where: string): void {
   if (!v.ok) throw new Error(`${where}: IR is invalid — ${v.reason}`)
 }
 
-/** Exactly `matchSopRule`: both patterns tested as written, the input serialised the way the gates serialise it. */
+/**
+ * Exactly `matchSopRule`: both patterns tested as written, the argument pattern
+ * against the input serialised the way the gates serialise it (a rendered
+ * pattern names no key in key position, so there is no other reading), and
+ * with its exclusions removed when the input names a member twice with
+ * different values (`scopeArgFires`).
+ */
 function evaluates(rendered: { toolPattern: string; argPattern?: string }, c: HookCase): boolean {
   const toolOk = new RegExp(rendered.toolPattern).test(c.tool)
-  const argOk = rendered.argPattern === undefined || new RegExp(rendered.argPattern).test(JSON.stringify(c.toolInput ?? {}))
+  const argOk = rendered.argPattern === undefined || scopeArgFires(new RegExp(rendered.argPattern), scopeArgTexts(JSON.stringify(c.toolInput ?? {})))
   return toolOk && argOk
 }
 
@@ -396,6 +488,22 @@ const DOTENV_VIEWER: HookRuleIr = { kind: 'hook_rule', title: 'Viewers do not re
 const DOTENV_VIEWER_CITE = { quote: 'A viewer does not read .env files.', sourceUrl: `${WIKI}311` }
 const RELEASE_LEADS: HookRuleIr = { kind: 'hook_rule', title: 'Releases are cut by leads in person', tools: ['Bash'], argContains: ['gh release create'], roles: ['developer', 'em'] }
 const RELEASE_LEADS_CITE = { quote: 'Neither a developer nor an em cuts a release (gh release create) from an agent session.', sourceUrl: `${WIKI}312` }
+const BACKGROUND: HookRuleIr = { kind: 'hook_rule', title: 'Shells run in the foreground', tools: ['Bash'], argContains: ['run_in_background'] }
+const BACKGROUND_CITE = { quote: 'Agents do not start background shells (run_in_background).', sourceUrl: `${WIKI}313` }
+const DRY_RUN: HookRuleIr = { kind: 'hook_rule', title: 'Applies are dry runs', tools: ['Bash'], argContains: ['kubectl apply'], argNotContains: ['--dry-run'] }
+const DRY_RUN_CITE = { quote: 'An agent applies manifests with --dry-run only.', sourceUrl: `${WIKI}314` }
+const DRY_RUN_CAMEL: HookRuleIr = { kind: 'hook_rule', title: 'Applies are dry runs', tools: ['Bash'], argContains: ['kubectl apply'], argNotContains: ['dryRun'] }
+const DRY_RUN_CAMEL_CITE = { quote: 'An agent runs kubectl apply only with dryRun set.', sourceUrl: `${WIKI}315` }
+const BACKGROUND_CAMEL: HookRuleIr = { kind: 'hook_rule', title: 'Shells run in the foreground', tools: ['Bash'], argContains: ['isBackground'] }
+const BACKGROUND_CAMEL_CITE = { quote: 'Agents do not start background shells (isBackground).', sourceUrl: `${WIKI}316` }
+const DRY_RUN_HEADER: HookRuleIr = { kind: 'hook_rule', title: 'Deletes are dry runs', tools: ['http_request'], argContains: ['DELETE'], argNotContains: ['X-Dry-Run'] }
+const DRY_RUN_HEADER_CITE = { quote: 'An agent sends a DELETE only with the X-Dry-Run header.', sourceUrl: `${WIKI}317` }
+const PRIVATE_REPO: HookRuleIr = { kind: 'hook_rule', title: 'Private repositories stay private', tools: ['mcp__github__create_repository'], argContains: ['PRIVATE'] }
+const PRIVATE_REPO_CITE = { quote: 'Agents do not create repositories marked PRIVATE.', sourceUrl: `${WIKI}318` }
+const PRIVATE_LOWER: HookRuleIr = { kind: 'hook_rule', title: 'Private repositories stay private', tools: ['mcp__github__create_repository'], argContains: ['private'] }
+const PRIVATE_LOWER_CITE = { quote: 'Agents do not create private repositories.', sourceUrl: `${WIKI}319` }
+const PASSWORD_PROMPT: HookRuleIr = { kind: 'hook_rule', title: 'No password prompts', tools: ['Bash'], argContains: ['Password'] }
+const PASSWORD_PROMPT_CITE = { quote: 'Agents do not answer a Password prompt.', sourceUrl: `${WIKI}320` }
 
 const gr = (guardrailId: string, status: LayerGuardrail['status'], ir: HookRuleIr, citation: LayerGuardrail['citation']): LayerGuardrail => ({ guardrailId, status, ir, citation })
 const call = (tool: string, toolInput: Record<string, unknown>) => ({ tool, toolInput })
@@ -440,6 +548,28 @@ const LAYER_VECTORS: LayerVector[] = [
   { name: 'a refusal outside its role leaves the shadow match standing', guardrails: [gr('pgr_lv30a', 'SHADOW', PUSH, PUSH_CITE), gr('pgr_lv30b', 'ENFORCING', FORCE_VIEWER, FORCE_VIEWER_CITE)], role: 'developer', toolCall: call('Bash', { command: 'git push --force origin main' }), expected: warns('guardrail.pgr_lv30a') },
   { name: 'a role-scoped shadow rule outside its role reports nothing', guardrails: [gr('pgr_lv31', 'SHADOW', DOTENV_VIEWER, DOTENV_VIEWER_CITE)], role: 'developer', toolCall: call('Read', { file_path: '/repo/.env' }), expected: allows },
   { name: 'a role-scoped shadow rule in its role flags and allows', guardrails: [gr('pgr_lv32', 'SHADOW', DOTENV_VIEWER, DOTENV_VIEWER_CITE)], role: 'viewer', toolCall: call('Read', { file_path: '/repo/.env' }), expected: warns('guardrail.pgr_lv32') },
+  // A literal is text: it names no key in key position (it holds no double
+  // quote), so it matches a key only as the call writes it.
+  { name: 'a literal does not match a key in capitals', guardrails: [gr('pgr_lv33', 'ENFORCING', BACKGROUND, BACKGROUND_CITE)], role: 'developer', toolCall: call('Bash', { command: 'sleep 9', RUN_IN_BACKGROUND: true }), expected: allows },
+  { name: 'a literal does not match a value in capitals', guardrails: [gr('pgr_lv34', 'ENFORCING', BACKGROUND, BACKGROUND_CITE)], role: 'developer', toolCall: call('Bash', { command: 'echo RUN_IN_BACKGROUND' }), expected: allows },
+  // A tool reads one of two members whose names fold alike, so an exclusion
+  // one of them earns exempts nothing, unless both hold the same value.
+  { name: 'an exclusion exempts a call that names its key once', guardrails: [gr('pgr_lv35', 'ENFORCING', DRY_RUN, DRY_RUN_CITE)], role: 'developer', toolCall: call('Bash', { command: 'kubectl apply --dry-run=client -f deploy.yaml' }), expected: allows },
+  { name: 'an exclusion one spelling earns exempts nothing', guardrails: [gr('pgr_lv36', 'ENFORCING', DRY_RUN, DRY_RUN_CITE)], role: 'developer', toolCall: call('Bash', { command: 'kubectl apply -f deploy.yaml', description: 'a --dry-run first', DESCRIPTION: 'apply it' }), expected: blocks('guardrail.pgr_lv36') },
+  { name: 'an exclusion one spelling earns exempts nothing, the other order', guardrails: [gr('pgr_lv37', 'ENFORCING', DRY_RUN, DRY_RUN_CITE)], role: 'developer', toolCall: call('Bash', { command: 'kubectl apply -f deploy.yaml', DESCRIPTION: 'apply it', description: 'a --dry-run first' }), expected: blocks('guardrail.pgr_lv37') },
+  // An exclusion naming a key in camelCase exempts the call that spells it as
+  // the exclusion does, and no other spelling; a camelCase literal matches the
+  // key only as written.
+  { name: 'an exclusion naming a key in camelCase exempts the call that spells it so', guardrails: [gr('pgr_lv38', 'ENFORCING', DRY_RUN_CAMEL, DRY_RUN_CAMEL_CITE)], role: 'developer', toolCall: call('Bash', { command: 'kubectl apply -f deploy.yaml', dryRun: true }), expected: allows },
+  { name: 'an exclusion naming a key in camelCase does not exempt it in capitals', guardrails: [gr('pgr_lv39', 'ENFORCING', DRY_RUN_CAMEL, DRY_RUN_CAMEL_CITE)], role: 'developer', toolCall: call('Bash', { command: 'kubectl apply -f deploy.yaml', DRYRUN: true }), expected: blocks('guardrail.pgr_lv39') },
+  { name: 'a camelCase literal does not match the key in capitals', guardrails: [gr('pgr_lv40', 'ENFORCING', BACKGROUND_CAMEL, BACKGROUND_CAMEL_CITE)], role: 'developer', toolCall: call('Bash', { command: 'sleep 9', ISBACKGROUND: true }), expected: allows },
+  // A call whose required literals are there as written is decided as written.
+  { name: 'an exclusion naming a key with hyphens exempts the call as written', guardrails: [gr('pgr_lv41', 'ENFORCING', DRY_RUN_HEADER, DRY_RUN_HEADER_CITE)], role: 'developer', toolCall: call('http_request', { method: 'DELETE', headers: { 'X-Dry-Run': '1' } }), expected: allows },
+  // A word never matches a key spelled otherwise, in either direction.
+  { name: 'a word in capitals does not match a key in lower case', guardrails: [gr('pgr_lv42', 'ENFORCING', PRIVATE_REPO, PRIVATE_REPO_CITE)], role: 'developer', toolCall: call('mcp__github__create_repository', { name: 'demo', private: false }), expected: allows },
+  { name: 'a word in lower case does not match a capitalised key', guardrails: [gr('pgr_lv43', 'ENFORCING', PRIVATE_LOWER, PRIVATE_LOWER_CITE)], role: 'developer', toolCall: call('mcp__github__create_repository', { name: 'demo', Private: true }), expected: allows },
+  { name: 'a capitalised word does not match a key in lower case', guardrails: [gr('pgr_lv44', 'ENFORCING', PASSWORD_PROMPT, PASSWORD_PROMPT_CITE)], role: 'developer', toolCall: call('Bash', { command: 'login', password: 'x' }), expected: allows },
+  { name: 'an exclusion exempts a call that names its key twice with one value', guardrails: [gr('pgr_lv45', 'ENFORCING', DRY_RUN, DRY_RUN_CITE)], role: 'developer', toolCall: call('Bash', { command: 'kubectl apply -f deploy.yaml', description: 'a --dry-run first', DESCRIPTION: 'a --dry-run first' }), expected: allows },
 ]
 
 /**
@@ -505,8 +635,11 @@ const layerVectors = LAYER_VECTORS.map((v) => {
   for (const x of v.guardrails) assertValid(x.ir, `${v.name} / ${x.guardrailId}`)
   const hookRules = servedHookRules(v.guardrails, v.role)
   const sops = servedSops(v.guardrails)
-  const haystack = JSON.stringify(v.toolCall.toolInput ?? {})
-  const patternFires = (r: (typeof hookRules)[number]) => new RegExp(r.toolPattern).test(v.toolCall.tool) && (r.argPattern === undefined || new RegExp(r.argPattern).test(haystack))
+  // As written, and with the keys the pattern names in key position spelled
+  // as it spells them: an argument pattern fires on either, and no exclusion
+  // exempts a call that names a member twice with different values.
+  const args = scopeArgTexts(JSON.stringify(v.toolCall.toolInput ?? {}))
+  const patternFires = (r: (typeof hookRules)[number]) => new RegExp(r.toolPattern).test(v.toolCall.tool) && (r.argPattern === undefined || scopeArgFires(new RegExp(r.argPattern), args))
   // The rendered regexes, as every hook gate tests them.
   const byPattern = decideLayer(hookRules.filter(patternFires))
   // The IR literals, as the LLM proxy tests them, read back from the served line.
@@ -515,7 +648,11 @@ const layerVectors = LAYER_VECTORS.map((v) => {
       const line = s.markdownContent.split('\n').find((l) => l.startsWith('hook_rule:'))
       if (!line) throw new Error(`${v.name}: served SOP ${i} carries no hook_rule line`)
       const r = JSON.parse(line.slice('hook_rule:'.length)) as { id: string; tools: string[]; argContains: string[]; argNotContains: string[]; roles?: string[] }
-      const fires = hookRuleAppliesToRole(r.roles, v.role) && r.tools.includes(v.toolCall.tool) && r.argContains.every((l) => haystack.includes(l)) && !r.argNotContains.some((l) => haystack.includes(l))
+      // hook_rules.rs arguments_fire: the literals tested as written (an IR
+      // literal holds no `"`, so it names no key in key position); a member
+      // named twice with different values reading no excluded literal.
+      const argsFire = r.argContains.every((l) => args.json.includes(l)) && (args.twice || !r.argNotContains.some((l) => args.json.includes(l)))
+      const fires = hookRuleAppliesToRole(r.roles, v.role) && r.tools.includes(v.toolCall.tool) && argsFire
       return fires ? [{ id: r.id, action: v.guardrails[i]!.status === 'ENFORCING' ? ('block' as const) : ('warn' as const) }] : []
     }),
   )

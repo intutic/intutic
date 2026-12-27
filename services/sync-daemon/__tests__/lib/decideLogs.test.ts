@@ -79,7 +79,7 @@ describe('uploadDecideLogs', () => {
     expect(s.calls[0]!.auth).toBe('Bearer k')
     expect(s.calls.flatMap((c) => c.body.events).some((e) => 'argsExcerpt' in e)).toBe(false)
     expect(existsSync(file)).toBe(true)
-    expect((await import('node:fs')).statSync(join(dir, DECIDE_UPLOAD_CURSOR)).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') expect((await import('node:fs')).statSync(join(dir, DECIDE_UPLOAD_CURSOR)).mode & 0o777).toBe(0o600)
 
     // Nothing new: nothing sent. The half-written line, once finished, goes with the next ones.
     expect(await uploadDecideLogs({ controlPlaneUrl: 'http://cp.test', apiKey: 'k', settings, logsDir: dir, fetchImpl: s.fetchImpl })).toBe(0)

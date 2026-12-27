@@ -23,7 +23,6 @@
 import * as node_fs from 'node:fs/promises'
 import * as node_path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { realpathSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import { parseDocument, isMap, isNode, isScalar, type Document } from 'yaml'
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml'
@@ -139,15 +138,11 @@ export async function deleteFile(file: string, dirs: string[] = []): Promise<voi
  */
 export function committedVersion(file: string): Buffer | null {
   try {
-    // git reports the top level as a real path; /tmp and /var are symlinks on macOS.
-    const dir = realpathSync(node_path.dirname(file))
-    const top = execFileSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], {
-      encoding: 'utf-8',
+    // `./` has git find the path from the file's own directory, which may be a symlink or a Windows short name.
+    return execFileSync('git', ['-C', node_path.dirname(file), 'show', `HEAD:./${node_path.basename(file)}`], {
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 5000,
-    }).trim()
-    const rel = node_path.relative(top, node_path.join(dir, node_path.basename(file))).split(node_path.sep).join('/')
-    return execFileSync('git', ['-C', top, 'show', `HEAD:${rel}`], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 })
+    })
   } catch {
     return null
   }

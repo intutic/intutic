@@ -371,9 +371,10 @@ async function readOne(canonicalRoot: string, token: string): Promise<Outcome> {
 
   const parts = token.split(/[\\/]+/)
   if (parts.includes('..')) return { kind: 'refused', why: 'contains a `..` component' }
-  // Windows drive/UNC prefixes. Refused rather than reasoned about; the
-  // proxy's deployment target is Unix.
-  if (/^[A-Za-z]:/.test(token) || token.startsWith('\\\\')) return { kind: 'refused', why: 'carries a platform path prefix' }
+  // Windows drive/UNC prefixes. Refused rather than reasoned about, except the
+  // plain absolute path on Windows itself, which the root check below decides.
+  const drivePath = process.platform === 'win32' && /^[A-Za-z]:[\\/]/.test(token)
+  if (!drivePath && (/^[A-Za-z]:/.test(token) || token.startsWith('\\\\'))) return { kind: 'refused', why: 'carries a platform path prefix' }
 
   const joined = path.isAbsolute(token) ? token : path.join(canonicalRoot, token)
 

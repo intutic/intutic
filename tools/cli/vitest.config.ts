@@ -5,6 +5,7 @@ import { defineConfig } from 'vitest/config'
 // while they pass alone; 15 s matches the sync daemon's suite.
 export default defineConfig({
   test: {
+    setupFiles: ['../../tools/scripts/windows-home.setup.mjs'],
     testTimeout: 15_000,
   },
 })

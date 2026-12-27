@@ -1867,6 +1867,732 @@
         "decision": "warn",
         "ruleId": "guardrail.pgr_lv32"
       }
+    },
+    {
+      "name": "a literal does not match a key in capitals",
+      "guardrails": [
+        {
+          "guardrailId": "pgr_lv33",
+          "status": "ENFORCING",
+          "ir": {
+            "kind": "hook_rule",
+            "title": "Shells run in the foreground",
+            "tools": [
+              "Bash"
+            ],
+            "argContains": [
+              "run_in_background"
+            ]
+          },
+          "citation": {
+            "quote": "Agents do not start background shells (run_in_background).",
+            "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=313"
+          }
+        }
+      ],
+      "served": {
+        "hookRules": [
+          {
+            "id": "guardrail.pgr_lv33",
+            "toolPattern": "^Bash$",
+            "argPattern": "(?=[\\s\\S]*run_in_background)",
+            "action": "block",
+            "reason": "Shells run in the foreground — policy: \"Agents do not start background shells (run_in_background).\" (https://wiki.acme.dev/pages/viewpage.action?pageId=313)",
+            "origin": "guardrail"
+          }
+        ],
+        "sops": [
+          {
+            "title": "GUARDRAIL:pgr_lv33 hook_rule: Bash",
+            "markdownContent": "---\nhook_rule: {\"id\":\"guardrail.pgr_lv33\",\"tools\":[\"Bash\"],\"argContains\":[\"run_in_background\"],\"argNotContains\":[],\"reason\":\"Shells run in the foreground — policy: \\\"Agents do not start background shells (run_in_background).\\\" (https://wiki.acme.dev/pages/viewpage.action?pageId=313)\"}\nsource: https://wiki.acme.dev/pages/viewpage.action?pageId=313\ncite: 94552288690f6ff7e79b978d53f01cf1543550249259555804934f8cf9770a04\n---\n# Shells run in the foreground\n\n> Agents do not start background shells (run_in_background).\n\nProjected from the cited policy passage above; the hook_rule line is what the proxy enforces.\n",
+            "scope": "workspace"
+          }
+        ]
+      },
+      "role": "developer",
+      "toolCall": {
+        "tool": "Bash",
+        "toolInput": {
+          "command": "sleep 9",
+          "RUN_IN_BACKGROUND": true
+        }
+      },
+      "expected": {
+        "decision": "allow",
+        "ruleId": null
+      }
+    },
+    {
+      "name": "a literal does not match a value in capitals",
+      "guardrails": [
+        {
+          "guardrailId": "pgr_lv34",
+          "status": "ENFORCING",
+          "ir": {
+            "kind": "hook_rule",
+            "title": "Shells run in the foreground",
+            "tools": [
+              "Bash"
+            ],
+            "argContains": [
+              "run_in_background"
+            ]
+          },
+          "citation": {
+            "quote": "Agents do not start background shells (run_in_background).",
+            "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=313"
+          }
+        }
+      ],
+      "served": {
+        "hookRules": [
+          {
+            "id": "guardrail.pgr_lv34",
+            "toolPattern": "^Bash$",
+            "argPattern": "(?=[\\s\\S]*run_in_background)",
+            "action": "block",
+            "reason": "Shells run in the foreground — policy: \"Agents do not start background shells (run_in_background).\" (https://wiki.acme.dev/pages/viewpage.action?pageId=313)",
+            "origin": "guardrail"
+          }
+        ],
+        "sops": [
+          {
+            "title": "GUARDRAIL:pgr_lv34 hook_rule: Bash",
+            "markdownContent": "---\nhook_rule: {\"id\":\"guardrail.pgr_lv34\",\"tools\":[\"Bash\"],\"argContains\":[\"run_in_background\"],\"argNotContains\":[],\"reason\":\"Shells run in the foreground — policy: \\\"Agents do not start background shells (run_in_background).\\\" (https://wiki.acme.dev/pages/viewpage.action?pageId=313)\"}\nsource: https://wiki.acme.dev/pages/viewpage.action?pageId=313\ncite: 94552288690f6ff7e79b978d53f01cf1543550249259555804934f8cf9770a04\n---\n# Shells run in the foreground\n\n> Agents do not start background shells (run_in_background).\n\nProjected from the cited policy passage above; the hook_rule line is what the proxy enforces.\n",
+            "scope": "workspace"
+          }
+        ]
+      },
+      "role": "developer",
+      "toolCall": {
+        "tool": "Bash",
+        "toolInput": {
+          "command": "echo RUN_IN_BACKGROUND"
+        }
+      },
+      "expected": {
+        "decision": "allow",
+        "ruleId": null
+      }
+    },
+    {
+      "name": "an exclusion exempts a call that names its key once",
+      "guardrails": [
+        {
+          "guardrailId": "pgr_lv35",
+          "status": "ENFORCING",
+          "ir": {
+            "kind": "hook_rule",
+            "title": "Applies are dry runs",
+            "tools": [
+              "Bash"
+            ],
+            "argContains": [
+              "kubectl apply"
+            ],
+            "argNotContains": [
+              "--dry-run"
+            ]
+          },
+          "citation": {
+            "quote": "An agent applies manifests with --dry-run only.",
+            "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=314"
+          }
+        }
+      ],
+      "served": {
+        "hookRules": [
+          {
+            "id": "guardrail.pgr_lv35",
+            "toolPattern": "^Bash$",
+            "argPattern": "^(?=[\\s\\S]*kubectl\\ apply)(?![\\s\\S]*\\-\\-dry\\-run)",
+            "action": "block",
+            "reason": "Applies are dry runs — policy: \"An agent applies manifests with --dry-run only.\" (https://wiki.acme.dev/pages/viewpage.action?pageId=314)",
+            "origin": "guardrail"
+          }
+        ],
+        "sops": [
+          {
+            "title": "GUARDRAIL:pgr_lv35 hook_rule: Bash",
+            "markdownContent": "---\nhook_rule: {\"id\":\"guardrail.pgr_lv35\",\"tools\":[\"Bash\"],\"argContains\":[\"kubectl apply\"],\"argNotContains\":[\"--dry-run\"],\"reason\":\"Applies are dry runs — policy: \\\"An agent applies manifests with --dry-run only.\\\" (https://wiki.acme.dev/pages/viewpage.action?pageId=314)\"}\nsource: https://wiki.acme.dev/pages/viewpage.action?pageId=314\ncite: b58508430399ca81e8803d8ea365dad634bc723b0882d43e3385d290775df12b\n---\n# Applies are dry runs\n\n> An agent applies manifests with --dry-run only.\n\nProjected from the cited policy passage above; the hook_rule line is what the proxy enforces.\n",
+            "scope": "workspace"
+          }
+        ]
+      },
+      "role": "developer",
+      "toolCall": {
+        "tool": "Bash",
+        "toolInput": {
+          "command": "kubectl apply --dry-run=client -f deploy.yaml"
+        }
+      },
+      "expected": {
+        "decision": "allow",
+        "ruleId": null
+      }
+    },
+    {
+      "name": "an exclusion one spelling earns exempts nothing",
+      "guardrails": [
+        {
+          "guardrailId": "pgr_lv36",
+          "status": "ENFORCING",
+          "ir": {
+            "kind": "hook_rule",
+            "title": "Applies are dry runs",
+            "tools": [
+              "Bash"
+            ],
+            "argContains": [
+              "kubectl apply"
+            ],
+            "argNotContains": [
+              "--dry-run"
+            ]
+          },
+          "citation": {
+            "quote": "An agent applies manifests with --dry-run only.",
+            "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=314"
+          }
+        }
+      ],
+      "served": {
+        "hookRules": [
+          {
+            "id": "guardrail.pgr_lv36",
+            "toolPattern": "^Bash$",
+            "argPattern": "^(?=[\\s\\S]*kubectl\\ apply)(?![\\s\\S]*\\-\\-dry\\-run)",
+            "action": "block",
+            "reason": "Applies are dry runs — policy: \"An agent applies manifests with --dry-run only.\" (https://wiki.acme.dev/pages/viewpage.action?pageId=314)",
+            "origin": "guardrail"
+          }
+        ],
+        "sops": [
+          {
+            "title": "GUARDRAIL:pgr_lv36 hook_rule: Bash",
+            "markdownContent": "---\nhook_rule: {\"id\":\"guardrail.pgr_lv36\",\"tools\":[\"Bash\"],\"argContains\":[\"kubectl apply\"],\"argNotContains\":[\"--dry-run\"],\"reason\":\"Applies are dry runs — policy: \\\"An agent applies manifests with --dry-run only.\\\" (https://wiki.acme.dev/pages/viewpage.action?pageId=314)\"}\nsource: https://wiki.acme.dev/pages/viewpage.action?pageId=314\ncite: b58508430399ca81e8803d8ea365dad634bc723b0882d43e3385d290775df12b\n---\n# Applies are dry runs\n\n> An agent applies manifests with --dry-run only.\n\nProjected from the cited policy passage above; the hook_rule line is what the proxy enforces.\n",
+            "scope": "workspace"
+          }
+        ]
+      },
+      "role": "developer",
+      "toolCall": {
+        "tool": "Bash",
+        "toolInput": {
+          "command": "kubectl apply -f deploy.yaml",
+          "description": "a --dry-run first",
+          "DESCRIPTION": "apply it"
+        }
+      },
+      "expected": {
+        "decision": "block",
+        "ruleId": "guardrail.pgr_lv36"
+      }
+    },
+    {
+      "name": "an exclusion one spelling earns exempts nothing, the other order",
+      "guardrails": [
+        {
+          "guardrailId": "pgr_lv37",
+          "status": "ENFORCING",
+          "ir": {
+            "kind": "hook_rule",
+            "title": "Applies are dry runs",
+            "tools": [
+              "Bash"
+            ],
+            "argContains": [
+              "kubectl apply"
+            ],
+            "argNotContains": [
+              "--dry-run"
+            ]
+          },
+          "citation": {
+            "quote": "An agent applies manifests with --dry-run only.",
+            "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=314"
+          }
+        }
+      ],
+      "served": {
+        "hookRules": [
+          {
+            "id": "guardrail.pgr_lv37",
+            "toolPattern": "^Bash$",
+            "argPattern": "^(?=[\\s\\S]*kubectl\\ apply)(?![\\s\\S]*\\-\\-dry\\-run)",
+            "action": "block",
+            "reason": "Applies are dry runs — policy: \"An agent applies manifests with --dry-run only.\" (https://wiki.acme.dev/pages/viewpage.action?pageId=314)",
+            "origin": "guardrail"
+          }
+        ],
+        "sops": [
+          {
+            "title": "GUARDRAIL:pgr_lv37 hook_rule: Bash",
+            "markdownContent": "---\nhook_rule: {\"id\":\"guardrail.pgr_lv37\",\"tools\":[\"Bash\"],\"argContains\":[\"kubectl apply\"],\"argNotContains\":[\"--dry-run\"],\"reason\":\"Applies are dry runs — policy: \\\"An agent applies manifests with --dry-run only.\\\" (https://wiki.acme.dev/pages/viewpage.action?pageId=314)\"}\nsource: https://wiki.acme.dev/pages/viewpage.action?pageId=314\ncite: b58508430399ca81e8803d8ea365dad634bc723b0882d43e3385d290775df12b\n---\n# Applies are dry runs\n\n> An agent applies manifests with --dry-run only.\n\nProjected from the cited policy passage above; the hook_rule line is what the proxy enforces.\n",
+            "scope": "workspace"
+          }
+        ]
+      },
+      "role": "developer",
+      "toolCall": {
+        "tool": "Bash",
+        "toolInput": {
+          "command": "kubectl apply -f deploy.yaml",
+          "DESCRIPTION": "apply it",
+          "description": "a --dry-run first"
+        }
+      },
+      "expected": {
+        "decision": "block",
+        "ruleId": "guardrail.pgr_lv37"
+      }
+    },
+    {
+      "name": "an exclusion naming a key in camelCase exempts the call that spells it so",
+      "guardrails": [
+        {
+          "guardrailId": "pgr_lv38",
+          "status": "ENFORCING",
+          "ir": {
+            "kind": "hook_rule",
+            "title": "Applies are dry runs",
+            "tools": [
+              "Bash"
+            ],
+            "argContains": [
+              "kubectl apply"
+            ],
+            "argNotContains": [
+              "dryRun"
+            ]
+          },
+          "citation": {
+            "quote": "An agent runs kubectl apply only with dryRun set.",
+            "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=315"
+          }
+        }
+      ],
+      "served": {
+        "hookRules": [
+          {
+            "id": "guardrail.pgr_lv38",
+            "toolPattern": "^Bash$",
+            "argPattern": "^(?=[\\s\\S]*kubectl\\ apply)(?![\\s\\S]*dryRun)",
+            "action": "block",
+            "reason": "Applies are dry runs — policy: \"An agent runs kubectl apply only with dryRun set.\" (https://wiki.acme.dev/pages/viewpage.action?pageId=315)",
+            "origin": "guardrail"
+          }
+        ],
+        "sops": [
+          {
+            "title": "GUARDRAIL:pgr_lv38 hook_rule: Bash",
+            "markdownContent": "---\nhook_rule: {\"id\":\"guardrail.pgr_lv38\",\"tools\":[\"Bash\"],\"argContains\":[\"kubectl apply\"],\"argNotContains\":[\"dryRun\"],\"reason\":\"Applies are dry runs — policy: \\\"An agent runs kubectl apply only with dryRun set.\\\" (https://wiki.acme.dev/pages/viewpage.action?pageId=315)\"}\nsource: https://wiki.acme.dev/pages/viewpage.action?pageId=315\ncite: ed7d1913e5c1bc0c5283ed00062861c0050b000b40d904b108535fc6322d3940\n---\n# Applies are dry runs\n\n> An agent runs kubectl apply only with dryRun set.\n\nProjected from the cited policy passage above; the hook_rule line is what the proxy enforces.\n",
+            "scope": "workspace"
+          }
+        ]
+      },
+      "role": "developer",
+      "toolCall": {
+        "tool": "Bash",
+        "toolInput": {
+          "command": "kubectl apply -f deploy.yaml",
+          "dryRun": true
+        }
+      },
+      "expected": {
+        "decision": "allow",
+        "ruleId": null
+      }
+    },
+    {
+      "name": "an exclusion naming a key in camelCase does not exempt it in capitals",
+      "guardrails": [
+        {
+          "guardrailId": "pgr_lv39",
+          "status": "ENFORCING",
+          "ir": {
+            "kind": "hook_rule",
+            "title": "Applies are dry runs",
+            "tools": [
+              "Bash"
+            ],
+            "argContains": [
+              "kubectl apply"
+            ],
+            "argNotContains": [
+              "dryRun"
+            ]
+          },
+          "citation": {
+            "quote": "An agent runs kubectl apply only with dryRun set.",
+            "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=315"
+          }
+        }
+      ],
+      "served": {
+        "hookRules": [
+          {
+            "id": "guardrail.pgr_lv39",
+            "toolPattern": "^Bash$",
+            "argPattern": "^(?=[\\s\\S]*kubectl\\ apply)(?![\\s\\S]*dryRun)",
+            "action": "block",
+            "reason": "Applies are dry runs — policy: \"An agent runs kubectl apply only with dryRun set.\" (https://wiki.acme.dev/pages/viewpage.action?pageId=315)",
+            "origin": "guardrail"
+          }
+        ],
+        "sops": [
+          {
+            "title": "GUARDRAIL:pgr_lv39 hook_rule: Bash",
+            "markdownContent": "---\nhook_rule: {\"id\":\"guardrail.pgr_lv39\",\"tools\":[\"Bash\"],\"argContains\":[\"kubectl apply\"],\"argNotContains\":[\"dryRun\"],\"reason\":\"Applies are dry runs — policy: \\\"An agent runs kubectl apply only with dryRun set.\\\" (https://wiki.acme.dev/pages/viewpage.action?pageId=315)\"}\nsource: https://wiki.acme.dev/pages/viewpage.action?pageId=315\ncite: ed7d1913e5c1bc0c5283ed00062861c0050b000b40d904b108535fc6322d3940\n---\n# Applies are dry runs\n\n> An agent runs kubectl apply only with dryRun set.\n\nProjected from the cited policy passage above; the hook_rule line is what the proxy enforces.\n",
+            "scope": "workspace"
+          }
+        ]
+      },
+      "role": "developer",
+      "toolCall": {
+        "tool": "Bash",
+        "toolInput": {
+          "command": "kubectl apply -f deploy.yaml",
+          "DRYRUN": true
+        }
+      },
+      "expected": {
+        "decision": "block",
+        "ruleId": "guardrail.pgr_lv39"
+      }
+    },
+    {
+      "name": "a camelCase literal does not match the key in capitals",
+      "guardrails": [
+        {
+          "guardrailId": "pgr_lv40",
+          "status": "ENFORCING",
+          "ir": {
+            "kind": "hook_rule",
+            "title": "Shells run in the foreground",
+            "tools": [
+              "Bash"
+            ],
+            "argContains": [
+              "isBackground"
+            ]
+          },
+          "citation": {
+            "quote": "Agents do not start background shells (isBackground).",
+            "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=316"
+          }
+        }
+      ],
+      "served": {
+        "hookRules": [
+          {
+            "id": "guardrail.pgr_lv40",
+            "toolPattern": "^Bash$",
+            "argPattern": "(?=[\\s\\S]*isBackground)",
+            "action": "block",
+            "reason": "Shells run in the foreground — policy: \"Agents do not start background shells (isBackground).\" (https://wiki.acme.dev/pages/viewpage.action?pageId=316)",
+            "origin": "guardrail"
+          }
+        ],
+        "sops": [
+          {
+            "title": "GUARDRAIL:pgr_lv40 hook_rule: Bash",
+            "markdownContent": "---\nhook_rule: {\"id\":\"guardrail.pgr_lv40\",\"tools\":[\"Bash\"],\"argContains\":[\"isBackground\"],\"argNotContains\":[],\"reason\":\"Shells run in the foreground — policy: \\\"Agents do not start background shells (isBackground).\\\" (https://wiki.acme.dev/pages/viewpage.action?pageId=316)\"}\nsource: https://wiki.acme.dev/pages/viewpage.action?pageId=316\ncite: 3edf79d0e8915b02c902805051e050507dfe65c7c18961cd8d36c86795bdb02e\n---\n# Shells run in the foreground\n\n> Agents do not start background shells (isBackground).\n\nProjected from the cited policy passage above; the hook_rule line is what the proxy enforces.\n",
+            "scope": "workspace"
+          }
+        ]
+      },
+      "role": "developer",
+      "toolCall": {
+        "tool": "Bash",
+        "toolInput": {
+          "command": "sleep 9",
+          "ISBACKGROUND": true
+        }
+      },
+      "expected": {
+        "decision": "allow",
+        "ruleId": null
+      }
+    },
+    {
+      "name": "an exclusion naming a key with hyphens exempts the call as written",
+      "guardrails": [
+        {
+          "guardrailId": "pgr_lv41",
+          "status": "ENFORCING",
+          "ir": {
+            "kind": "hook_rule",
+            "title": "Deletes are dry runs",
+            "tools": [
+              "http_request"
+            ],
+            "argContains": [
+              "DELETE"
+            ],
+            "argNotContains": [
+              "X-Dry-Run"
+            ]
+          },
+          "citation": {
+            "quote": "An agent sends a DELETE only with the X-Dry-Run header.",
+            "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=317"
+          }
+        }
+      ],
+      "served": {
+        "hookRules": [
+          {
+            "id": "guardrail.pgr_lv41",
+            "toolPattern": "^http_request$",
+            "argPattern": "^(?=[\\s\\S]*DELETE)(?![\\s\\S]*X\\-Dry\\-Run)",
+            "action": "block",
+            "reason": "Deletes are dry runs — policy: \"An agent sends a DELETE only with the X-Dry-Run header.\" (https://wiki.acme.dev/pages/viewpage.action?pageId=317)",
+            "origin": "guardrail"
+          }
+        ],
+        "sops": [
+          {
+            "title": "GUARDRAIL:pgr_lv41 hook_rule: http_request",
+            "markdownContent": "---\nhook_rule: {\"id\":\"guardrail.pgr_lv41\",\"tools\":[\"http_request\"],\"argContains\":[\"DELETE\"],\"argNotContains\":[\"X-Dry-Run\"],\"reason\":\"Deletes are dry runs — policy: \\\"An agent sends a DELETE only with the X-Dry-Run header.\\\" (https://wiki.acme.dev/pages/viewpage.action?pageId=317)\"}\nsource: https://wiki.acme.dev/pages/viewpage.action?pageId=317\ncite: 82377dce38dbd7cd0fe9447f67ec10cf60f25dcdd85ad660d1c9035fd3885d2e\n---\n# Deletes are dry runs\n\n> An agent sends a DELETE only with the X-Dry-Run header.\n\nProjected from the cited policy passage above; the hook_rule line is what the proxy enforces.\n",
+            "scope": "workspace"
+          }
+        ]
+      },
+      "role": "developer",
+      "toolCall": {
+        "tool": "http_request",
+        "toolInput": {
+          "method": "DELETE",
+          "headers": {
+            "X-Dry-Run": "1"
+          }
+        }
+      },
+      "expected": {
+        "decision": "allow",
+        "ruleId": null
+      }
+    },
+    {
+      "name": "a word in capitals does not match a key in lower case",
+      "guardrails": [
+        {
+          "guardrailId": "pgr_lv42",
+          "status": "ENFORCING",
+          "ir": {
+            "kind": "hook_rule",
+            "title": "Private repositories stay private",
+            "tools": [
+              "mcp__github__create_repository"
+            ],
+            "argContains": [
+              "PRIVATE"
+            ]
+          },
+          "citation": {
+            "quote": "Agents do not create repositories marked PRIVATE.",
+            "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=318"
+          }
+        }
+      ],
+      "served": {
+        "hookRules": [
+          {
+            "id": "guardrail.pgr_lv42",
+            "toolPattern": "^mcp__github__create_repository$",
+            "argPattern": "(?=[\\s\\S]*PRIVATE)",
+            "action": "block",
+            "reason": "Private repositories stay private — policy: \"Agents do not create repositories marked PRIVATE.\" (https://wiki.acme.dev/pages/viewpage.action?pageId=318)",
+            "origin": "guardrail"
+          }
+        ],
+        "sops": [
+          {
+            "title": "GUARDRAIL:pgr_lv42 hook_rule: mcp__github__create_repository",
+            "markdownContent": "---\nhook_rule: {\"id\":\"guardrail.pgr_lv42\",\"tools\":[\"mcp__github__create_repository\"],\"argContains\":[\"PRIVATE\"],\"argNotContains\":[],\"reason\":\"Private repositories stay private — policy: \\\"Agents do not create repositories marked PRIVATE.\\\" (https://wiki.acme.dev/pages/viewpage.action?pageId=318)\"}\nsource: https://wiki.acme.dev/pages/viewpage.action?pageId=318\ncite: 9e1e98860df14f0b0713d84818d80503284db7bcfbc8e1dbdb2d0268f245d3c7\n---\n# Private repositories stay private\n\n> Agents do not create repositories marked PRIVATE.\n\nProjected from the cited policy passage above; the hook_rule line is what the proxy enforces.\n",
+            "scope": "workspace"
+          }
+        ]
+      },
+      "role": "developer",
+      "toolCall": {
+        "tool": "mcp__github__create_repository",
+        "toolInput": {
+          "name": "demo",
+          "private": false
+        }
+      },
+      "expected": {
+        "decision": "allow",
+        "ruleId": null
+      }
+    },
+    {
+      "name": "a word in lower case does not match a capitalised key",
+      "guardrails": [
+        {
+          "guardrailId": "pgr_lv43",
+          "status": "ENFORCING",
+          "ir": {
+            "kind": "hook_rule",
+            "title": "Private repositories stay private",
+            "tools": [
+              "mcp__github__create_repository"
+            ],
+            "argContains": [
+              "private"
+            ]
+          },
+          "citation": {
+            "quote": "Agents do not create private repositories.",
+            "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=319"
+          }
+        }
+      ],
+      "served": {
+        "hookRules": [
+          {
+            "id": "guardrail.pgr_lv43",
+            "toolPattern": "^mcp__github__create_repository$",
+            "argPattern": "(?=[\\s\\S]*private)",
+            "action": "block",
+            "reason": "Private repositories stay private — policy: \"Agents do not create private repositories.\" (https://wiki.acme.dev/pages/viewpage.action?pageId=319)",
+            "origin": "guardrail"
+          }
+        ],
+        "sops": [
+          {
+            "title": "GUARDRAIL:pgr_lv43 hook_rule: mcp__github__create_repository",
+            "markdownContent": "---\nhook_rule: {\"id\":\"guardrail.pgr_lv43\",\"tools\":[\"mcp__github__create_repository\"],\"argContains\":[\"private\"],\"argNotContains\":[],\"reason\":\"Private repositories stay private — policy: \\\"Agents do not create private repositories.\\\" (https://wiki.acme.dev/pages/viewpage.action?pageId=319)\"}\nsource: https://wiki.acme.dev/pages/viewpage.action?pageId=319\ncite: b7066efb541904d608daa2313a70504cbb569029c95e96e084c616ccd9a315a1\n---\n# Private repositories stay private\n\n> Agents do not create private repositories.\n\nProjected from the cited policy passage above; the hook_rule line is what the proxy enforces.\n",
+            "scope": "workspace"
+          }
+        ]
+      },
+      "role": "developer",
+      "toolCall": {
+        "tool": "mcp__github__create_repository",
+        "toolInput": {
+          "name": "demo",
+          "Private": true
+        }
+      },
+      "expected": {
+        "decision": "allow",
+        "ruleId": null
+      }
+    },
+    {
+      "name": "a capitalised word does not match a key in lower case",
+      "guardrails": [
+        {
+          "guardrailId": "pgr_lv44",
+          "status": "ENFORCING",
+          "ir": {
+            "kind": "hook_rule",
+            "title": "No password prompts",
+            "tools": [
+              "Bash"
+            ],
+            "argContains": [
+              "Password"
+            ]
+          },
+          "citation": {
+            "quote": "Agents do not answer a Password prompt.",
+            "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=320"
+          }
+        }
+      ],
+      "served": {
+        "hookRules": [
+          {
+            "id": "guardrail.pgr_lv44",
+            "toolPattern": "^Bash$",
+            "argPattern": "(?=[\\s\\S]*Password)",
+            "action": "block",
+            "reason": "No password prompts — policy: \"Agents do not answer a Password prompt.\" (https://wiki.acme.dev/pages/viewpage.action?pageId=320)",
+            "origin": "guardrail"
+          }
+        ],
+        "sops": [
+          {
+            "title": "GUARDRAIL:pgr_lv44 hook_rule: Bash",
+            "markdownContent": "---\nhook_rule: {\"id\":\"guardrail.pgr_lv44\",\"tools\":[\"Bash\"],\"argContains\":[\"Password\"],\"argNotContains\":[],\"reason\":\"No password prompts — policy: \\\"Agents do not answer a Password prompt.\\\" (https://wiki.acme.dev/pages/viewpage.action?pageId=320)\"}\nsource: https://wiki.acme.dev/pages/viewpage.action?pageId=320\ncite: 4f61a3383785c2629dbac1748d424cdf8491db8f6ba47233dabc25488f51ac06\n---\n# No password prompts\n\n> Agents do not answer a Password prompt.\n\nProjected from the cited policy passage above; the hook_rule line is what the proxy enforces.\n",
+            "scope": "workspace"
+          }
+        ]
+      },
+      "role": "developer",
+      "toolCall": {
+        "tool": "Bash",
+        "toolInput": {
+          "command": "login",
+          "password": "x"
+        }
+      },
+      "expected": {
+        "decision": "allow",
+        "ruleId": null
+      }
+    },
+    {
+      "name": "an exclusion exempts a call that names its key twice with one value",
+      "guardrails": [
+        {
+          "guardrailId": "pgr_lv45",
+          "status": "ENFORCING",
+          "ir": {
+            "kind": "hook_rule",
+            "title": "Applies are dry runs",
+            "tools": [
+              "Bash"
+            ],
+            "argContains": [
+              "kubectl apply"
+            ],
+            "argNotContains": [
+              "--dry-run"
+            ]
+          },
+          "citation": {
+            "quote": "An agent applies manifests with --dry-run only.",
+            "sourceUrl": "https://wiki.acme.dev/pages/viewpage.action?pageId=314"
+          }
+        }
+      ],
+      "served": {
+        "hookRules": [
+          {
+            "id": "guardrail.pgr_lv45",
+            "toolPattern": "^Bash$",
+            "argPattern": "^(?=[\\s\\S]*kubectl\\ apply)(?![\\s\\S]*\\-\\-dry\\-run)",
+            "action": "block",
+            "reason": "Applies are dry runs — policy: \"An agent applies manifests with --dry-run only.\" (https://wiki.acme.dev/pages/viewpage.action?pageId=314)",
+            "origin": "guardrail"
+          }
+        ],
+        "sops": [
+          {
+            "title": "GUARDRAIL:pgr_lv45 hook_rule: Bash",
+            "markdownContent": "---\nhook_rule: {\"id\":\"guardrail.pgr_lv45\",\"tools\":[\"Bash\"],\"argContains\":[\"kubectl apply\"],\"argNotContains\":[\"--dry-run\"],\"reason\":\"Applies are dry runs — policy: \\\"An agent applies manifests with --dry-run only.\\\" (https://wiki.acme.dev/pages/viewpage.action?pageId=314)\"}\nsource: https://wiki.acme.dev/pages/viewpage.action?pageId=314\ncite: b58508430399ca81e8803d8ea365dad634bc723b0882d43e3385d290775df12b\n---\n# Applies are dry runs\n\n> An agent applies manifests with --dry-run only.\n\nProjected from the cited policy passage above; the hook_rule line is what the proxy enforces.\n",
+            "scope": "workspace"
+          }
+        ]
+      },
+      "role": "developer",
+      "toolCall": {
+        "tool": "Bash",
+        "toolInput": {
+          "command": "kubectl apply -f deploy.yaml",
+          "description": "a --dry-run first",
+          "DESCRIPTION": "a --dry-run first"
+        }
+      },
+      "expected": {
+        "decision": "allow",
+        "ruleId": null
+      }
     }
   ]
 }

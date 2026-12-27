@@ -507,20 +507,18 @@ describe('ToolCallInterceptor', () => {
       expect((decision as { action: 'block'; reason: string }).reason).toContain('control plane unreachable')
     })
 
-    it('blocks when DLP scan throws (failOpen=false)', async () => {
-      const policy = new StubPolicyClient()
-      const interceptor = new ToolCallInterceptor(policy, emitter, false)
-
-      // Circular references cause JSON.stringify / scanning to throw or error
+    it('blocks arguments it cannot write out, whatever failOpen says', async () => {
       // A self-referencing object needs a type that can hold itself. `any` was
       // hiding that this is expressible.
       type Circular = { self?: Circular }
       const circular: Circular = {}
       circular.self = circular
 
-      const decision = await interceptor.decide('Read', circular)
-      expect(decision.action).toBe('block')
-      expect((decision as { action: 'block'; reason: string }).reason).toContain('control plane unreachable')
+      for (const failOpen of [false, true]) {
+        const decision = await new ToolCallInterceptor(new StubPolicyClient(), emitter, failOpen).decide('Read', circular)
+        expect(decision.action).toBe('block')
+        expect((decision as { action: 'block'; reason: string }).reason).toContain('nested too deep to check')
+      }
     })
   })
 

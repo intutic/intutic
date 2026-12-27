@@ -47,6 +47,7 @@ import { emitShellGate, SHELL_EXTRACT, emitShellFailClosed } from './gateBody.js
 import { readJsonObjectForMerge } from './jsonMergeTarget.js'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
 import { hookHostFallback } from '../lib/hookHost.js'
+import { powershellGate } from '../lib/gateBash.js'
 
 const log = createLogger('sync-antigravity-hooks')
 
@@ -147,8 +148,9 @@ export function buildGeminiBeforeToolEntry(hookScriptPath: string): Record<strin
   }
 }
 
-function geminiGateCommand(hookScriptPath: string): string {
-  return `bash ${JSON.stringify(hookScriptPath)}`
+/** Gemini CLI runs a hook through PowerShell on Windows and bash elsewhere. */
+function geminiGateCommand(hookScriptPath: string, args = ''): string {
+  return process.platform === 'win32' ? powershellGate(hookScriptPath, args) : `bash ${JSON.stringify(hookScriptPath)}${args}`
 }
 
 /**
@@ -164,7 +166,7 @@ export function buildGeminiAfterToolEntry(hookScriptPath: string): Record<string
     hooks: [{
       name: 'intutic-governance-outcome',
       type: 'command',
-      command: `${geminiGateCommand(hookScriptPath)} --event post`,
+      command: geminiGateCommand(hookScriptPath, ' --event post'),
       timeout: HOOK_TIMEOUT_SECONDS * 1000,
     }],
   }
@@ -224,19 +226,25 @@ export async function writeAntigravityHooks(
   const existingBeforeTool = Array.isArray(keptHooks.BeforeTool) ? (keptHooks.BeforeTool as unknown[]) : []
 
   // De-duplicated by command, so repeated syncs replace this entry rather than
-  // stacking copies, and every hook the user registered is kept.
-  const intuticCmd = geminiGateCommand(hookScriptPath)
-  const ours = (cmds: string[]) => (entry: unknown): boolean => {
+  // stacking copies, and every hook the user registered is kept. On Windows the
+  // same gate may name another bash, or be the plain `bash` of 3.3.0.
+  const ours = (args: string) => (entry: unknown): boolean => {
     if (typeof entry !== 'object' || entry === null) return false
     const inner = ((entry as Record<string, unknown>).hooks as unknown[]) ?? []
     return (
       inner.length > 0 &&
-      inner.every((h: unknown) => typeof h === 'object' && h !== null && cmds.includes((h as Record<string, unknown>).command as string))
+      inner.every((h: unknown) => {
+        const command = typeof h === 'object' && h !== null ? (h as Record<string, unknown>).command : undefined
+        if (typeof command !== 'string') return false
+        if (command === `bash ${JSON.stringify(hookScriptPath)}${args}`) return true
+        const afterBash = (c: string): string => c.slice(c.indexOf(' -c '))
+        return process.platform === 'win32' && afterBash(command) === afterBash(powershellGate(hookScriptPath, args))
+      })
     )
   }
-  const filtered = existingBeforeTool.filter((entry) => !ours([intuticCmd])(entry))
+  const filtered = existingBeforeTool.filter((entry) => !ours('')(entry))
   const existingAfterTool = Array.isArray(keptHooks.AfterTool) ? (keptHooks.AfterTool as unknown[]) : []
-  const filteredAfter = existingAfterTool.filter((entry) => !ours([`${intuticCmd} --event post`])(entry))
+  const filteredAfter = existingAfterTool.filter((entry) => !ours(' --event post')(entry))
 
   const mergedSettings = {
     ...existingSettings,

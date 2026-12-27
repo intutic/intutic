@@ -18,15 +18,16 @@
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
 
 const fake = vi.hoisted(() => {
-  const base = `${process.env.TMPDIR || '/tmp'}/intutic-rules-delivery-${process.pid}-${Date.now()}`.replace(/\/+/g, '/')
-  process.env.HOME = `${base}/home`
-  process.env.USERPROFILE = `${base}/home`
+  const { join } = process.getBuiltinModule('node:path')
+  const base = join(process.env.TMPDIR || '/tmp', `intutic-rules-delivery-${process.pid}-${Date.now()}`)
+  process.env.HOME = join(base, 'home')
+  process.env.USERPROFILE = join(base, 'home')
   delete process.env.XDG_CONFIG_HOME
   delete process.env.CODEX_HOME
   delete process.env.DSH_HOME
   delete process.env.OPENCLAW_WORKSPACE_DIR
   process.env.N8N_URL = 'http://127.0.0.1:9'
-  return { base, home: `${base}/home`, ws: `${base}/home/code/project` }
+  return { base, home: join(base, 'home'), ws: join(base, 'home', 'code', 'project') }
 })
 
 import * as fs from 'node:fs/promises'

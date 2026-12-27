@@ -1,2 +1,6 @@
+# The same line endings on every platform: tests compare generated files byte for
+# byte, and shell scripts also run in Linux containers from a Windows checkout
+* text=auto eol=lf
+
 # Git LFS tracking
 packages/proxy/assets/grammars/*.wasm filter=lfs diff=lfs merge=lfs -text

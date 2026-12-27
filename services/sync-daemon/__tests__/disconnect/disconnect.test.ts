@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { keepOriginal, noteWritten, readOriginal, forgetOriginal, noteProxyUrl, ledgerDir, writeOwnedFile } from '../../src/disconnect/originals.js'
 import { planDisconnect } from '../../src/disconnect/index.js'
+import { runsGate } from '../../src/disconnect/recognise.js'
 import { unwrapEntry, unwrapServerMap, unwrapOpenCodeEntry, unwrapUnmarkedEntry, geminiRemoteShape, antigravityRemoteShape, isIntuticServer } from '../../src/disconnect/mcp.js'
 import { injectMcpServer } from '../../src/harness/mcpAutoWrite.js'
 import { guardSettingsFile } from '../../src/watcher/settingsGuard.js'
@@ -91,7 +92,7 @@ describe('originals', () => {
     await fs.chmod(file, 0o600)
     await keepOriginal(file, ws)
     expect(existsSync(ledgerDir(home))).toBe(true)
-    expect((await readOriginal(file, ws))?.mode).toBe(0o600)
+    if (process.platform !== 'win32') expect((await readOriginal(file, ws))?.mode).toBe(0o600)
   })
 
   it('notes what was written, and forgets on request', async () => {
@@ -106,6 +107,16 @@ describe('originals', () => {
 })
 
 // ─── MCP entries ─────────────────────────────────────────────────────────────
+
+describe('recognising a gate command', () => {
+  it('knows the gate under / and \\, and where the command escapes its path', () => {
+    const windows = 'C:\\Users\\me\\proj\\.intutic\\hooks\\codex-check.js'
+    for (const command of ['node "/w/.intutic/hooks/codex-check.js"', `node "${windows}"`, `node ${JSON.stringify(windows)} --event post`]) {
+      expect(runsGate(command, 'codex-check.js'), command).toBe(true)
+    }
+    expect(runsGate('node "/w/.intutic/hooks/my-codex-check.js"', 'codex-check.js')).toBe(false)
+  })
+})
 
 describe('unwrapping MCP entries', () => {
   it('reads a stdio server wrapped before originals were kept back out of its argv', () => {

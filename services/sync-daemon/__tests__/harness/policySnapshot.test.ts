@@ -16,7 +16,7 @@
  * So the assertions here are mostly about what does *not* get written.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { mkdtempSync, rmSync, readFileSync, statSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -29,7 +29,10 @@ import {
   snapshotRulesVerify,
   buildSnapshotRules,
   validateRule,
+  grepSkipReason,
   fetchResolvedPolicy,
+  refreshPolicySnapshot,
+  VERIFIED_SNAPSHOT_DIR,
   SNAPSHOT_JSON,
   SNAPSHOT_RULES,
   DESTRUCTIVE_TIER_SEVERITY,
@@ -41,6 +44,7 @@ import {
   SKILL_SURFACE_PATTERNS,
   SKILL_CONTENT_PATTERNS,
   caseFoldedArgSource,
+  greedyQuantifiers,
   staticFloorPatterns,
   DESTRUCTIVE_COMMAND_PATTERNS,
 } from '../../src/harness/protectedPaths.js'
@@ -61,6 +65,25 @@ function policy(over: Partial<ResolvedPolicy> = {}): ResolvedPolicy {
 }
 
 afterEach(() => vi.restoreAllMocks())
+
+/**
+ * The snapshot in `dir` as a daemon that shipped `to` where this one writes
+ * `from` would have left it: both copies, the `.rules` data lines and the
+ * JSON, its digest recomputed so the gates take it.
+ */
+function asAnOlderDaemonWroteIt(dir: string, from: string, to: string): void {
+  for (const d of [dir, join(dir, VERIFIED_SNAPSHOT_DIR)]) {
+    const rulesPath = join(d, SNAPSHOT_RULES)
+    const jsonPath = join(d, SNAPSHOT_JSON)
+    const lines = readFileSync(rulesPath, 'utf8').split('\n').map((l) => l.split(from).join(to))
+    const digest = createHash('sha256').update(lines.filter((l) => l && !l.startsWith('#')).join('\n')).digest('hex').slice(0, 32)
+    const doc = JSON.parse(readFileSync(jsonPath, 'utf8').split(JSON.stringify(from)).join(JSON.stringify(to))) as Record<string, unknown>
+    rmSync(rulesPath)
+    rmSync(jsonPath)
+    writeFileSync(rulesPath, lines.map((l) => (l.startsWith('#digest ') ? `#digest ${digest}` : l)).join('\n'))
+    writeFileSync(jsonPath, JSON.stringify({ ...doc, digest }, null, 2))
+  }
+}
 
 describe('fetchResolvedPolicy — absorbing allowedServers from GET /api/v1/policy/resolve', () => {
   it('reads mcpAllowedServers off the response field named `allowedServers`', async () => {
@@ -165,6 +188,100 @@ describe('validateRule', () => {
     expect(validateRule('Bash\\s+run', 'sop_x')).toMatch(/not portable/)
     expect(validateRule('[[:alpha:]]+', 'sop_x')).toMatch(/not portable/)
   })
+
+  // Each form the token scan flags on which JavaScript and Python's re agree
+  // (they compile it and match alike), so the JS and Python gates can enforce it.
+  const GREP_SKIPPED = [
+    'Bash|', '|Bash', 'Write||Edit', '(|Bash)', 'Bash()',
+    'Bash[a\\]]', 'Bash[\\-x]', 'Bash[[.a.]]', 'Bash[a[:alpha:]]', 'Bash[x[=a=]]', '[:alpha:]Bash', 'Bash[a-b-c]', '[a-z0-9-_]+',
+    '\\<Bash', 'Bash\\>', '\\`Bash', 'Bash\\ x', '\\éBash',
+    'mcp__fs__x\\\\{1', 'x\\\\{0', 'x\\\\{1,', 'x\\\\{256}', 'x\\\\\\\\{1', 'x\\\\{a', 'x\\\\{', 'x\\\\{}',
+  ]
+
+  it('ships a pattern grep cannot compile, or reads otherwise than JavaScript, for the bash gates to skip', () => {
+    // BSD grep refuses an empty alternative or bracket expression, and a bash
+    // gate counts a pattern grep refuses as a match: run there, ` (Bash|) `
+    // refused every call. The rest compile in both and match differently. An
+    // escaped backslash escapes nothing after it: `\\{1` is an unfinished
+    // interval to grep, and busybox grep refuses any `{` after an escaped
+    // backslash. Each passes the checks a rule met before these, and
+    // JavaScript and Python read it alike, so the JS and Python gates enforce
+    // it as they did, and the bash gates skip it.
+    for (const p of GREP_SKIPPED) {
+      expect(validateRule(p, 'sop_x'), p).toBeNull()
+      expect(grepSkipReason(p, 'sop_x'), p).toMatch(/GuardPattern sop_x: /)
+    }
+    // A backslash before any other ASCII punctuation is a literal to both.
+    for (const p of [
+      'Write|Edit', '(Write|Edit)', 'mcp__github__.*', 'Bash[.-]', 'a\\.b', 'Bash\\|x',
+      'mcp__my\\-server__.*', 'a\\/b', 'a\\:b', 'a\\]b', 'a\\}b', 'deploy\\[prod\\]', 'cfg\\{a\\}', 'x\\\\\\{1', 'a\\\\z',
+    ]) {
+      expect(validateRule(p, 'sop_x'), p).toBeNull()
+      expect(grepSkipReason(p, 'sop_x'), p).toBeNull()
+    }
+  })
+
+  it('refuses a pattern JavaScript and Python also read otherwise', () => {
+    // Python's re refuses `[]`, `[^]`, `\q` and a count from 4294967295, reads
+    // `[]x]` as a class holding ], `\a` as BEL, `\1` as a group and `{,5}`
+    // as a count: no gate could enforce it as written.
+    for (const p of [
+      'Write|Edit[]', 'Bash[^]', '[]x]Bash', '[^]x]Bash', 'Bash[\\a]', 'Bash[\\q]', 'Bash[\\1]',
+      '\\aBash', 'Bash\\q', 'Bash\\1', 'x\\\\{,5}', 'Bash{,2}', 'Bash{,}', 'Bash{4294967295}', 'Bash{1,4294967296}',
+    ]) {
+      // `\1` and an unescaped `{` meet the probes before the scan: dropped there.
+      expect(validateRule(p, 'sop_x'), p).toMatch(/not portable/)
+    }
+  })
+
+  it('reads every form it ships for the bash gates to skip alike in JavaScript and Python', async () => {
+    const texts = ['', ' ', '  ', 'Bash', 'Write', 'Edit', 'x', 'a]Bash', ']Bash', 'Bashx', 'Bash-', 'Bash.', 'Basha', 'Bash[', 'Bash:',
+      ':Bash', 'lBash', 'Bash x', '<Bash', 'Bash>', '`Bash', 'éBash', 'x\\{1', 'x\\{0', 'x\\{1,', 'x\\{256}', 'x\\\\{1', 'x\\{a', 'x\\{',
+      'x\\{}', 'x\\', 'Bash', 'Bash h', 'Bash a', 'Bash.x', 'Bash=', 'a', 'b', '-', '_', 'z'].flatMap((t) => [` ${t} `, t])
+    const js = GREP_SKIPPED.map((p) => texts.map((t) => (new RegExp(` (${p}) `).test(t) ? '1' : '0')).join(''))
+    const script = [
+      'import json, re, sys, warnings',
+      'warnings.simplefilter("ignore")',
+      'pats, texts = json.load(sys.stdin)',
+      'print(json.dumps(["".join("1" if re.compile(" (" + p + ") ").search(t) else "0" for t in texts) for p in pats]))',
+    ].join('\n')
+    const py = await new Promise<string[]>((resolve, reject) => {
+      const child = execFile('python3', ['-I', '-c', script], (err, stdout) => (err ? reject(err) : resolve(JSON.parse(stdout))))
+      child.stdin!.end(JSON.stringify([GREP_SKIPPED, texts]))
+    })
+    for (let k = 0; k < GREP_SKIPPED.length; k++) expect(py[k], GREP_SKIPPED[k]).toBe(js[k])
+  })
+
+  it('makes a lazy quantifier greedy, so the rule ships to every gate', () => {
+    for (const p of ['Bash+?', 'Bash*?', 'Bash??', 'mcp__.*?__delete']) {
+      expect(validateRule(p, 'sop_x'), p).toBeNull()
+      expect(grepSkipReason(p, 'sop_x'), p).toBeNull()
+    }
+    const [rule] = buildSnapshotRules(policy({ sopRules: [{ id: 'lazy', toolPattern: 'mcp__.*?__delete', action: 'block', reason: 'x' }] }))
+      .filter((r) => r.id === 'sop.lazy')
+    expect(toRulesLine(rule!).split('\t').slice(2, 6)).toEqual(['-', 'tool', 'x', ' (mcp__.*__delete) '])
+  })
+
+  it('greedyQuantifiers drops only the lazy mark of a quantifier', () => {
+    const cases: Array<[string, string]> = [
+      ['a*?', 'a*'], ['a+?b??', 'a+b?'], ['(?:a)*?', '(?:a)*'], ['(?=x)y', '(?=x)y'], ['(?!x)*?', '(?!x)*'],
+      ['\\*?', '\\*?'], ['\\??', '\\??'], ['\\???', '\\??'], ['[*?]', '[*?]'], ['[]*?]+?', '[]*?]+'], ['[^]?]??', '[^]?]?'],
+      ['a*??', 'a*?'], ['a?', 'a?'], ['?', '?'], ['(|a*?)', '(|a*)'], ['[unterminated*?', '[unterminated*?'],
+    ]
+    for (const [input, out] of cases) expect(greedyQuantifiers(input), input).toBe(out)
+  })
+
+  it('flags j on the .rules line of a rule the bash gates skip, and only there', () => {
+    const rules = buildSnapshotRules(policy({
+      sopRules: [
+        { id: 'range', toolPattern: 'mcp__[a-z0-9-_]+__delete', action: 'block', reason: 'No deletes' },
+        { id: 'plain', toolPattern: 'mcp__fs__delete', action: 'block', reason: 'No deletes' },
+      ],
+    }))
+    const flags = (id: string) => toRulesLine(rules.find((r) => r.id === id)!).split('\t')[2]
+    expect(flags('sop.range')).toBe('j')
+    expect(flags('sop.plain')).toBe('-')
+  })
 })
 
 describe('buildSnapshotRules', () => {
@@ -183,6 +300,16 @@ describe('buildSnapshotRules', () => {
     // The gate prints the reason on a HELD line; it has to say what is happening.
     expect(sop[1]!.reason).toBe('Held for human review: ask')
     expect(sop[1]!.subject).toBe('tool')
+  })
+
+  it('ships no served hold rule whose pattern grep cannot compile', () => {
+    const rules = buildSnapshotRules(policy({
+      holdRules: [
+        { id: 'revert.action:deploy', source: ' (action:deploy|) ', subject: 'action', severity: 'hold', reason: 'deploys revert' },
+        { id: 'revert.action:db_write', source: ' (action:db_write) ', subject: 'action', severity: 'hold', reason: 'writes revert' },
+      ],
+    }))
+    expect(rules.map((r) => r.id).filter((id) => id.startsWith('revert.'))).toEqual(['revert.action:db_write'])
   })
 
   it('compiles local review_before tokens into hold rules: action tokens on the action subject, tool names on the tool subject', () => {
@@ -615,6 +742,34 @@ describe('writePolicySnapshot', () => {
       // the file itself.
       expect(statSync(jsonPath).mode & 0o777).toBe(0o444)
       expect(statSync(rulesPath).mode & 0o777).toBe(0o444)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a snapshot an older daemon wrote as it is until a fetch replaces it', async () => {
+    // The SSO group rules were escaped `deploy\\[prod\\]`. A refresh that cannot
+    // fetch leaves the snapshot as written, so its block rules hold until the
+    // next fetch: a rule a gate reads wrongly over-refuses for that window,
+    // where a dropped one would let every call it blocks through.
+    const dir = mkdtempSync(join(tmpdir(), 'intutic-snap-old-'))
+    try {
+      await writePolicySnapshot(policy({ sopRules: [
+        { id: 's1', toolPattern: 'deploy\\[prod]', action: 'block', reason: 'no prod deploys' },
+        { id: 's2', toolPattern: 'Edit', action: 'block', reason: 'no edits' },
+      ] }), dir)
+      asAnOlderDaemonWroteIt(dir, ' (deploy\\[prod]) ', ' (deploy\\[prod\\]) ')
+      const files = () => [SNAPSHOT_RULES, SNAPSHOT_JSON].flatMap((f) => [join(dir, f), join(dir, VERIFIED_SNAPSHOT_DIR, f)].map((p) => readFileSync(p, 'utf8')))
+      const before = files()
+      expect(snapshotRulesVerify(before[0]!)).toBe(true)
+      expect(before[0]).toContain('sop.s1\tblock\t')
+      expect(before[0]).toContain(' (deploy\\[prod\\]) ')
+      // The real fetch, to a port nothing listens on: an earlier test's stub must not answer it.
+      vi.unstubAllGlobals()
+      expect(await refreshPolicySnapshot({ controlPlaneUrl: 'http://127.0.0.1:9', apiKey: 'k', workspaceId: 'ws_test', snapshotDir: dir })).toBeNull()
+      expect(files()).toEqual(before)
+      const rule = readFileSync(join(dir, SNAPSHOT_RULES), 'utf8').split('\n').find((l) => l.startsWith('sop.s1\t'))!.split('\t')
+      expect(new RegExp(rule[5]!).test(' deploy[prod] ')).toBe(true)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

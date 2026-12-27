@@ -3037,6 +3037,468 @@
     "ref": "sop_01HZX#allow_commands:1"
    },
    "shadow": []
+  },
+  {
+   "name": "a path key in capitals, outside the scope",
+   "records": [
+    {
+     "v": 1,
+     "kind": "scope_paths",
+     "ref": "sop_01HZX#scope_paths:1",
+     "sopTitle": "Infra only",
+     "fallbackId": "scope_paths-fallback:1@f748836cfb40",
+     "rollout": "enforce",
+     "scopePaths": [
+      "infra",
+      "docs/runbooks"
+     ]
+    }
+   ],
+   "call": {
+    "tool": "Write",
+    "input": {
+     "FILE_PATH": "src/app.ts"
+    },
+    "actions": [],
+    "cwd": "/repo",
+    "root": "/repo",
+    "sessionId": "s1",
+    "harness": "claude-code",
+    "outcomes": {
+     "v": 1,
+     "outcomes": {
+      "action:run_tests": {
+       "o": "ok",
+       "at": 1000,
+       "why": "exit_zero"
+      }
+     }
+    },
+    "observable": true,
+    "plan": {
+     "status": "approved",
+     "tools": [
+      "Bash",
+      "Edit"
+     ]
+    },
+    "nowMs": 2000
+   },
+   "refusal": {
+    "code": "OUT_OF_SCOPE",
+    "ruleId": "scope_paths.Infra only",
+    "reason": "Changes outside the declared file scope: src/app.ts (scope: infra, docs/runbooks)",
+    "scope": {
+     "paths": [
+      "src/app.ts"
+     ]
+    },
+    "ref": "sop_01HZX#scope_paths:1"
+   },
+   "shadow": []
+  },
+  {
+   "name": "filePath, outside the scope",
+   "records": [
+    {
+     "v": 1,
+     "kind": "scope_paths",
+     "ref": "sop_01HZX#scope_paths:1",
+     "sopTitle": "Infra only",
+     "fallbackId": "scope_paths-fallback:1@f748836cfb40",
+     "rollout": "enforce",
+     "scopePaths": [
+      "infra",
+      "docs/runbooks"
+     ]
+    }
+   ],
+   "call": {
+    "tool": "Edit",
+    "input": {
+     "filePath": "src/app.ts"
+    },
+    "actions": [],
+    "cwd": "/repo",
+    "root": "/repo",
+    "sessionId": "s1",
+    "harness": "claude-code",
+    "outcomes": {
+     "v": 1,
+     "outcomes": {
+      "action:run_tests": {
+       "o": "ok",
+       "at": 1000,
+       "why": "exit_zero"
+      }
+     }
+    },
+    "observable": true,
+    "plan": {
+     "status": "approved",
+     "tools": [
+      "Bash",
+      "Edit"
+     ]
+    },
+    "nowMs": 2000
+   },
+   "refusal": {
+    "code": "OUT_OF_SCOPE",
+    "ruleId": "scope_paths.Infra only",
+    "reason": "Changes outside the declared file scope: src/app.ts (scope: infra, docs/runbooks)",
+    "scope": {
+     "paths": [
+      "src/app.ts"
+     ]
+    },
+    "ref": "sop_01HZX#scope_paths:1"
+   },
+   "shadow": []
+  },
+  {
+   "name": "targetFile, outside the scope",
+   "records": [
+    {
+     "v": 1,
+     "kind": "scope_paths",
+     "ref": "sop_01HZX#scope_paths:1",
+     "sopTitle": "Infra only",
+     "fallbackId": "scope_paths-fallback:1@f748836cfb40",
+     "rollout": "enforce",
+     "scopePaths": [
+      "infra",
+      "docs/runbooks"
+     ]
+    }
+   ],
+   "call": {
+    "tool": "Write",
+    "input": {
+     "targetFile": "src/app.ts"
+    },
+    "actions": [],
+    "cwd": "/repo",
+    "root": "/repo",
+    "sessionId": "s1",
+    "harness": "claude-code",
+    "outcomes": {
+     "v": 1,
+     "outcomes": {
+      "action:run_tests": {
+       "o": "ok",
+       "at": 1000,
+       "why": "exit_zero"
+      }
+     }
+    },
+    "observable": true,
+    "plan": {
+     "status": "approved",
+     "tools": [
+      "Bash",
+      "Edit"
+     ]
+    },
+    "nowMs": 2000
+   },
+   "refusal": {
+    "code": "OUT_OF_SCOPE",
+    "ruleId": "scope_paths.Infra only",
+    "reason": "Changes outside the declared file scope: src/app.ts (scope: infra, docs/runbooks)",
+    "scope": {
+     "paths": [
+      "src/app.ts"
+     ]
+    },
+    "ref": "sop_01HZX#scope_paths:1"
+   },
+   "shadow": []
+  },
+  {
+   "name": "a path spelled two ways, one outside the scope",
+   "records": [
+    {
+     "v": 1,
+     "kind": "scope_paths",
+     "ref": "sop_01HZX#scope_paths:1",
+     "sopTitle": "Infra only",
+     "fallbackId": "scope_paths-fallback:1@f748836cfb40",
+     "rollout": "enforce",
+     "scopePaths": [
+      "infra",
+      "docs/runbooks"
+     ]
+    }
+   ],
+   "call": {
+    "tool": "Write",
+    "input": {
+     "file_path": "infra/main.tf",
+     "FILE_PATH": "/etc/hosts"
+    },
+    "actions": [],
+    "cwd": "/repo",
+    "root": "/repo",
+    "sessionId": "s1",
+    "harness": "claude-code",
+    "outcomes": {
+     "v": 1,
+     "outcomes": {
+      "action:run_tests": {
+       "o": "ok",
+       "at": 1000,
+       "why": "exit_zero"
+      }
+     }
+    },
+    "observable": true,
+    "plan": {
+     "status": "approved",
+     "tools": [
+      "Bash",
+      "Edit"
+     ]
+    },
+    "nowMs": 2000
+   },
+   "refusal": {
+    "code": "OUT_OF_SCOPE",
+    "ruleId": "scope_paths.Infra only",
+    "reason": "Changes outside the declared file scope: /etc/hosts (scope: infra, docs/runbooks)",
+    "scope": {
+     "paths": [
+      "/etc/hosts"
+     ]
+    },
+    "ref": "sop_01HZX#scope_paths:1"
+   },
+   "shadow": []
+  },
+  {
+   "name": "a path spelled two ways, both inside the scope",
+   "records": [
+    {
+     "v": 1,
+     "kind": "scope_paths",
+     "ref": "sop_01HZX#scope_paths:1",
+     "sopTitle": "Infra only",
+     "fallbackId": "scope_paths-fallback:1@f748836cfb40",
+     "rollout": "enforce",
+     "scopePaths": [
+      "infra",
+      "docs/runbooks"
+     ]
+    }
+   ],
+   "call": {
+    "tool": "Write",
+    "input": {
+     "file_path": "infra/a.tf",
+     "File_Path": "infra/b.tf"
+    },
+    "actions": [],
+    "cwd": "/repo",
+    "root": "/repo",
+    "sessionId": "s1",
+    "harness": "claude-code",
+    "outcomes": {
+     "v": 1,
+     "outcomes": {
+      "action:run_tests": {
+       "o": "ok",
+       "at": 1000,
+       "why": "exit_zero"
+      }
+     }
+    },
+    "observable": true,
+    "plan": {
+     "status": "approved",
+     "tools": [
+      "Bash",
+      "Edit"
+     ]
+    },
+    "nowMs": 2000
+   },
+   "refusal": null,
+   "shadow": []
+  },
+  {
+   "name": "a command key in capitals is read",
+   "records": [
+    {
+     "v": 1,
+     "kind": "allow_commands",
+     "ref": "sop_01HZX#allow_commands:1",
+     "sopTitle": "Read only",
+     "fallbackId": "allow_commands-fallback:1@f748836cfb40",
+     "rollout": "enforce",
+     "commands": [
+      "git status",
+      "npm test *"
+     ]
+    }
+   ],
+   "call": {
+    "tool": "Bash",
+    "input": {
+     "Command": "git status"
+    },
+    "actions": [],
+    "cwd": "/repo",
+    "root": "/repo",
+    "sessionId": "s1",
+    "harness": "claude-code",
+    "outcomes": null,
+    "observable": true,
+    "plan": {
+     "status": "none"
+    },
+    "nowMs": 2000
+   },
+   "refusal": null,
+   "shadow": []
+  },
+  {
+   "name": "a command key in capitals, not allowed",
+   "records": [
+    {
+     "v": 1,
+     "kind": "allow_commands",
+     "ref": "sop_01HZX#allow_commands:1",
+     "sopTitle": "Read only",
+     "fallbackId": "allow_commands-fallback:1@f748836cfb40",
+     "rollout": "enforce",
+     "commands": [
+      "git status",
+      "npm test *"
+     ]
+    }
+   ],
+   "call": {
+    "tool": "Bash",
+    "input": {
+     "Command": "git push"
+    },
+    "actions": [],
+    "cwd": "/repo",
+    "root": "/repo",
+    "sessionId": "s1",
+    "harness": "claude-code",
+    "outcomes": null,
+    "observable": true,
+    "plan": {
+     "status": "none"
+    },
+    "nowMs": 2000
+   },
+   "refusal": {
+    "code": "COMMAND_NOT_ALLOWED",
+    "ruleId": "allow_commands.Read only",
+    "reason": "Not on the allowed command list: git push (allowed: git status, npm test *)",
+    "scope": {
+     "tools": [
+      "Bash"
+     ]
+    },
+    "ref": "sop_01HZX#allow_commands:1"
+   },
+   "shadow": []
+  },
+  {
+   "name": "the long s spells script",
+   "records": [
+    {
+     "v": 1,
+     "kind": "allow_commands",
+     "ref": "sop_01HZX#allow_commands:1",
+     "sopTitle": "Read only",
+     "fallbackId": "allow_commands-fallback:1@f748836cfb40",
+     "rollout": "enforce",
+     "commands": [
+      "git status",
+      "npm test *"
+     ]
+    }
+   ],
+   "call": {
+    "tool": "Bash",
+    "input": {
+     "ſcript": "git push"
+    },
+    "actions": [],
+    "cwd": "/repo",
+    "root": "/repo",
+    "sessionId": "s1",
+    "harness": "claude-code",
+    "outcomes": null,
+    "observable": true,
+    "plan": {
+     "status": "none"
+    },
+    "nowMs": 2000
+   },
+   "refusal": {
+    "code": "COMMAND_NOT_ALLOWED",
+    "ruleId": "allow_commands.Read only",
+    "reason": "Not on the allowed command list: git push (allowed: git status, npm test *)",
+    "scope": {
+     "tools": [
+      "Bash"
+     ]
+    },
+    "ref": "sop_01HZX#allow_commands:1"
+   },
+   "shadow": []
+  },
+  {
+   "name": "a command spelled two ways, one not allowed",
+   "records": [
+    {
+     "v": 1,
+     "kind": "allow_commands",
+     "ref": "sop_01HZX#allow_commands:1",
+     "sopTitle": "Read only",
+     "fallbackId": "allow_commands-fallback:1@f748836cfb40",
+     "rollout": "enforce",
+     "commands": [
+      "git status",
+      "npm test *"
+     ]
+    }
+   ],
+   "call": {
+    "tool": "Bash",
+    "input": {
+     "command": "git status",
+     "COMMAND": "git push"
+    },
+    "actions": [],
+    "cwd": "/repo",
+    "root": "/repo",
+    "sessionId": "s1",
+    "harness": "claude-code",
+    "outcomes": null,
+    "observable": true,
+    "plan": {
+     "status": "none"
+    },
+    "nowMs": 2000
+   },
+   "refusal": {
+    "code": "COMMAND_NOT_ALLOWED",
+    "ruleId": "allow_commands.Read only",
+    "reason": "Not on the allowed command list: git push (allowed: git status, npm test *)",
+    "scope": {
+     "tools": [
+      "Bash"
+     ]
+    },
+    "ref": "sop_01HZX#allow_commands:1"
+   },
+   "shadow": []
   }
  ],
  "planResponse": [

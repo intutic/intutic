@@ -103,7 +103,7 @@ describe('writeAntigravityCliHooks', () => {
 
   const hooksFile = () => path.join(home, '.gemini', 'config', 'hooks.json')
   const script = () => path.join(root, '.intutic', 'hooks', 'antigravity-cli-check.js')
-  const gateEnv = (rules: string): NodeJS.ProcessEnv => ({ ...process.env, HOME: home, INTUTIC_SNAPSHOT_RULES: rules })
+  const gateEnv = (rules: string): NodeJS.ProcessEnv => ({ ...process.env, HOME: home, USERPROFILE: home, INTUTIC_SNAPSHOT_RULES: rules })
 
   it('registers a PreToolUse hook for every tool and keeps the user\'s own hooks', async () => {
     const mine = { PostToolUse: [{ matcher: 'run_command', hooks: [{ type: 'command', command: './lint.sh' }] }] }

@@ -45,7 +45,7 @@
  * gateway response streaming is enabled, the RESPONSE interceptor is invoked
  * MULTIPLE times per request (once per eligible JSON-RPC event on the
  * stream). This Lambda is a REQUEST interceptor only and is invoked once per
- * `tools/call`, so streaming responses do not change its own behaviour — but
+ * client message, so streaming responses do not change its own behaviour — but
  * an operator who also attaches it as a RESPONSE interceptor (see the module
  * doc on `handleResponseInterceptor` in handler.ts) needs to know this.
  *
@@ -74,12 +74,20 @@ export interface McpToolsCallBody {
   }
 }
 
-/** A generic MCP JSON-RPC request body — `method` may be anything, not just `tools/call`. */
+/**
+ * A JSON-RPC message from the client: a request (`method` and `id`, any
+ * method), a notification (`method`, no `id`), or an answer to a request the
+ * server sent it, such as sampling or elicitation (`id` and `result` or
+ * `error`, no `method`). AWS's examples show requests only and do not say
+ * whether the gateway hands the other two to the interceptor.
+ */
 export interface McpJsonRpcRequestBody {
   jsonrpc: '2.0'
-  id: number | string
-  method: string
+  id?: number | string | null
+  method?: string
   params?: Record<string, unknown>
+  result?: unknown
+  error?: unknown
 }
 
 export interface McpGatewayRequest {
@@ -140,7 +148,7 @@ export interface McpInterceptorOutput {
 /** A JSON-RPC 2.0 error response body, used for a denial short-circuit. */
 export interface JsonRpcErrorBody {
   jsonrpc: '2.0'
-  id: number | string
+  id: number | string | null
   error: {
     /** -32000 is the JSON-RPC "server error" reserved range's first code — no MCP-specific code exists for a policy denial. */
     code: number

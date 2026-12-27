@@ -25,6 +25,7 @@ The proxy (`intutic-proxy`) reads these at startup unless a row says otherwise.
 | `INTUTIC_CHAOS_PLAN` | unset | Set only by [`intutic chaos run`](/guide/chaos-engineering) on the proxy it starts for a repetition: the faults to inject, base64url-encoded JSON. A value that does not decode refuses to start the proxy |
 | `INTUTIC_CHAOS_EVENTS` | unset | Set with `INTUTIC_CHAOS_PLAN`: the file the proxy appends the run's fault, usage and plan events to. An unopenable path refuses to start the proxy |
 | `INTUTIC_CHAOS_TUNNEL_TOKEN` | unset | Set with `INTUTIC_CHAOS_PLAN`: a token, at least 32 characters, that the repetition's sandbox presents in `Proxy-Authorization` to open a `CONNECT` tunnel from an address that is not this machine's. On a Linux host the sandbox reaches the proxy over the Docker bridge. Ignored without a plan; a shorter value refuses to start the proxy |
+| `INTUTIC_CHAOS_STOP_ON_STDIN_CLOSE` | unset | Set with `INTUTIC_CHAOS_PLAN`: the proxy stops when its standard input closes, after its cut calls are on record (for at most 10 seconds). This is how a run stops a repetition's proxy on every platform; Windows has no `SIGTERM`. Ignored without a plan |
 | `INTUTIC_WORKSPACE_ID` | unset | The workspace for requests that do not name one (no `x-workspace-id` header and no workspace in the key). Also the workspace a centrally distributed egress policy file must name to be loaded |
 | `INTUTIC_REGION` | unset | A region code (`eu`, …). Rewrites the hosted control plane's policy-check address to that region's control plane (`api.<region>.…`), and the in-cluster `control-plane.intutic.svc` to `control-plane.intutic-<region>.svc`. Any other address is left alone |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | Export traces and metrics over OTLP/gRPC to this collector. Unset, nothing is exported. See [OpenTelemetry](/guide/opentelemetry) |
@@ -241,7 +242,7 @@ Read by the MCP proxy (`intutic-mcp-proxy`) and the MCP daemon (`intutic-mcp-dae
 | `INTUTIC_DISABLE_REGO_RULES` | unset | `1`: refuse Rego rules at load |
 | `INTUTIC_CHAOS_PLAN` | unset | Set by `intutic chaos run`: the fault plan the proxy injects |
 | `INTUTIC_CHAOS_EVENTS` | unset | Set with it: the file each injected fault is recorded in |
-| `MCP_DAEMON_SOCKET` | `~/.intutic/mcp-proxy.sock` | The MCP daemon's Unix socket, for the daemon and the proxies that call it |
+| `MCP_DAEMON_SOCKET` | `~/.intutic/mcp-proxy.sock` | The MCP daemon's Unix socket, for the daemon and the proxies that call it. On Windows, a file that holds the name of its named pipe |
 | `MCP_DAEMON_POLICY_TTL_MS` | `300000` | How long the daemon serves a cached policy before refetching it |
 | `MCP_DAEMON_MAX_CACHE_ENTRIES` | `500` | Workspaces kept in the daemon's policy cache |
 | `MCP_DAEMON_STATUS_REPORT_MS` | `60000` | How often the daemon reports its status and the MCP servers it found |

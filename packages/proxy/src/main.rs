@@ -147,12 +147,13 @@ fn handle_enforce(args: &[String]) -> anyhow::Result<()> {
     }
 }
 
-/// How long a chaos run's proxy, told to stop, keeps reading the calls a
-/// stream fault cut. A call still arriving after this is left out of the
-/// run's cost. `intutic chaos run` waits longer than this before it kills
-/// the proxy (`startProxy` in the CLI's chaos command).
-#[cfg(unix)]
-const STOP_DRAINS_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long a chaos run's proxy, told to stop, waits for its streamed calls to
+/// be recorded. A call a fault cut is recorded when the provider's next chunk
+/// shows its stream's task that the client has gone, which for a model still
+/// generating is a moment; one the provider sends nothing more on within this
+/// is left out of the run's cost. `intutic chaos run` waits longer than
+/// this before it kills the proxy (`startProxy` in the CLI's chaos command).
+const STOP_RECORDS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -164,6 +165,9 @@ async fn main() -> anyhow::Result<()> {
     if argv.first().map(String::as_str) == Some("enforce") {
         return handle_enforce(argv.get(1..).unwrap_or(&[]));
     }
+
+    #[cfg(windows)]
+    intutic_proxy::paths::move_from_appdata();
 
     // Read OTEL endpoint
     let otel_endpoint = std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT")
@@ -290,15 +294,26 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // A chaos run stops this proxy when the agent has finished. A call a
-    // stream fault cut may still be arriving from the provider, and its usage
-    // is recorded when it ends: stop after that, not at the signal. Without a
-    // plan the signal is left as it was.
+    // stream fault cut may not be on record yet: stop after it is, not at the
+    // request. The run asks by closing this proxy's stdin, which works on
+    // every platform (Windows has no SIGTERM: a process told to stop there is
+    // ended at once), and on Unix also by SIGTERM, which a proxy from before
+    // the stdin request understands. Without a plan both are left as they were.
+    if chaos::active().is_some() && std::env::var_os("INTUTIC_CHAOS_STOP_ON_STDIN_CLOSE").is_some()
+    {
+        tokio::spawn(async move {
+            // Ends at end of file or on a read error; either is the request.
+            let _ = tokio::io::copy(&mut tokio::io::stdin(), &mut tokio::io::sink()).await;
+            chaos::finish_recording(STOP_RECORDS_WITHIN).await;
+            std::process::exit(0);
+        });
+    }
     #[cfg(unix)]
     if chaos::active().is_some() {
         let mut stop = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
         tokio::spawn(async move {
             stop.recv().await;
-            chaos::finish_drains(STOP_DRAINS_WITHIN).await;
+            chaos::finish_recording(STOP_RECORDS_WITHIN).await;
             std::process::exit(0);
         });
     }

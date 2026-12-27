@@ -42,6 +42,8 @@ function answered(injector: ChaosInjector, answer: { result?: unknown; error?: u
   const call = injector.onAllowedCall(tool, args, () => {})
   const raw = JSON.stringify({ jsonrpc: '2.0', id: 1, ...answer })
   const faulted = injector.faultServerLine(raw, new Map([[1, { method: 'tools/call', toolName: tool, chaos: call }]]))
+  // The proxy's checks run between the two steps; here they let everything through.
+  faulted.line = faulted.rewrite ? faulted.rewrite(faulted.line) : faulted.line
   const frame = JSON.parse(faulted.line) as { result?: { content: Array<{ type: string; text: string }>; structuredContent?: Record<string, unknown> }; error?: unknown }
   return { call, raw, ...faulted, frame, result: frame.result }
 }

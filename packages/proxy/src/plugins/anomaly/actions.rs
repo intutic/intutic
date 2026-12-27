@@ -504,24 +504,27 @@ pub(crate) enum EditorOp {
     Modify,
 }
 
-/// Read the `command` argument of a text-editor call.
+/// Read the `command` argument of a text-editor call, in any letter case.
 ///
 /// Absent and unrecognised both resolve to `Modify`, and the asymmetry is
 /// deliberate. Calling an edit a read removes it from `ScopePathDetector`'s
 /// mutation filter and the boundary silently stops applying to the tool most
 /// likely to cross it. Calling a read an edit costs one advisory finding
 /// somebody dismisses. Only one of those two errors is recoverable by a human
-/// looking at the output, so an unknown command fails toward that one.
+/// looking at the output, so an unknown command fails toward that one. For the
+/// same reason a `command` spelled two ways is a view only if every spelling
+/// says view: the tool may read any of them.
 pub(crate) fn editor_op(input: &serde_json::Value) -> EditorOp {
-    match input
-        .get("command")
-        .and_then(|v| v.as_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("view") => EditorOp::View,
-        Some("create") => EditorOp::Create,
-        _ => EditorOp::Modify,
+    let commands: Vec<String> = crate::manifest::keyed(input, &["command"])
+        .iter()
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if !commands.is_empty() && commands.iter().all(|c| c == "view") {
+        EditorOp::View
+    } else if commands.iter().any(|c| c == "create") {
+        EditorOp::Create
+    } else {
+        EditorOp::Modify
     }
 }
 

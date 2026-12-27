@@ -410,7 +410,7 @@ async fn the_gateway_evaluates_decide_rules_on_responses_and_tool_calls() {
     )
     .unwrap();
 
-    std::env::set_var("HOME", &home);
+    std::env::set_var(intutic_proxy::paths::HOME_VAR, &home);
     std::env::set_var("OPENAI_UPSTREAM_URL", upstream.uri());
     std::env::set_var("OPENAI_API_KEY", ["test", "-operator-", "key"].concat());
     std::env::set_var("ANTHROPIC_UPSTREAM_URL", upstream.uri());

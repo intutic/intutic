@@ -4,7 +4,7 @@ Integrate Intutic governance with [Hermes Agent](https://github.com/NousResearch
 
 ## How it works
 
-Intutic registers a pre-tool shell hook in Hermes' user config, `~/.hermes/config.yaml` (`hooks.pre_tool_call`), pointing at `~/.intutic/hooks/hermes-check.sh`, which filters shell commands and tool calls and blocks with exit code 2. It also installs a governance skill that tells the agent the hook exists, and writes your SOPs into a marked section of the workspace's `AGENTS.md`, which Hermes reads as instructions. It does not change Hermes' model provider settings — point Hermes at the proxy yourself.
+Intutic registers a pre-tool shell hook in Hermes' user config, `~/.hermes/config.yaml` (`hooks.pre_tool_call`; on Windows Hermes keeps this folder at `%LOCALAPPDATA%\hermes`), pointing at `~/.intutic/hooks/hermes-check.sh`, which filters shell commands and tool calls and blocks with exit code 2. It also installs a governance skill that tells the agent the hook exists, and writes your SOPs into a marked section of the workspace's `AGENTS.md`, which Hermes reads as instructions. It does not change Hermes' model provider settings — point Hermes at the proxy yourself.
 
 ## Setup
 

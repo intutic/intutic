@@ -884,9 +884,11 @@ async fn corrupt_snapshot_starts_fresh_instead_of_failing() {
 #[tokio::test]
 async fn ephemeral_store_writes_nothing() {
     let before = std::fs::metadata(
-        std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into()))
-            .join(".intutic")
-            .join("bandit-state.json"),
+        std::path::PathBuf::from(
+            std::env::var(intutic_proxy::paths::HOME_VAR).unwrap_or_else(|_| "/tmp".into()),
+        )
+        .join(".intutic")
+        .join("bandit-state.json"),
     )
     .and_then(|m| m.modified())
     .ok();
@@ -898,9 +900,11 @@ async fn ephemeral_store_writes_nothing() {
         .unwrap();
 
     let after = std::fs::metadata(
-        std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into()))
-            .join(".intutic")
-            .join("bandit-state.json"),
+        std::path::PathBuf::from(
+            std::env::var(intutic_proxy::paths::HOME_VAR).unwrap_or_else(|_| "/tmp".into()),
+        )
+        .join(".intutic")
+        .join("bandit-state.json"),
     )
     .and_then(|m| m.modified())
     .ok();

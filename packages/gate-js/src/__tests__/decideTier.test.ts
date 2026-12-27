@@ -247,7 +247,7 @@ describe('the decide log', () => {
     expect(first!.engine).toMatchObject({ adapter: 'logprobs', model: 'm', digest: DIGEST, digestStrength: 'strong' })
     expect((first!.rules as Array<Record<string, unknown>>)[0]).toMatchObject({ ref: 'local:data.md#prod-data-export', ruleHash: RULE_HASH, effective: 'enforce', when: 'T', outcome: 'refuse' })
     const logs = join(dir, '.intutic', 'logs')
-    expect(statSync(join(logs, readdirSync(logs)[0]!)).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') expect(statSync(join(logs, readdirSync(logs)[0]!)).mode & 0o777).toBe(0o600)
     // Each answered decision is kept for drift.
     const stats = JSON.parse(readFileSync(join(dir, '.intutic', 'decide', 'stats', `${RULE_HASH}.json`), 'utf-8'))
     expect(stats.decisions.map((d: { outcome: string }) => d.outcome)).toEqual(['refuse', 'allow'])

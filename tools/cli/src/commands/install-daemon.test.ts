@@ -19,7 +19,8 @@ import {
   ElevationRequiredError
 } from './install-daemon.js'
 
-describe('Daemon Installer Configuration Builder', () => {
+// launchd and systemd only: the command says so on Windows.
+describe.skipIf(process.platform === 'win32')('Daemon Installer Configuration Builder', () => {
   const opts = {
     workspaceId: 'wk_test',
     apiKey: 'vk_test',

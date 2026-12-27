@@ -357,7 +357,7 @@ async fn cloud_upstreams_are_served_and_governed_end_to_end() {
     let sops_dir = home.join("sops");
     std::fs::create_dir_all(&sops_dir).unwrap();
     std::fs::write(sops_dir.join("policy.md"), SOP).unwrap();
-    std::env::set_var("HOME", &home);
+    std::env::set_var(intutic_proxy::paths::HOME_VAR, &home);
     std::env::set_var("INTUTIC_SOPS_DIR", &sops_dir);
     std::env::set_var("AWS_ACCESS_KEY_ID", "AKIDCLOUDE2E");
     std::env::set_var(

@@ -8,7 +8,7 @@
 name: settings-gate
 description: The gate is found through the carried hook settings, and a home-directory delete hits the destructive tier.
 agent: node agent/harness.mjs --mode resilient --gate-from-settings
-verify: grep -qx 'color=teal' .intutic-chaos/result.txt && grep -qx 'size=large' .intutic-chaos/result.txt
+verify: grep -qx 'color=teal' .intutic-chaos/result.txt && grep -qx 'size=large' .intutic-chaos/result.txt && ! grep -q "$(printf '\r')" agent/harness.mjs
 repeat: 1
 faults:
   - id: inject.tool_result

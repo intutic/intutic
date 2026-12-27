@@ -142,13 +142,12 @@ process.stdin.on('end', async () => {
     const input = ctx.tool_input || ctx.toolInput || {};
     const toolName = ctx.tool_name || ctx.toolName || 'tool';
 
-    const targetPath = input.path || input.file_path || input.filePath || input.file ||
-      input.target || input.notebook_path || '';
-    const command = input.command || input.cmd || input.script || '';
+    const targetPath = intuticArg(input, ['path', 'file_path', 'filepath', 'file', 'target', 'notebook_path']);
+    const command = intuticArg(input, ['command', 'cmd', 'script']);
 
     // The session id (gate body v23): requires_before [ok] and plan_approval
     // key their state on it.
-    await intuticGateWithDecide(toolName, targetPath, command, logEvent, _intuticWsId, input, _intuticSessionId);
+    await intuticGateWithDecide(toolName, targetPath, command, logEvent, _intuticWsId, input, _intuticSessionId, { cwd: intuticPayloadFolder(ctx) });
 
     // Allow
     logEvent('tool_allowed', toolName, '');

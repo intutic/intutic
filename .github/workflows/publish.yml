@@ -115,7 +115,7 @@ jobs:
       - name: Install pnpm
         run: npm install -g pnpm@11.6.0
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
@@ -187,7 +187,7 @@ jobs:
         with:
           lfs: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           registry-url: "https://registry.npmjs.org"
@@ -301,6 +301,17 @@ jobs:
           else
             cp target/${{ matrix.target }}/release/intutic-proxy dist-release/${{ matrix.artifact_name }}
           fi
+      # On Windows a chaos run can stop its proxy only by closing its stdin, and the
+      # proxy must first record the call a fault cut short. The old stop loses that
+      # record, so it has to fail here: that shows the check still catches it.
+      - name: Check how the proxy stops on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          check() { node packages/proxy/scripts/chaos-stop-check.mjs "dist-release/${{ matrix.artifact_name }}" "$1"; }
+          check new
+          rc=0; check old || rc=$?
+          [ "$rc" = 1 ] || { echo "::error::the old stop did not fail (exit $rc), so this check catches nothing"; exit 1; }
       # The proxy `intutic connect` runs: the same source, with the clients that
       # talk to a control plane. The plain build above has none and refuses to
       # start with CONTROL_PLANE_URL set, so it stays what `npx @intutic/proxy`
@@ -336,7 +347,7 @@ jobs:
           lfs: true
       - name: Install pnpm
         run: npm install -g pnpm@11.6.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
@@ -459,7 +470,7 @@ jobs:
           lfs: true
       - name: Install pnpm
         run: npm install -g pnpm@11.6.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm

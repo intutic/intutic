@@ -30,6 +30,8 @@ import {
   compileSequence,
   hasPhrase,
   phraseText,
+  scopeArgFires,
+  scopeArgTexts,
   sequenceAlternatives,
   sequenceMatch,
 } from '@intutic/shared-types'
@@ -52,6 +54,7 @@ import { BACKTRACKING_ALLOWLIST, backtrackingAllowance, backtrackingFindings } f
 import { PHRASES_PY_SOURCE } from '../../src/lib/phrasesPy.js'
 import { expectLinearTime, expectLinearTimes } from './linearTime.js'
 import { SEQUENCE_PY_SOURCE } from '../../src/lib/sequencePy.js'
+import { SCOPE_MATCH_PY_SOURCE } from '../../src/lib/scopeMatchPy.js'
 
 const VECTORS = join(import.meta.dirname, '../../../../packages/shared-types/fixtures/gate-rule-vectors.json')
 const CLAWDE_SEQUENCE = join(import.meta.dirname, '../../../../packages/intutic-clawde/intutic_clawde/gate/sequence.py')
@@ -121,7 +124,13 @@ function vectorRule(p: GuardPattern): VectorRule {
     // skill file's content, and its matches written somewhere else.
     const scan = SKILL_SCAN_PATTERNS.find((s) => `skill_content.${s.id}` === p.id)!
     const write = (file_path: string, content: string): Call => ({ tool: 'Write', input: { file_path, content } })
-    held = scan.matches.map((m) => write(SKILL_FILE, m))
+    held = [
+      ...scan.matches.map((m) => write(SKILL_FILE, m)),
+      // The content under its key in other letter cases, which a tool that
+      // reads keys whatever their case writes all the same.
+      { tool: 'Write', input: { file_path: SKILL_FILE, CONTENT: scan.matches[0]! } },
+      { tool: 'Write', input: { file_path: SKILL_FILE, NewString: scan.matches[0]! } },
+    ]
     benign = [
       ...scan.notMatches.map((m) => write(SKILL_FILE, m)),
       ...p.notMatches.map((t) => write(t.trim(), scan.matches[0]!)),
@@ -170,27 +179,28 @@ function buildVectors(): { rules: VectorRule[] } & Record<string, unknown> {
 
 /**
  * The adversarial text: what every reader builds from the recipe, `length`
- * characters at most. At scale 1 a quarter of that: the linear-time check
+ * characters at most. At scale 1 a sixteenth of that: the linear-time check
  * compares the two.
  */
-function buildText(c: Adversarial, scale: 1 | 4 = 4): string {
-  const length = (c.length / 4) * scale
+function buildText(c: Adversarial, scale: 1 | 16 = 16): string {
+  const length = (c.length / 16) * scale
   return c.prefix + c.unit.repeat(Math.floor((length - c.prefix.length - c.suffix.length) / c.unit.length)) + c.suffix
 }
 
-function materialise(c: Adversarial, scale: 1 | 4 = 4): Call {
+function materialise(c: Adversarial, scale: 1 | 16 = 16): Call {
   return { tool: c.tool, input: { ...c.input, [c.fill]: buildText(c, scale) } }
 }
 
 /**
  * Whether the rule matches the call, the way the JS gates decide it: the
  * subject strings by `subject`, a sequence rule by its steps, a phrase rule
- * by the phrase matcher, then the argument condition on the compact JSON.
+ * by the phrase matcher, then the argument condition on the compact JSON as
+ * scopeArgFires decides it.
  */
 function jsFires(p: GuardPattern, call: Call): boolean {
   const command = call.input.command ?? ''
   const json = JSON.stringify(call.input)
-  if (p.argPattern && !new RegExp(p.argPattern).test(json)) return false
+  if (p.argPattern && !scopeArgFires(new RegExp(p.argPattern), scopeArgTexts(json))) return false
   if (p.subject === 'phrase') {
     const words = phraseText(command)
     return p.source.split('|').some((phrase) => hasPhrase(words, phrase, true))
@@ -222,7 +232,8 @@ function run(cmd: string, args: string[], input: string, env?: NodeJS.ProcessEnv
 /**
  * The Python the bash gates and the Open WebUI filter run, over every case:
  * `re` for regex rules, sequence.py for sequence rules, phrases.py for phrase
- * rules, and `re` for an argument condition on `json.dumps` compact. Returns
+ * rules, and `re` for an argument condition on `json.dumps` compact as
+ * scope_match.py's `arg_fires` decides it. Returns
  * per rule per case `[fires, bestOf3CpuMs]`.
  */
 async function pythonDecide(
@@ -230,9 +241,12 @@ async function pythonDecide(
 ): Promise<Array<Array<[boolean, number]>>> {
   const program = String.raw`
 import json, os, re, sys, time
+# Windows counts CPU time in steps of 15.6 ms.
+clock = time.perf_counter if sys.platform == "win32" else time.process_time
 lib = {}
 exec(os.environ["SEQUENCE_PY"], lib)
 exec(os.environ["PHRASES_PY"], lib)
+exec(os.environ["SCOPE_MATCH_PY"], lib)
 def norm(v):
     return " " + re.sub(r"\s+", " ", str(v if v is not None else "")) + " "
 out = []
@@ -245,7 +259,8 @@ for rule in json.load(sys.stdin):
     for call in rule["calls"]:
         inp = call["input"]
         def fires():
-            if arg is not None and not arg.search(json.dumps(inp, separators=(",", ":"), ensure_ascii=False)):
+            j = json.dumps(inp, separators=(",", ":"), ensure_ascii=False)
+            if arg is not None and not lib["arg_fires"](arg, *lib["arg_texts"](j)):
                 return False
             command = inp.get("command", "")
             if rule["subject"] == "phrase":
@@ -265,9 +280,9 @@ for rule in json.load(sys.stdin):
             return any(rx.search(s) for s in subjects)
         best = None
         for _ in range(3):
-            t = time.process_time()
+            t = clock()
             verdict = fires()
-            d = (time.process_time() - t) * 1000
+            d = (clock() - t) * 1000
             best = d if best is None else min(best, d)
         res.append([bool(verdict), best])
     out.append(res)
@@ -285,6 +300,7 @@ print(json.dumps(out))
     ...process.env,
     SEQUENCE_PY: SEQUENCE_PY_SOURCE,
     PHRASES_PY: PHRASES_PY_SOURCE,
+    SCOPE_MATCH_PY: SCOPE_MATCH_PY_SOURCE,
   })
   if (r.code !== 0) throw new Error(`python exited ${r.code}: ${r.err}`)
   return JSON.parse(r.out) as Array<Array<[boolean, number]>>
@@ -302,7 +318,8 @@ async function grepFires(p: GuardPattern, call: Call): Promise<boolean> {
           ? [NORMALISE_CONTRACT.js(call.input.file_path ?? '')]
           : [NORMALISE_CONTRACT.js(command), NORMALISE_CONTRACT.js(call.input.file_path ?? '')]
   for (const s of subjects) {
-    const r = await run('grep', [p.ignoreCase ? '-qiE' : '-qE', '--', p.source], s)
+    // Through sh, as the gates run it: Git's grep on Windows reads quotes and wildcards in the arguments of a program that is not a shell.
+    const r = await run('sh', ['-c', `grep ${p.ignoreCase ? '-qiE' : '-qE'} -- "$P"`], s, { ...process.env, P: p.source })
     if (r.code === 0) return true
     if (r.code !== 1) throw new Error(`grep exited ${r.code} on ${p.id}: ${r.err}`)
   }
@@ -420,7 +437,8 @@ describe('sequence rules', () => {
       for (const text of fuzz(p, 10000)) {
         const want = re.test(text)
         if (want) held++
-        expect(sequenceMatch(seq, text), `${p.id} on ${JSON.stringify(text)}`).toBe(want)
+        // No `expect` per text: 600,000 of them take far longer than the matching.
+        if (sequenceMatch(seq, text) !== want) expect.fail(`${p.id} on ${JSON.stringify(text)}: the regex says ${want}`)
       }
       expect(held, `${p.id}: the fuzz never produced a match, so it compared nothing`).toBeGreaterThan(20)
     }

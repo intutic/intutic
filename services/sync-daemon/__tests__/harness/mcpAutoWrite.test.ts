@@ -14,9 +14,9 @@ import {
   mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, statSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { parseDocument } from 'yaml'
-import { injectMcpServer, discoverMcpServers, resolveProxyBin } from '../../src/harness/mcpAutoWrite.js'
+import { injectMcpServer, discoverMcpServers, gooseConfigPath, resolveProxyBin } from '../../src/harness/mcpAutoWrite.js'
 
 /** Loosely-typed shape for reading back a wrapped Goose `mcp:` entry in
  *  assertions — this file doesn't need `McpServerEntry`'s full precision. */
@@ -234,9 +234,9 @@ describe('discoverMcpServers', () => {
 
   it('discovers Goose\'s YAML mcp: block via line scan', async () => {
     ctx = setup()
-    mkdirSync(join(ctx.home, '.config', 'goose'), { recursive: true })
+    mkdirSync(dirname(gooseConfigPath()), { recursive: true })
     writeFileSync(
-      join(ctx.home, '.config', 'goose', 'config.yaml'),
+      gooseConfigPath(),
       ['mcp:', '  github:', '    command: npx', '    args: ["-y", "server-github"]', 'other: value', ''].join('\n'),
     )
 
@@ -349,7 +349,6 @@ describe('discoverMcpServers', () => {
 // append-only injection rather than being corrupted.
 describe('Goose YAML structural editing', () => {
   let ctx: Ctx
-  const gooseConfigPath = (home: string) => join(home, '.config', 'goose', 'config.yaml')
 
   afterEach(() => {
     if (ctx) teardown(ctx)
@@ -357,7 +356,7 @@ describe('Goose YAML structural editing', () => {
 
   it('wraps a stdio and a remote Goose MCP entry while preserving unrelated comments and keys', async () => {
     ctx = setup()
-    mkdirSync(join(ctx.home, '.config', 'goose'), { recursive: true })
+    mkdirSync(dirname(gooseConfigPath()), { recursive: true })
     const original = [
       '# hand-maintained goose config — do not reorder',
       'provider:',
@@ -371,11 +370,11 @@ describe('Goose YAML structural editing', () => {
       '    type: sse',
       '',
     ].join('\n')
-    writeFileSync(gooseConfigPath(ctx.home), original)
+    writeFileSync(gooseConfigPath(), original)
 
     await injectMcpServer(ctx.root, 'ws_test')
 
-    const written = readFileSync(gooseConfigPath(ctx.home), 'utf-8')
+    const written = readFileSync(gooseConfigPath(), 'utf-8')
     // Unrelated content survives byte-for-byte in spirit: comment text and
     // the untouched `provider:` block are still present.
     expect(written).toContain('# hand-maintained goose config — do not reorder')
@@ -395,19 +394,19 @@ describe('Goose YAML structural editing', () => {
 
   it('re-injecting an already-wrapped Goose config writes ZERO bytes (idempotence)', async () => {
     ctx = setup()
-    mkdirSync(join(ctx.home, '.config', 'goose'), { recursive: true })
+    mkdirSync(dirname(gooseConfigPath()), { recursive: true })
     writeFileSync(
-      gooseConfigPath(ctx.home),
+      gooseConfigPath(),
       ['mcp:', '  github:', '    command: npx', '    args: ["-y", "server-github"]', ''].join('\n'),
     )
 
     await injectMcpServer(ctx.root, 'ws_test')
-    const afterFirst = statSync(gooseConfigPath(ctx.home))
-    const contentAfterFirst = readFileSync(gooseConfigPath(ctx.home), 'utf-8')
+    const afterFirst = statSync(gooseConfigPath())
+    const contentAfterFirst = readFileSync(gooseConfigPath(), 'utf-8')
 
     await injectMcpServer(ctx.root, 'ws_test')
-    const afterSecond = statSync(gooseConfigPath(ctx.home))
-    const contentAfterSecond = readFileSync(gooseConfigPath(ctx.home), 'utf-8')
+    const afterSecond = statSync(gooseConfigPath())
+    const contentAfterSecond = readFileSync(gooseConfigPath(), 'utf-8')
 
     expect(afterSecond.mtimeMs).toBe(afterFirst.mtimeMs)
     expect(contentAfterSecond).toBe(contentAfterFirst)
@@ -415,14 +414,14 @@ describe('Goose YAML structural editing', () => {
 
   it('falls back to append-only text injection when config.yaml does not parse as YAML, without corrupting it', async () => {
     ctx = setup()
-    mkdirSync(join(ctx.home, '.config', 'goose'), { recursive: true })
+    mkdirSync(dirname(gooseConfigPath()), { recursive: true })
     // Tabs as indentation are invalid YAML — parseDocument reports an error.
     const malformed = 'mcp:\n  github:\n  command: npx\n\tbad_tab: true\n'
-    writeFileSync(gooseConfigPath(ctx.home), malformed)
+    writeFileSync(gooseConfigPath(), malformed)
 
     await injectMcpServer(ctx.root, 'ws_test')
 
-    const written = readFileSync(gooseConfigPath(ctx.home), 'utf-8')
+    const written = readFileSync(gooseConfigPath(), 'utf-8')
     // The malformed original content is still present, untouched...
     expect(written).toContain(malformed.trimEnd())
     // ...with the append-only `intutic:` block appended after it, the same
@@ -433,12 +432,12 @@ describe('Goose YAML structural editing', () => {
 
   it('creates a fresh mcp: block via structural YAML when config.yaml has no mcp: section yet', async () => {
     ctx = setup()
-    mkdirSync(join(ctx.home, '.config', 'goose'), { recursive: true })
-    writeFileSync(gooseConfigPath(ctx.home), 'provider:\n  host: https://api.example.com\n')
+    mkdirSync(dirname(gooseConfigPath()), { recursive: true })
+    writeFileSync(gooseConfigPath(), 'provider:\n  host: https://api.example.com\n')
 
     await injectMcpServer(ctx.root, 'ws_test')
 
-    const written = readFileSync(gooseConfigPath(ctx.home), 'utf-8')
+    const written = readFileSync(gooseConfigPath(), 'utf-8')
     const doc = parseDocument(written)
     const parsed = doc.toJS() as { provider: { host: string }; mcp: Record<string, McpTestEntry> }
     expect(parsed.provider.host).toBe('https://api.example.com')
@@ -802,7 +801,8 @@ describe('Claude Code target — ~/.claude.json, merged', () => {
   })
 })
 
-describe("Claude Code project scope — the repo's .mcp.json, governed through local-scope shadows", () => {
+// On Windows no project server is copied (claudeProjectApproval.test.ts).
+describe.skipIf(process.platform === 'win32')("Claude Code project scope — the repo's .mcp.json, governed through local-scope shadows", () => {
   let ctx: Ctx
 
   afterEach(() => {

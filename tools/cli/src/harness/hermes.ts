@@ -17,13 +17,12 @@
 import { join } from 'node:path'
 import { access } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { HarnessType } from '@intutic/shared-types'
 import type { SyncSopEntry } from '@intutic/shared-types'
 import type { HarnessWriteOptions, IHarnessAdapter } from './types.js'
 import { loadCredentials } from '../config/store.js'
 import { AGENTS_MD, agentsMdHash, writeAgentsMd } from './agentsMd.js'
-import { writeHermesHooks } from '@intutic/sync-daemon'
+import { hermesHome, writeHermesHooks } from '@intutic/sync-daemon'
 
 const DETECT_FILE = '.hermes/config.yaml'
 
@@ -32,7 +31,7 @@ export const hermesAdapter: IHarnessAdapter = {
   configFileName: AGENTS_MD,
 
   async detect(workspaceRoot: string): Promise<boolean> {
-    const globalHermes = join(homedir(), '.hermes')
+    const globalHermes = hermesHome()
     const localHermes = join(workspaceRoot, DETECT_FILE)
     try {
       if (existsSync(globalHermes)) return true

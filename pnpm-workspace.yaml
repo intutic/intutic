@@ -60,17 +60,18 @@ overrides:
   # CJS build if forced. Only @workflow/core (a transitive of gate-js's
   # `workflow` devDependency, dev-only, added in A3) pulls a vulnerable v5.1.6.
   '@workflow/core>nanoid': '^5.1.16' # GHSA-28wg-ghj8-5hjv (non-secure generator can loop indefinitely on a negative size)
-  protobufjs: '^7.6.5' # CVE-2026-59877
+  protobufjs: '^7.6.6' # 2026-12 advisories (fixed in 7.6.6); earlier: CVE-2026-59877
   # Raises the 4.x copies that dependencies of dependencies ask for (gate-js's dev-only @ai-sdk and
   # workflow trees ask for 4.1 and 4.5). Everything we depend on directly is already on ^4.6.6.
   'zod@>=4.0.0 <4.6.6': '^4.6.6' # GHSA-mrhx-c7xc-m3w5 (memory exhaustion on oversized constrained collections), fixed in 4.6.6
   body-parser: '^2.4.0' # 2026-10-26 high-severity advisory (fixed in 2.4.0) — via express 5 (@modelcontextprotocol/sdk, @a2a-js/sdk)
+  ws: '^8.23.4' # remote DoS advisories GHSA-37g9-w4hg-h9qr (fixed in 8.23.0), GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr (8.23.2), GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525 (8.23.4)
   '@vitest/mocker': '^4.1.12' # 2026-10-26 advisories (fixed in 4.1.12) — via vitest, dev-only
   undici: '^7.30.1' # 2026-10-26 advisories (fixed in 7.30.1: one high, two moderate); earlier, 5 GHSAs newly surfaced by @anthropic-ai/sdk's devDep pulling in `workflow`'s undici transitive at scan time: cross-user cache/cookie/response-desync issues + a parse-time crash; GHSA-rfgv-xxqx-mfg5, GHSA-w293-vg96-wgc3 + 8 lower-severity (fixed in 7.29.1)
   uuid: '^11.1.1' # CVE-2026-41907
   # @modelcontextprotocol/sdk pins hono ^4.11.4 and resolves it to a version
   # below the fix. 4.12.31 satisfies that range, so this needs no SDK bump.
-  hono: '^4.13.16' # 2026-11 advisories fixed in 4.13.16: GHSA-46wx-v44x-9hh2, GHSA-4m76-xfj5-7975, GHSA-3gg2-335m-rxc6, GHSA-h7mg-cq63-vhpq, GHSA-4h7h-rv7c-7m2v; earlier: CVE-2026-59895/6/7, + ReDoS in CORS middleware via Access-Control-Request-Headers; CVE-2026-84363/84364/84365 (query parser past the fragment, unbounded dot-notation nesting in parseBody, toSSG incomplete fix); + the 2026-10-20 advisories fixed in 4.13.11
+  hono: '^4.13.26' # 2026-12 advisory (fixed in 4.13.26); 2026-11 advisories fixed in 4.13.16: GHSA-46wx-v44x-9hh2, GHSA-4m76-xfj5-7975, GHSA-3gg2-335m-rxc6, GHSA-h7mg-cq63-vhpq, GHSA-4h7h-rv7c-7m2v; earlier: CVE-2026-59895/6/7, + ReDoS in CORS middleware via Access-Control-Request-Headers; CVE-2026-84363/84364/84365 (query parser past the fragment, unbounded dot-notation nesting in parseBody, toSSG incomplete fix); + the 2026-10-20 advisories fixed in 4.13.11
   # Via @modelcontextprotocol/sdk, which asks for 2.x and resolved 2.1.5.
   # @daytona/sdk 0.204 (via @truefoundry/trueforge-core, gate-js devDependency, dev-only) asks for ^0.221.0;
   # 0.223.x is the same 2.x line with the fix. The shipped proxy is already on 0.301.
@@ -107,7 +108,13 @@ overrides:
   follow-redirects: '^1.16.2' # GHSA-mrwp-f3q8-3g9p (cross-realm sensitiveHeaders dropped); earlier: 2026-10-20 advisories, fixed in 1.16.1
   # Via typedoc (SDK reference generation, dev-only), which accepts ^14.3.0.
   markdown-it: '^14.3.3' # 2026-10-20 advisories, fixed in 14.3.3
+  cross-spawn: '^7.1.2' # 2026-12-09 advisories (one critical, fixed in 7.1.0 and 7.1.1) — via @modelcontextprotocol/sdk (shipped) and eslint
+  axios: '^1.21.0' # 2026-12-22 advisory (fixed in 1.21.0) — via @vueuse/integrations and gate-js's dev-only trees
+  'semver@>=7.0.0 <7.8.6': '^7.8.6' # 2026-11 advisory (fixed in 7.8.6)
+  # @daytona/sdk 0.204 (gate-js devDependency, dev-only) asks for ^7.5.22; the fixes are in 8.x.
+  '@daytona/sdk>tar': '^8.0.2' # 2026-12 advisories (fixed in 8.0.0 and 8.0.2)
   # vitest's and vitepress's vite, to the patched 6.x (see the note above);
   # GHSA-r825-w8mm-5pxw, GHSA-587h-7wmj-h5pm, GHSA-698v-4r3x-3vcv; 6.4.5 for
-  # GHSA-8g5g-mxqh-grgj (server.fs.deny bypassed with queries; the dev server only).
-  'vite@<6.4.5': '^6.4.5'
+  # GHSA-8g5g-mxqh-grgj (server.fs.deny bypassed with queries; the dev server only);
+  # 6.4.6 for the 2026-12-22 critical advisory.
+  'vite@<6.4.6': '^6.4.6'

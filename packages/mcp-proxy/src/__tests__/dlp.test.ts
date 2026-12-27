@@ -134,7 +134,7 @@ describe('scanToolInput', () => {
         adversarial: Array<[string, number]>
       }).adversarial,
     )('scans %j repeated up to %i times in linear time', (unit, times) => {
-      const commands = { 1: unit.repeat(Math.ceil(times / 4)), 4: unit.repeat(Math.ceil(times / 4) * 4) }
+      const commands = { 1: unit.repeat(Math.ceil(times / 16)), 16: unit.repeat(Math.ceil(times / 16) * 16) }
       expectLinearTime(JSON.stringify(unit), (scale) => scanToolInput({ command: commands[scale] }))
     })
   })

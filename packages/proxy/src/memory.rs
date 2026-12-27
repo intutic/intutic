@@ -63,12 +63,12 @@ pub fn vaults_allowed(config_enabled: bool, env_value: Option<&str>) -> bool {
     config_enabled && env_value != Some("off")
 }
 
-/// Expand a leading `~` against `$HOME`. Paths are user-authored config, so
+/// Expand a leading `~` against the home directory. Paths are user-authored config, so
 /// this is the one shell-ism worth honouring.
 fn expand_home(raw: &str) -> PathBuf {
     if let Some(rest) = raw.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
-            return PathBuf::from(home).join(rest);
+        if let Some(home) = crate::paths::home_dir() {
+            return home.join(rest);
         }
     }
     PathBuf::from(raw)

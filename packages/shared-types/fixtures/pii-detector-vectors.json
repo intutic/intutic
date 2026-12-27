@@ -729,6 +729,84 @@
       ]
     },
     {
+      "name": "card after an escaped backslash",
+      "parts": [
+        "C:\\\\",
+        "41111111",
+        "11111111"
+      ],
+      "expect": [
+        {
+          "id": "pii.card",
+          "parts": [
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "name": "card after two escaped backslashes",
+      "parts": [
+        "C:\\\\\\\\",
+        "41111111",
+        "11111111"
+      ],
+      "expect": [
+        {
+          "id": "pii.card",
+          "parts": [
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "name": "card after a lone backslash, inside an escape",
+      "parts": [
+        "C:\\",
+        "41111111",
+        "11111111"
+      ],
+      "expect": []
+    },
+    {
+      "name": "card after a JSON-escaped newline in JSON text, double-encoded",
+      "parts": [
+        "x\\\\n",
+        "41111111",
+        "11111111"
+      ],
+      "expect": [
+        {
+          "id": "pii.card",
+          "parts": [
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "name": "card in a tool result that holds JSON text, after its newline",
+      "parts": [
+        "{\"role\":\"tool\",\"content\":\"{\\\"note\\\":\\\"Card on file:\\\\n",
+        "41111111",
+        "11111111",
+        "\\\"}\"}"
+      ],
+      "expect": [
+        {
+          "id": "pii.card",
+          "parts": [
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    {
       "name": "leading dot is not part of the address",
       "parts": [
         ".",

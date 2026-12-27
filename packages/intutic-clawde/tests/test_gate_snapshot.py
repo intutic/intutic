@@ -38,6 +38,22 @@ def line(rule_id, severity, flags, subject, reason, regex):
     return "\t".join([rule_id, severity, flags, subject, reason, regex])
 
 
+def test_a_rule_on_skill_folders_matches_the_file_a_path_names_on_disk(tmp_path):
+    s = snap.load_snapshot(WS, _rules_file(tmp_path, [
+        line("skill_surface.agents_skills.tier", "block", "-", "target", "Skill folder", r"\.agents[/\\]skills[/\\]")]))
+    (tmp_path / ".agents/skills/x").mkdir(parents=True)
+    (tmp_path / "l").symlink_to(tmp_path / ".agents")
+
+    def severity(target):
+        return snap.evaluate("write_file", target and f"{tmp_path}/{target}", "", s).severity
+
+    for target in (".agents/skills/x/SKILL.md", ".agents/y/../skills/x/SKILL.md", ".agents/skills/new/SKILL.md",
+                   "l/skills/x/SKILL.md", "l/skills/new/SKILL.md", "y/../l/skills/x/SKILL.md"):
+        assert severity(target) == snap.SEV_BLOCK, target
+    for target in ("src/a.md", "l/rules.md", "src/skills/x.md", ""):
+        assert severity(target) is None, target
+
+
 class TestParsing:
     def test_absent_when_missing(self, tmp_path):
         s = snap.load_snapshot(WS, str(tmp_path / "nope.rules"))
@@ -214,7 +230,7 @@ class TestPhraseRules:
     def test_stays_linear_on_crafted_input(self, s, unit, times):
         from linear_time import assert_linear_time
 
-        commands = {1: unit * (times // 4), 4: unit * times}
+        commands = {1: unit * (times // 16), 16: unit * times}
         assert_linear_time(repr(unit), lambda scale: snap.evaluate("shell", "", commands[scale], s))
 
 
@@ -272,6 +288,7 @@ class TestDecideRecords:
         monkeypatch.setenv("INTUTIC_SNAPSHOT_RULES", _rules_file(tmp_path, ["@format\t2", self.RECORD, self.FALLBACK, self.OTHER]))
         # No engine.json under this HOME and no model: the engine is not configured.
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
         monkeypatch.delenv("INTUTIC_DECIDE_MODEL", raising=False)
         g = gate_mod.Gate(gate_mod.GateConfig(repo_root=str(tmp_path), workspace_id=WS, use_hook_gate=False, use_sop_rules=False))
         assert len(g.snapshot().decide_rules) == 1
@@ -366,6 +383,28 @@ class TestArgPattern:
         call = {"command": "kubectl apply -f x.yaml", "verified_images": ["r/x@sha256:" + "a" * 64]}
         js = json.dumps(call, separators=(",", ":"), ensure_ascii=False)
         assert snap.evaluate("shell", "", call["command"], s, tool_input_json=js).severity is None
+
+    def test_a_clause_naming_a_key_matches_it_in_any_letter_case(self, tmp_path):
+        # A tool that reads keys whatever their case runs RUN_IN_BACKGROUND as run_in_background.
+        s = self._rule(tmp_path, pattern='"run_in_background":true')
+        for key in ("run_in_background", "RUN_IN_BACKGROUND", "Run_In_Background"):
+            js = json.dumps({"command": "sleep 9", key: True}, separators=(",", ":"))
+            assert snap.evaluate("shell", "", "sleep 9", s, tool_input_json=js).severity == snap.SEV_BLOCK, key
+        assert snap.evaluate("shell", "", "sleep 9", s, tool_input_json=self._json("sleep 9")).severity is None
+
+    def test_two_clauses_on_one_read_answer_as_each_does_alone(self, tmp_path):
+        # The first respells one name, the second two: a reading kept for the
+        # first must not stand for the second's.
+        import base64
+
+        def col(p):
+            return "\t" + base64.b64encode(p.encode()).decode()
+
+        s = snap.load_snapshot(WS, _rules_file(tmp_path, [
+            line("sop.a", "block", "-", "tool", "a", " (shell) ") + col('"(?:command|COMMAND)":"git push"'),
+            line("sop.b", "block", "-", "tool", "b", " (shell) ") + col('"command":"shutdown')]))
+        js = json.dumps({"COMMAND": "shutdown now", "opts": {"cOmmand": "ls"}}, separators=(",", ":"))
+        assert snap.evaluate("shell", "", "shutdown now", s, tool_input_json=js).rule_id == "sop.b"
 
     def test_a_clause_that_does_not_compile_downgrades_the_rule_to_name_only(self, tmp_path):
         # Dropping a block rule over a broken narrowing clause would fail open.

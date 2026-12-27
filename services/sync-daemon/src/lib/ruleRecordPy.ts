@@ -277,8 +277,8 @@ def _command_finding(records, call):
         for c in r["commands"]:
             if c not in allow:
                 allow.append(c)
-    # Every key: which one a harness runs is not known here.
-    commands = [c for c in (_keyed(call["input"], [k]) for k in SCOPE_COMMAND_KEYS) if c is not None]
+    # Every key, in any letter case: which one a harness runs is not known here.
+    commands = [c for k in SCOPE_COMMAND_KEYS for c in _keyed(call["input"], [k])]
     outside = [o for c in commands for o in commands_outside_allow(c, allow)] if commands else ["(no command)"]
     if not outside:
         return None

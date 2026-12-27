@@ -35,6 +35,8 @@ Source `.env.intutic`, launch under `intutic exec`, or set `base_url` explicitly
 pip install intutic-clawde[ag2]
 ```
 
+The `ag2` extra requires Python 3.11 or later: the patched AG2 (1.3.4) needs 3.11.
+
 `BaseMiddleware.on_tool_execution(self, call_next, event, context)` is AG2's own documented veto point — the base implementation is the identity middleware (`return await call_next(event, context)`), and `FunctionTool.register` folds every entry in `middleware=[...]` right-to-left over that chain. `IntuticMiddleware` overrides it:
 
 ```python

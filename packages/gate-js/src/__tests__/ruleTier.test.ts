@@ -108,7 +108,7 @@ describe('the shared modules this package carries', () => {
   it('decides test outcomes in linear time', () => {
     const V = JSON.parse(readFileSync(join(SHARED, 'fixtures/test-outcome-vectors.json'), 'utf-8'))
     for (const [name, , unit, times] of V.adversarial as Array<[string, string, string, number]>) {
-      const outputs = { 1: unit.repeat(Math.ceil(times / 4)), 4: unit.repeat(Math.ceil(times / 4) * 4) }
+      const outputs = { 1: unit.repeat(Math.ceil(times / 16)), 16: unit.repeat(Math.ceil(times / 16) * 16) }
       expectLinearTime(name, (scale) => {
         decideTestOutcome({ output: outputs[scale] })
         extractExitCode(outputs[scale])
@@ -143,9 +143,9 @@ describe('the classifier and the lanes', () => {
 
   it('classifies an rm -rf outside the tree in linear time', () => {
     const unit = 'rm -rf a '
-    const commands = { 1: unit.repeat(5000), 4: unit.repeat(20000) }
+    const commands = { 1: unit.repeat(1250), 16: unit.repeat(20000) }
     expectLinearTime('rm -rf words', (scale) => classify('bash', { command: commands[scale] }))
-    const quotes = { 1: 'rm -rf "' + '"'.repeat(20000) + 'x', 4: 'rm -rf "' + '"'.repeat(80000) + 'x' }
+    const quotes = { 1: 'rm -rf "' + '"'.repeat(5000) + 'x', 16: 'rm -rf "' + '"'.repeat(80000) + 'x' }
     expectLinearTime('rm -rf quotes', (scale) => classify('bash', { command: quotes[scale] }))
   })
 })
@@ -178,6 +178,20 @@ describe('Tier R', () => {
     const write = wrapTool(async (_input: { file_path: string; content: string }) => 'ok', { gate, name: 'Write' })
     await write({ file_path: 'src/a.ts', content: 'x' })
     expect(((await outcome(gate.guard('Bash', DEPLOY))) as IntuticGateRefusal).reason).toContain('files changed after the last passing action:run_tests')
+  })
+
+  it('records a test run only when the command has one value, in whatever letter case', async () => {
+    // A tool that reads keys whatever their case runs one of two values, and
+    // which is its own choice: neither is taken for the run.
+    snapshotFor({ requiresBefore: [['action:run_tests[ok]', 'action:deploy', false]] })
+    for (const input of [{ command: 'cargo test', COMMAND: 'ls' }, { command: 'ls', COMMAND: 'cargo test' }]) {
+      const gate = new Gate({ repoRoot: join(dir, 'repo'), workspaceId: WS, useHookGate: false, useSopRules: false }, client())
+      gate.recordOutcome('Bash', input, { exitCode: 0 })
+      expect(((await outcome(gate.guard('Bash', DEPLOY))) as IntuticGateRefusal).code, JSON.stringify(input)).toBe('PREREQUISITE_UNMET')
+    }
+    const gate = new Gate({ repoRoot: join(dir, 'repo'), workspaceId: WS, useHookGate: false, useSopRules: false }, client())
+    gate.recordOutcome('Bash', { COMMAND: 'cargo test' }, { exitCode: 0 })
+    expect(await outcome(gate.guard('Bash', DEPLOY))).toBeNull()
   })
 
   it('counts a thrown test run as a failure', async () => {

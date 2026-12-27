@@ -130,8 +130,9 @@ describe('the per-rule deadline', () => {
     const started = Date.now()
     const verdict = await runner.evaluate(bash('ls'))
     const elapsed = Date.now() - started
-    expect(elapsed).toBeGreaterThanOrEqual(EVALUATE_TIMEOUT_MS)
-    // The timer fires late on a starved event loop, never early.
+    // Node counts a timer from the start of the event loop's turn, a few ms before `started`.
+    expect(elapsed).toBeGreaterThan(EVALUATE_TIMEOUT_MS - 100)
+    // The timer fires late on a starved event loop.
     expect(elapsed).toBeLessThan(EVALUATE_TIMEOUT_MS + 9_000)
     expect(verdict).toMatchObject({ code: 'unavailable', stop: 'deadline', ruleId: 'local:10_slow.wasm' })
     expect(verdict.code === 'unavailable' && verdict.reason).toContain(`ran past its ${EVALUATE_TIMEOUT_MS} ms deadline`)

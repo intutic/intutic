@@ -85,7 +85,8 @@ if (mode === 'unparseable') {
 }
 `
 
-describe('ciscoScanner (mock-first, against a fake skill-scanner binary)', () => {
+// The stand-in is a script with a #! line, which Windows cannot start.
+describe.skipIf(process.platform === 'win32')('ciscoScanner (mock-first, against a fake skill-scanner binary)', () => {
   let binDir: string
   let originalPath: string | undefined
 

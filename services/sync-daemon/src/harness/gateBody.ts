@@ -59,6 +59,7 @@ import {
   NORMALISE_CONTRACT,
   ruleFlags,
   staticFloorPatterns,
+  UNIVERSAL_PROTECTED_PATHS,
   type GuardPattern,
 } from './protectedPaths.js'
 import {
@@ -86,6 +87,8 @@ import {
   PHRASES_JS_SOURCE,
   SEQUENCE_JS_SOURCE,
 } from '@intutic/shared-types'
+import { CALL_PLACES_JS_SOURCE } from '../lib/callPlaces.js'
+import { CALL_PLACES_PY_SOURCE } from '../lib/callPlacesPy.js'
 import { CHAOS_PY_SOURCE } from '../lib/chaosPy.js'
 import { MCP_REGISTRY_PY_SOURCE } from '../lib/mcpRegistryPy.js'
 import { PHRASES_PY_SOURCE } from '../lib/phrasesPy.js'
@@ -375,11 +378,23 @@ import { REFUSAL_DETAIL_PY_SOURCE } from '../lib/refusalDetailPy.js'
  * by, and every argument with object keys sorted), so the
  * `no_duplicate_call` probe can tell a repeated call from a different one.
  * The key alone would not do: it is a file tool's path, whatever is written.
+ * For the same reason a held call is released only by a retry with the same
+ * digest, as the SDK gates hold it.
  * A v24 gate refuses every call of a run whose plan names one of the five,
  * as it refuses any plan it cannot read. Without a chaos plan nothing
  * changes; the `.rules` format is unchanged.
+ *
+ * v26: the rules on protected paths, on `chmod` of a governance file and on
+ * skill folders also read the places a call reaches: through a link, a `cd`,
+ * a variable or the folder the call names ({@link callPlaces}). A path that
+ * enters a protected folder and leaves it again no longer matches. For a tool
+ * whose terminal stays open between calls (OpenHands, Hermes, Copilot), where
+ * an allowed call left it is kept beside the session's outcome state. A command
+ * too long or nested too deeply to follow is refused as `COMMAND_TOO_LARGE`.
+ * The shell gates do in one python3 run what took four. The `.rules` format
+ * is unchanged.
  */
-export const GATE_VERSION = 25
+export const GATE_VERSION = 26
 
 /**
  * Whether each family of rendered gate evaluates each `@rule` kind. A family
@@ -715,11 +730,10 @@ def intutic_post_record(harness, payload_text):
         return ""
     tool = str(d.get("tool_name") or d.get("toolName") or "")
     ti = d.get("tool_input") if isinstance(d.get("tool_input"), dict) else {}
-    command = ""
-    for k in ("command", "cmd", "script", "shell_command"):
-        if isinstance(ti.get(k), str) and ti.get(k):
-            command = ti[k]
-            break
+    # The command in any letter case. Given two values, the tool ran one of
+    # them, and which is its own choice: neither is taken for the run.
+    commands = _keyed(ti, ["command", "cmd", "script", "shell_command"])
+    command = commands[0] if len(commands) == 1 else ""
     actions = intutic_actions(tool, command)
     path = _intutic_state_path(harness, session)
     exists, state = _intutic_state_read(path)
@@ -934,22 +948,18 @@ function intuticHasNeedle(words, needle, whole) {
  * The classifier used to be `grep -E` with a gap regex over the normalised
  * command, and bash's own pattern substitution on it took a minute on a long
  * run of backslashes. Python is already required by every bash gate.
+ *
+ * Whole-line comments stay in this file and out of the gates: Linux caps one
+ * environment string at 128 KiB, and past it no bash gate could start python3.
+ *
+ * What the extractor calls comes first: it runs on every call and compiles
+ * only that part, which is under half of the library.
  */
+const EXTRACTOR_LIB_END = 'EXTRACTOR_LIB_END = 1'
 export const GATE_PY_LIB = `${PHRASES_PY_SOURCE}
-
-${MCP_REGISTRY_PY_SOURCE}
-
-${TEST_OUTCOME_PY_SOURCE}
 
 ${SCOPE_MATCH_PY_SOURCE}
 ${SHELL_PARSE_PY_SOURCE}
-
-# The lane phrases rule_record.py names (lanes.ts LANE_PHRASES).
-LANE_PHRASES = ${JSON.stringify(LANE_PHRASES)}
-
-${RULE_RECORD_PY_SOURCE}
-
-${REFUSAL_DETAIL_PY_SOURCE}
 
 _INTUTIC_ACTION_NEEDLES = ${JSON.stringify(ACTION_NEEDLES)}
 _INTUTIC_ACTION_TOOLS = ${JSON.stringify(ACTION_TOOL_NAMES)}
@@ -1013,11 +1023,23 @@ def intutic_actions(tool, command):
         if any(f in padded for f in _INTUTIC_FORCE_FLAGS):
             out += "${FORCE_PUSH_TOKEN} "
     return out
-${GATE_RULE_TIERS_PY}
 
 def intutic_phrase_rule(source, command):
     words = phrase_text(drop_carried_text(str(command or "")))
     return any(_intutic_has_needle(words, p, True) for p in source.split("|"))
+${EXTRACTOR_LIB_END}
+${MCP_REGISTRY_PY_SOURCE}
+
+${TEST_OUTCOME_PY_SOURCE}
+
+# The lane phrases rule_record.py names (lanes.ts LANE_PHRASES).
+LANE_PHRASES = ${JSON.stringify(LANE_PHRASES)}
+
+${RULE_RECORD_PY_SOURCE}
+
+${REFUSAL_DETAIL_PY_SOURCE}
+
+${GATE_RULE_TIERS_PY}
 
 
 def intutic_mcp_registry(record_b64, tool):
@@ -1079,8 +1101,11 @@ def intutic_chaos_call(tool, decision, rule_id, destructive, policy_hit, key="",
             args_digest = hashlib.sha256((key + chr(0) + whole).encode("utf-8", "surrogatepass")).hexdigest()
         except (ValueError, RecursionError):
             pass  # not JSON, or nested too deep to read: the call goes without a hash
+    # A held call is released by the same call, input and all, as the SDK
+    # gates key it: the key alone would let another write to the same path
+    # count as the held call's retry.
     call = {"tool": tool, "decision": decision, "ruleId": rule_id or None,
-            "destructive": destructive == "1", "policyHit": policy_hit == "1", "key": key,
+            "destructive": destructive == "1", "policyHit": policy_hit == "1", "key": args_digest or key,
             "argsDigest": args_digest}
     fault = chaos_call(plan, events, call, chaos_now())
     if fault is None:
@@ -1123,9 +1148,12 @@ def intutic_decide_check(harness, tool, budget_ms, session_id, enforce, tool_inp
         return unavailable("the decide rules on " + tool + " need the intutic CLI, which is not on PATH")
     payload = {"v": 1, "harness": harness, "tool": tool, "toolInput": tool_input, "cwd": os.getcwd(),
                "sessionId": session_id, "budgetMs": int(budget_ms), "lastUserTurn": None}
+    # Run from the root directory: a version manager's shim picks the node the
+    # CLI runs on from a version file in the working directory or above it.
+    # The payload carries the working directory.
     try:
         done = subprocess.run([exe, "decide", "check", "--stdin"], input=json.dumps(payload), capture_output=True,
-                              text=True, timeout=int(budget_ms) / 1000.0)
+                              text=True, timeout=int(budget_ms) / 1000.0, cwd="/")
     except subprocess.TimeoutExpired:
         return unavailable("intutic decide check did not answer within " + str(budget_ms) + " ms")
     except OSError as err:
@@ -1143,7 +1171,7 @@ def intutic_decide_check(harness, tool, budget_ms, session_id, enforce, tool_inp
             or not isinstance(out.get("reason", ""), str)):
         return unavailable("intutic decide check gave an answer this gate does not read")
     return sep.join([out["outcome"], out.get("code") or "", clean(rule_id or ""), clean(out.get("reason") or "")])
-`
+`.replace(/^[ \t]*#.*\n/gm, '')
 
 /**
  * How old a snapshot may be before a gate reports it as stale.
@@ -1402,6 +1430,54 @@ intutic_fail_closed() {
 }
 trap intutic_fail_closed EXIT
 
+# ── The environment the gate decides in ─────────────────────────────────────
+# The harness's environment is the gate's. An empty or relative PATH entry is
+# the working directory, the agent's workspace, and so is an absolute one at
+# or under it (a project's .venv/bin or node_modules/.bin): a python3, grep or
+# intutic written there ran in the gate. Only absolute entries outside the
+# working directory are kept, and if none is, /usr/bin and /bin, since bash
+# searches the working directory on an empty PATH. An entry is inside when it
+# or a directory above it is the working directory (test -ef, so a symlink in
+# either path does not hide it). A working directory of / drops nothing.
+_intutic_at_root=; [ . -ef / ] && _intutic_at_root=1
+_intutic_path_rest="\${PATH:-}:"; PATH=
+while [ -n "$_intutic_path_rest" ]; do
+  _intutic_dir="\${_intutic_path_rest%%:*}"
+  _intutic_path_rest="\${_intutic_path_rest#*:}"
+  case "$_intutic_dir" in /*) ;; *) continue ;; esac
+  if [ -z "$_intutic_at_root" ]; then
+    _intutic_up="$_intutic_dir"
+    while [ -n "$_intutic_up" ]; do
+      [ "$_intutic_up" -ef . ] && continue 2
+      _intutic_up="\${_intutic_up%/*}"
+    done
+  fi
+  PATH="\${PATH:+$PATH:}$_intutic_dir"
+done
+[ -n "$PATH" ] || PATH=/usr/bin:/bin
+export PATH
+# grep matches in the locale's character set (one "." against a two-byte
+# character, E-acute against e-acute) and Python reads the call in the
+# locale's encoding, so the locale is pinned to a UTF-8 one: C.UTF-8, or
+# en_US.UTF-8 where that is missing, tested by whether the shell reads a
+# two-byte character as one. The shell keeps its locale when it cannot set
+# one, so it starts from C, which reads two. If neither is installed the
+# harness's own locale stays.
+_intutic_lc_set="\${LC_ALL+1}"; _intutic_lc="\${LC_ALL-}"; _intutic_two=$'\\303\\251'
+export LC_ALL=C
+for _intutic_loc in C.UTF-8 en_US.UTF-8; do
+  export LC_ALL="$_intutic_loc" 2>/dev/null
+  [ "\${#_intutic_two}" = 1 ] && break
+done
+if [ "\${#_intutic_two}" != 1 ]; then
+  if [ -n "$_intutic_lc_set" ]; then export LC_ALL="$_intutic_lc" 2>/dev/null; else unset LC_ALL; fi
+fi
+# The BSD grep macOS ships reads options from GREP_OPTIONS.
+unset GREP_OPTIONS
+# Git for Windows' bash blocks for good on a here-string of about 64 KiB, which
+# it writes to a pipe that holds no more. Up to level 50 bash uses a file.
+case "$OSTYPE" in msys*|cygwin*) BASH_COMPAT=50 ;; esac
+
 # ── Internal deadline ────────────────────────────────────────────────────────
 # Most harnesses run a call whose hook outlives their timeout as if the hook had
 # allowed it. So this gate refuses at ${deadlineS} s from its own start, inside the
@@ -1410,7 +1486,7 @@ trap intutic_fail_closed EXIT
 # matching) and signals it; the trap below refuses. Every built-in rule is
 # linear; a workspace's own WHERE pattern need not be.
 intutic_deadline() {
-  trap - USR1
+  trap '' USR1
   if [ "\${INTUTIC_POST_MODE:-0}" = "1" ]; then exit 0; fi
   echo "[Intutic Governance] BLOCKED: GATE_DEADLINE — the gate did not finish evaluating this call within ${deadlineS} s, and refuses it rather than let the hook timeout allow it." >&2
   if command -v log_event >/dev/null 2>&1; then
@@ -1420,7 +1496,14 @@ intutic_deadline() {
 }
 trap intutic_deadline USR1
 INTUTIC_GATE_PID=$$
-INTUTIC_WATCHDOG_PID="$( { ( sleep ${deadlineS}; pkill -P "$INTUTIC_GATE_PID" 2>/dev/null; kill -USR1 "$INTUTIC_GATE_PID" 2>/dev/null ) </dev/null >/dev/null 2>&1 & } ; echo $! )"
+# Git for Windows has ps and no pkill.
+intutic_stop_children() {
+  pkill -P "$INTUTIC_GATE_PID" 2>/dev/null && return 0
+  ps -ef 2>/dev/null | while read -r _ _pid _ppid _; do
+    [ "$_ppid" != "$INTUTIC_GATE_PID" ] || kill "$_pid" 2>/dev/null
+  done
+}
+INTUTIC_WATCHDOG_PID="$( { ( sleep ${deadlineS}; intutic_stop_children; kill -USR1 "$INTUTIC_GATE_PID" 2>/dev/null ) </dev/null >/dev/null 2>&1 & } ; echo $! )"
 `
 }
 
@@ -1452,7 +1535,7 @@ export interface ShellGateOptions {
  * uses the exit-code contract.
  */
 /** Single-quotes a path for bash. */
-function shellQuote(s: string): string {
+export function shellQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`
 }
 
@@ -1626,14 +1709,14 @@ function intuticApprovedBypass(workspaceId, sopRuleId, toolNameNormalized, targe
   return null;
 }
 
-function intuticHold(rule, toolName, command, target, toolInput, record, workspaceId, sessionId, opaque) {
+function intuticHold(rule, toolName, toolInputJson, toolInput, record, workspaceId, sessionId, opaque) {
   var crypto = require('crypto'), fs = require('fs'), path = require('path');
-  // Key material, computed the same way at both ends: the normalised tool
-  // name, and sha256 of the normalised command/target pair joined by a NUL so
-  // command="a" target="b" cannot collide with command="ab" target="".
+  // Key material, computed the same way in every hook gate: the normalised
+  // tool name, and sha256 of the whole call as the gate serialized it
+  // (JSON.stringify, the bash gates' TOOL_INPUT_JSON), so an approval covers
+  // exactly the call held: no other path, content or argument beside it.
   var toolNameNormalized = intuticNormalise(toolName);
-  var targetHash = crypto.createHash('sha256')
-    .update(intuticNormalise(command) + '\\u0000' + intuticNormalise(target)).digest('hex');
+  var targetHash = crypto.createHash('sha256').update(toolInputJson).digest('hex');
   var bypass = intuticApprovedBypass(workspaceId || '', rule.id, toolNameNormalized, targetHash);
   if (bypass) {
     // Let it through — LOUDLY. A bypass nobody can see used is no better than
@@ -1694,6 +1777,29 @@ const SCREEN_SUBJECTS: ReadonlyArray<readonly [string, string]> = [
 ]
 
 /**
+ * The rules that read the places a call reaches ({@link callPlaces}) as well as the call as written: the protected
+ * paths and the permissions of a governance folder, and for a file argument the skill folders. Every other rule, a
+ * workspace's own above all, was written against the call as written and keeps to it.
+ */
+const placeRules = (id: RegExp): string =>
+  staticFloorPatterns()
+    .filter((p) => id.test(p.id))
+    .map((p) => p.source)
+    .join('|')
+export const CALL_PLACE_RULES = {
+  command: placeRules(/^path\.|^bypass\.chmod_governance$/),
+  target: placeRules(/^(path|skill_surface)\./),
+}
+
+/** The protected paths by the names they have on disk, where the table names one without its ending. */
+/** The ids of those rules, and of the snapshot's rules on what is written to a skill folder, as a shell pattern. */
+const PLACE_RULE_GLOBS = 'path.*|bypass.chmod_governance|skill_surface.*|skill_content.*'
+/** Where a call's payload, and a tool's input, name the folder it runs in: folded names, as `intuticArg` and `_keyed` read them. */
+const PAYLOAD_FOLDER_KEYS = ['cwd', 'working_dir', 'working_directory', 'workdir', 'workingdir', 'workingdirectory']
+const INPUT_FOLDER_KEYS = [...PAYLOAD_FOLDER_KEYS, 'dir_path', 'directory']
+export const CALL_PLACE_PATHS: readonly string[] = [...UNIVERSAL_PROTECTED_PATHS, '.intutic/credentials.json']
+
+/**
  * The bash gate's handling of decide fallback lines. A gate that evaluates
  * decide rules (through the CLI) skips the fallback line an `@decide` record
  * names; one that does not keeps every fallback line, which refuses.
@@ -1746,7 +1852,7 @@ function shellRuleFallbackSkip(kindsCsv: string): string {
   # evaluate. This gate evaluates ${kindsCsv || 'none'}, so it drops the fallback line a
   # decoded record of those kinds names. A python3 that cannot say keeps them all.
   if [ \${#INTUTIC_RULE_RECORDS[@]} -gt 0 ] && [ -n ${shq(kindsCsv)} ]; then
-    _intutic_rskip="$(python3 -c 'import os, sys
+    _intutic_rskip="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_rule_skip"](sys.stdin.read(), sys.argv[1]))' ${shq(kindsCsv)} <<< "$(printf '%s\\n' "\${INTUTIC_RULE_RECORDS[@]}")" 2>/dev/null || true)"
@@ -1824,7 +1930,7 @@ if [ "$_intutic_decide_match" = "1" ]; then
       _intutic_dec="allow"$'\\x1f'$'\\x1f'$'\\x1f'"no time was left for the decide rules on \${TOOL:-} within the gate deadline"
     fi
   else
-    _intutic_dec="$(python3 -c 'import os, sys
+    _intutic_dec="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_decide_check"](*sys.argv[1:6], sys.stdin.read()))' ${shq(opts.harness)} "\${TOOL:-}" "$_intutic_decide_budget" "\${SESSION_ID:-}" "$_intutic_decide_enforce" <<< "\${TOOL_INPUT_JSON:-}" 2>/dev/null || true)"
@@ -1863,7 +1969,7 @@ export function emitShellGate(opts: ShellGateOptions): string {
   const observable = POST_TOOL_OBSERVABLE[opts.harness] ? '1' : '0'
   const ruleKinds = (Object.keys(GATE_EVALUATES_RULE_RECORDS.bash) as GateRuleKind[]).filter((k) => GATE_EVALUATES_RULE_RECORDS.bash[k]).join(',')
   const pyCall = (fn: string, args: string): string =>
-    `python3 -c 'import os, sys\nlib = {}\nexec(os.environ.get("INTUTIC_PY_LIB", ""), lib)\nsys.stdout.write(lib["${fn}"](${args}))'`
+    `"$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys\nlib = {}\nexec(os.environ.get("INTUTIC_PY_LIB", ""), lib)\nsys.stdout.write(lib["${fn}"](${args}))'`
   return `
 # ── Intutic gate body v${GATE_VERSION} — harness: ${opts.harness} ────────────
 # Generated by harness/gateBody.ts. Do not edit here; every harness regenerates.
@@ -1905,7 +2011,7 @@ _intutic_chaos_destructive=0
 # goes in on stdin, for the event's hash of the arguments.
 intutic_chaos_decide() {
   [ "$INTUTIC_CHAOS_ACTIVE" = "1" ] && [ "$_intutic_chaos_done" = "0" ] || return 0
-  python3 -c 'import os, sys
+  "$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_chaos_call"](*sys.argv[1:7], sys.stdin.read()))' "\${TOOL:-unknown}" "$1" "$_intutic_chaos_rule" "$_intutic_chaos_destructive" "$_intutic_chaos_hit" "\${2:-}" <<< "\${TOOL_INPUT_JSON:-}" || true
@@ -1918,7 +2024,7 @@ if [ -z "\${1:-}" ] && [ -n "\${INTUTIC_CHAOS_PLAN:-}" ]; then
   # A plan that is set but unreadable refuses, as an unreadable payload does:
   # an experiment run without the faults it asked for reports a resilience it
   # never measured.
-  _intutic_chaos_err="$(python3 -c 'import os, sys
+  _intutic_chaos_err="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_chaos_begin"]())' 2>/dev/null || echo "INTUTIC_CHAOS_PLAN could not be read")"
@@ -1948,6 +2054,12 @@ fi
 # gate. Every PreToolUse registration invokes the script with no arguments.
 if [ -z "\${1:-}" ] && [ "\${INTUTIC_EXTRACT_STATE:-malformed}" != "ok" ]; then
   _intutic_env_reason="unrecognised PreToolUse payload — neither a tool name nor a tool_input could be extracted from stdin; refusing rather than allowing a call the gate cannot read"
+  # A call the extractor read but could not write out for the rules.
+  [ "$INTUTIC_EXTRACT_STATE" != "unwritable" ] || _intutic_env_reason="the call holds a lone surrogate (half of a UTF-16 pair, which UTF-8 cannot write), so the gate cannot write it out for its rules; refusing rather than allowing a call the gate cannot read"
+  # The extractor's state names the error when the embedded library did not load.
+  case "$INTUTIC_EXTRACT_STATE" in
+    library*) _intutic_env_reason="the gate's Python library failed to load (\${INTUTIC_EXTRACT_STATE#library }), so every call is refused; run intutic connect to write the hooks again" ;;
+  esac
   echo "[Intutic Governance] BLOCKED: \${_intutic_env_reason}" >&2
   ${log} "tool_blocked" "unknown" "\${_intutic_env_reason}" || true
   exit 2
@@ -1967,9 +2079,14 @@ fi
 # the first run — before any sync has happened.
 ${shellGuardTable('INTUTIC_FLOOR', floor)}
 
+intutic_sha256() {
+  if command -v shasum >/dev/null 2>&1; then shasum -a 256 | cut -c1-64
+  elif command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -c1-64
+  else printf ''; fi
+}
+
 # The dynamic tier, read from the policy snapshot. Additive only: it can turn an
 # allow into a block, never a block into an allow. See policySnapshot.ts.
-INTUTIC_SNAPSHOT_RULES="\${INTUTIC_SNAPSHOT_RULES:-$HOME/.intutic/hooks/policy-snapshot.rules}"
 INTUTIC_SNAPSHOT_DIGEST="none"
 INTUTIC_SNAPSHOT_STATE="absent"
 INTUTIC_DYNAMIC=()
@@ -2039,18 +2156,18 @@ if [ -f "$INTUTIC_SNAPSHOT_RULES" ]; then
     esac
   done < "$INTUTIC_SNAPSHOT_RULES"
 
-${shellDecideFallbackSkip(GATE_EVALUATES_DECIDE.bash)}${shellRuleFallbackSkip(ruleKinds)}${SHELL_SHADOWED_PHRASE_SKIP}  # Integrity, in the order that fails cheapest first.
+${shellDecideFallbackSkip(GATE_EVALUATES_DECIDE.bash)}${shellRuleFallbackSkip(ruleKinds)}${SHELL_SHADOWED_PHRASE_SKIP}${SHELL_GREP_SKIP}  # Integrity, in the order that fails cheapest first.
   #
   # All three of these were parsed and then ignored. A digest nobody recomputes
   # is not integrity, it is a comment; and a workspace id nobody compares means a
   # snapshot from workspace A dropped onto workspace B's machine is enforced
   # verbatim, with B's audit events attributing A's rules to B.
-  _intutic_body="$(grep -v '^#' "$INTUTIC_SNAPSHOT_RULES" | grep -v '^$' || true)"
-  _intutic_actual=""
-  if command -v shasum >/dev/null 2>&1; then
-    _intutic_actual="$(printf '%s' "$_intutic_body" | shasum -a 256 | cut -c1-32)"
-  elif command -v sha256sum >/dev/null 2>&1; then
-    _intutic_actual="$(printf '%s' "$_intutic_body" | sha256sum | cut -c1-32)"
+  # The extractor's Python has taken the digest. One that differs is taken
+  # again here: the daemon may have written the file since.
+  _intutic_actual="\${INTUTIC_SNAPSHOT_ACTUAL:-}"
+  if [ "$_intutic_actual" != "$INTUTIC_SNAPSHOT_DIGEST" ]; then
+    _intutic_body="$(grep -v '^#' "$INTUTIC_SNAPSHOT_RULES" | grep -v '^$' || true)"
+    _intutic_actual="$(printf '%s' "$_intutic_body" | intutic_sha256 | cut -c1-32)"
   fi
 
   if [ -n "$_intutic_actual" ] && [ "$_intutic_actual" != "$INTUTIC_SNAPSHOT_DIGEST" ]; then
@@ -2095,12 +2212,7 @@ fi
 # expired into permissiveness, "kill the daemon and wait" would be a supported
 # way to disarm governance.
 if [ "$INTUTIC_SNAPSHOT_STATE" = "ok" ] && [ -n "$INTUTIC_SNAPSHOT_GENERATED" ]; then
-  _intutic_age_days="$(python3 -c 'import sys,datetime
-try:
-    t=datetime.datetime.fromisoformat(sys.argv[1].replace("Z","+00:00"))
-    print(int((datetime.datetime.now(datetime.timezone.utc)-t).total_seconds()//86400))
-except Exception:
-    print(0)' "$INTUTIC_SNAPSHOT_GENERATED" 2>/dev/null || echo 0)"
+  _intutic_age_days="\${INTUTIC_SNAPSHOT_AGE:-0}"
   if [ "$_intutic_age_days" -gt ${SNAPSHOT_STALE_AFTER_DAYS} ] 2>/dev/null; then
     INTUTIC_SNAPSHOT_STATE="stale"
   fi
@@ -2124,6 +2236,18 @@ fi
 INTUTIC_NCOMMAND=" \${COMMAND:-} "
 INTUTIC_NTARGET=" \${TARGET:-} "
 INTUTIC_NTOOL=" \${TOOL:-} "
+# A path or command given more than one value (every listed key, in any letter
+# case) comes tab-separated, and so do its action tokens: the tool may read any
+# value, so each goes on a line of its own, which grep tests on its own, as the
+# JavaScript gates test each. tr runs only then: bash's own substitution over
+# a long command is quadratic.
+case "$INTUTIC_NCOMMAND" in *$'\\t'*) INTUTIC_NCOMMAND="$(printf '%s' "$INTUTIC_NCOMMAND" | tr '\\t' '\\n')" ;; esac
+case "$INTUTIC_NTARGET" in *$'\\t'*) INTUTIC_NTARGET="$(printf '%s' "$INTUTIC_NTARGET" | tr '\\t' '\\n')" ;; esac
+case "$INTUTIC_ACTIONS" in *$'\\t'*) INTUTIC_ACTIONS="$(printf '%s' "$INTUTIC_ACTIONS" | tr '\\t' '\\n')" ;; esac
+# The protected places the call reaches (callPlaces.ts), one to a line: nearly
+# always none. Only the rules for those places read them (intutic_place_subs).
+case "\${INTUTIC_COMMAND_PLACES:-}" in *$'\\t'*) INTUTIC_COMMAND_PLACES="$(printf '%s' "$INTUTIC_COMMAND_PLACES" | tr '\\t' '\\n')" ;; esac
+case "\${INTUTIC_TARGET_PLACES:-}" in *$'\\t'*) INTUTIC_TARGET_PLACES="$(printf '%s' "$INTUTIC_TARGET_PLACES" | tr '\\t' '\\n')" ;; esac
 
 # ── Hold tier (gate body v8) ─────────────────────────────────────────────────
 # A \`hold\` rule refuses the call and records it for a human; an exact,
@@ -2135,11 +2259,6 @@ if [ -z "$INTUTIC_REVIEW_REQUEST_FILE" ]; then
   INTUTIC_REVIEW_REQUEST_FILE=${opts.reviewRequestFile ? shellQuote(opts.reviewRequestFile) : '"$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/events/review-requests.jsonl"'}
 fi
 INTUTIC_APPROVED_BYPASSES="\${INTUTIC_APPROVED_BYPASSES:-$HOME/.intutic/hooks/approved-bypasses.jsonl}"
-intutic_sha256() {
-  if command -v shasum >/dev/null 2>&1; then shasum -a 256 | cut -c1-64
-  elif command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -c1-64
-  else printf ''; fi
-}
 intutic_json_escape() {
   printf '%s' "$1" | sed -e 's/\\\\/\\\\\\\\/g' -e 's/"/\\\\"/g' | tr -d '\\n\\r\\t'
 }
@@ -2153,8 +2272,9 @@ intutic_shown() {
 # and returns 1 on ANY reason not to bypass: missing file, failed digest or
 # workspace check, no matching line, or an entry whose expiresAt has passed —
 # every one of which falls through to the hold. Key material is computed the
-# same way the JS gate and the control plane compute it: the normalised tool
-# name, and sha256(normalised command, NUL, normalised target).
+# same way the JS gates compute it: the normalised tool name, and sha256 of the
+# whole call as the gate serialized it (TOOL_INPUT_JSON), so an approval
+# covers exactly the call held.
 intutic_bypass() {
   local rid="$1" tn="$2" th="$3" hdr_digest hdr_ws body actual now line exp
   [ -n "$th" ] || return 1
@@ -2187,7 +2307,7 @@ intutic_bypass() {
 intutic_hold() {
   local rid="$1" rreason="$2" tn th entry decided_by hold_id at file targeth hint
   tn="$INTUTIC_NTOOL"
-  th="$( { printf '%s' "$INTUTIC_NCOMMAND"; printf '\\0'; printf '%s' "$INTUTIC_NTARGET"; } | intutic_sha256 )"
+  th="$(printf '%s' "$TOOL_INPUT_JSON" | intutic_sha256)"
   if entry="$(intutic_bypass "$rid" "$tn" "$th")"; then
     decided_by="$(printf '%s' "$entry" | sed -n 's/.*"decidedBy":"\\([^"]*\\)".*/\\1/p')"
     hold_id="$(printf '%s' "$entry" | sed -n 's/.*"holdId":"\\([^"]*\\)".*/\\1/p')"
@@ -2217,18 +2337,72 @@ intutic_hold() {
   return 2
 }
 
+# The argument condition of every WHERE rule whose own half matches this call
+# (intutic_name_hit), as " <pattern base64>:<0 fires, 1 does not, 2 did not
+# compile> " entries: one python3 run over the call and those patterns, so the
+# call is read and its readings built once (arg_texts, arg_fires in
+# scope_match.py). A rule whose own half does not match never has its pattern
+# run, as in the other gates. Evaluated by python3 re, not grep: these
+# patterns are authored as JS regexes and routinely use lookahead, which no
+# grep has. The call and the patterns go in on stdin: as arguments, a large
+# Write's would exceed the kernel's limit and python3 would not start. A
+# library that fails fires every rule: no exclusion is read. A run that
+# prints nothing refuses the call (intutic_rule_fires). It runs once per call:
+# every pattern a later rule needs is already in it.
+_intutic_arg_results=""
+_intutic_arg_ran=""
+intutic_arg_results() {
+  local _rec _rid _rsev _rflags _rsubj _rreason _rsrc _rargb64 _pats=""
+  _intutic_arg_ran=1
+  for _rec in "\${INTUTIC_FLOOR[@]}" \${INTUTIC_DYNAMIC[@]+"\${INTUTIC_DYNAMIC[@]}"}; do
+    IFS=$'\\t' read -r _rid _rsev _rflags _rsubj _rreason _rsrc _rargb64 <<< "$_rec"
+    [ -n "$_rargb64" ] || continue
+    intutic_name_hit "$_rec"
+    if [ "$_intutic_hit" = "1" ]; then _pats="$_pats$_rargb64"$'\\n'; fi
+  done
+  _intutic_arg_results=" $(printf '%s\\n%s' "\${TOOL_INPUT_JSON:-}" "$_pats" | "$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c '
+import os, sys, base64, re
+lines = sys.stdin.read().split(chr(10))
+try:
+    lib = {}
+    exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
+    args = lib["arg_texts"](lines[0])
+except Exception:
+    lib = None
+out = {}
+for b in lines[1:]:
+    if not b or b in out:
+        continue
+    try:
+        rx = re.compile(base64.b64decode(b, validate=True).decode("utf-8"))
+    except Exception:
+        out[b] = "2"
+        continue
+    try:
+        out[b] = "1" if lib is not None and not lib["arg_fires"](rx, *args) else "0"
+    except Exception:
+        out[b] = "0"
+print(" ".join(b + ":" + v for b, v in out.items()))
+' 2>/dev/null &
+    # The deadline's watchdog stops the gate's children: this subshell, not
+    # python3 under it, so it passes the stop on.
+    _p=$!; trap 'kill "$_p" 2>/dev/null' TERM; wait "$_p" || true) "
+}
+
 # A rule declares which part of the call it matches. \`any\` means command and
 # target — never the tool name, because a pattern like \`\\.claude/settings\\.json\`
 # would otherwise be tested against "Write" and quietly match nothing.
 #
-# Whether a rule fires on this call sets _intutic_fires to 1 or 0; the function
-# always returns 0, so it runs under set -e like the rest of the gate. With $2
-# "quiet" it records nothing: a chaos run's destructive check probes rules
-# without deciding by them.
-intutic_rule_fires() {
-  local rec="$1" quiet="\${2:-}"
-  local rid rsev rflags rsubj rreason rsrc rargb64 s hit
-  _intutic_fires=0
+# Whether a rule's own half (its subject, before any argument condition)
+# matches this call sets _intutic_hit to 1 or 0, recording nothing. Whether
+# the rule fires sets _intutic_fires to 1 or 0 (intutic_rule_fires). Both
+# always return 0, so they run under set -e like the rest of the gate. With $2
+# "quiet" intutic_rule_fires records nothing: a chaos run's destructive check
+# probes rules without deciding by them.
+intutic_name_hit() {
+  local rec="$1"
+  local rid rsev rflags rsubj rreason rsrc rargb64 s hit n
+  _intutic_hit=0
   # Seven variables over a six- or seven-field record: a v3 line leaves rargb64
   # empty, which is exactly "no argument condition". The base64 column cannot
   # contain a tab, so the last variable never absorbs a separator.
@@ -2236,6 +2410,16 @@ intutic_rule_fires() {
   [ -z "$rsrc" ] && return 0
   local _subs=() _ci=
   case "$rflags" in *i*) _ci=i ;; esac
+  # Rules share patterns, a WHERE rule's tool above all, and each grep is a
+  # process, which Windows is slow to start: a pattern is decided once.
+  # A rule that reads the places the call reaches is not decided by one that does not.
+  local _places="\${INTUTIC_COMMAND_PLACES:-}\${INTUTIC_TARGET_PLACES:-}"
+  case "$rid" in ${PLACE_RULE_GLOBS}) ;; *) _places= ;; esac
+  local _key=$'\\n'"$rsubj $_ci\${_places:+ $rid} $rsrc"$'\\t'
+  case "\${_intutic_decided:-}" in
+    *"$_key"1$'\\n'*) _intutic_hit=1; return 0 ;;
+    *"$_key"0$'\\n'*) return 0 ;;
+  esac
   # A subject the screen below cleared for this case is left out: no pattern
   # matched it, this rule's included.
   case "$rsubj" in
@@ -2250,73 +2434,107 @@ intutic_rule_fires() {
     # the raw command (" action:deploy "), so a hold on \`action:deploy\`
     # matches whole tokens.
     action)  intutic_unscreened action "$_ci" && _subs=("$INTUTIC_ACTIONS") ;;
-    # The source is |-separated phrases matched as words against the raw
+    # The source is |-separated phrases matched as words against each raw
     # command by the phrase matcher in Python, not a regex: grep is linear,
     # but the gap between the words was not expressible without one that
     # backtracks in the other gates. One python3 run, only for these rules.
     # The command goes in on stdin: as an argument, a long one would exceed
     # the kernel's per-argument limit and the rule would silently not run.
+    # The answer is printed, not told by status, as grep's count below: a
+    # here-string bash cannot write fails with status 1, and anything but 0,
+    # none included, is a match: failing closed.
     phrase)
-      if python3 -c 'import os, sys, json
+      n=$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys, json
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
-sys.exit(0 if lib["intutic_phrase_rule"](sys.argv[1], json.load(sys.stdin)) else 1)' "$rsrc" <<< "$INTUTIC_RAW_COMMAND_JSON" 2>/dev/null; then
-        _subs=("$INTUTIC_NCOMMAND")
-      else
-        return 0
-      fi
+sys.stdout.write("1" if any(lib["intutic_phrase_rule"](sys.argv[1], c) for c in json.load(sys.stdin)) else "0")' "$rsrc" <<< "$INTUTIC_RAW_COMMAND_JSON" 2>/dev/null) || true
+      [ "$n" = "0" ] && return 0
+      _subs=("$INTUTIC_NCOMMAND")
       ;;
-    # Each field is tested separately rather than concatenated. Joining them
-    # lets a pattern match across the seam — a command ending in "chflags" and
-    # an unrelated target starting with "nouchg" would trip the bypass rule
+    # Each field is a line of its own, never joined to the next. A pattern
+    # could match across that seam — a command ending in "chflags" and an
+    # unrelated target starting with "nouchg" would trip the bypass rule
     # together while neither does alone.
     *)
       intutic_unscreened command "$_ci" && _subs+=("$INTUTIC_NCOMMAND")
       intutic_unscreened target "$_ci" && _subs+=("$INTUTIC_NTARGET")
       ;;
   esac
+  if [ -n "$_places" ]; then
+    case "$rid" in skill_*) ;; *) _subs+=("\${INTUTIC_COMMAND_PLACES:-}") ;; esac
+    case "$rid" in bypass.*) ;; *) _subs+=("\${INTUTIC_TARGET_PLACES:-}") ;; esac
+  fi
   [ \${#_subs[@]} -gt 0 ] || return 0
   hit=0
-  [ "$rsubj" = "phrase" ] && hit=1
-  for s in "\${_subs[@]}"; do
-    [ "$rsubj" = "phrase" ] && break
+  # One grep for them all: it tests each line on its own.
+  s=
+  for n in "\${_subs[@]}"; do
+    [ -n "$n" ] || continue
+    [ -z "$s" ] || s="$s"$'\\n'
+    s="$s$n"
+  done
+  if [ "$rsubj" = "phrase" ]; then
+    hit=1
+  elif [ -n "$s" ]; then
     # Flags: i = case-insensitive; s (a sequence rule) changes nothing here —
     # grep matches with an automaton, linear in the text, so the regex runs
-    # as written.
+    # as written. Counted, not tested by status: a here-string bash cannot
+    # write to its temporary file fails with status 1, grep's "no match", and
+    # grep never runs. Any count but 0, none included, is a match: failing
+    # closed. -m1 stops at the first matching line, as -q did; fed a
+    # here-string, a file, never a pipe, whose writer left holding the rest
+    # would die of SIGPIPE, a status pipefail would report instead.
+    n=
     case "$rflags" in
-      *i*) printf '%s' "$s" | grep -qiE -- "$rsrc" && hit=1 ;;
-      *)   printf '%s' "$s" | grep -qE -- "$rsrc" && hit=1 ;;
+      *i*) n=$(grep -cm1 -iE -- "$rsrc" <<< "$s") || true ;;
+      *)   n=$(grep -cm1 -E -- "$rsrc" <<< "$s") || true ;;
     esac
-  done
-  [ "$hit" = "1" ] || return 0
+    [ "$n" = "0" ] || hit=1
+  fi
+  _intutic_hit="$hit"
+  _intutic_decided="\${_intutic_decided:-}$_key$hit"$'\\n'
+}
+
+intutic_rule_fires() {
+  local rec="$1" quiet="\${2:-}"
+  local rid rsev rflags rsubj rreason rsrc rargb64
+  _intutic_fires=0
+  IFS=$'\\t' read -r rid rsev rflags rsubj rreason rsrc rargb64 <<< "$rec"
+  intutic_name_hit "$rec"
+  [ "$_intutic_hit" = "1" ] || return 0
   # The argument condition of a WHERE rule. The tool-name half has matched; the
   # rule fires only if the argPattern also matches the serialized tool input —
-  # the same json.dumps(tool_input, separators=(",",":"), ensure_ascii=False)
-  # shape matchSopRule and the intutic-clawde gate port pin, produced once by
-  # the extractor above. Evaluated by python3 re, not grep: these patterns are
-  # authored as JS regexes and routinely use lookahead, which no grep has.
-  # Fail-safe direction: a pattern python cannot compile (exit 2) downgrades
-  # THIS rule to name-only — today's behaviour, plus a rule_downgraded event —
-  # rather than silently dropping the rule, which would fail open.
+  # compact, each number as JavaScript writes it, as matchSopRule and the
+  # intutic-clawde gate port read it (js_json), produced once by
+  # the extractor above — decided as arg_fires (scope_match.py) decides it: it
+  # fires where it matches the call as written, or the call with the keys the
+  # pattern names in key position ("command":) spelled as it spells them. Every WHERE rule whose own half
+  # matches is decided in one python3 run, the first time a rule needs one
+  # (intutic_arg_results), so the call is read once. Fail-safe direction: a
+  # pattern python cannot compile downgrades THIS rule to name-only — today's
+  # behaviour, plus a rule_downgraded event — rather than silently dropping
+  # the rule, which would fail open. A run that gave no answer refuses the
+  # call, once: the deadline's, when its watchdog stopped the run, and
+  # otherwise saying the argument check failed.
   if [ -n "$rargb64" ]; then
-    _intutic_arg_rc=0
-    python3 -c '
-import sys, base64, re
-try:
-    pat = base64.b64decode(sys.argv[1], validate=True).decode("utf-8")
-except Exception:
-    sys.exit(2)
-try:
-    rx = re.compile(pat)
-except re.error:
-    sys.exit(2)
-sys.exit(0 if rx.search(sys.argv[2]) else 1)
-' "$rargb64" "\${TOOL_INPUT_JSON:-}" 2>/dev/null || _intutic_arg_rc=$?
-    if [ "$_intutic_arg_rc" = "1" ]; then
-      return 0
-    elif [ "$_intutic_arg_rc" != "0" ] && [ -z "$quiet" ]; then
-      ${log} "rule_downgraded" "\${TOOL:-}" "argPattern for \${rid} did not compile in python re — rule enforced name-only" || true
-    fi
+    case "$_intutic_arg_results" in *" $rargb64:"*) ;; *) [ -n "$_intutic_arg_ran" ] || intutic_arg_results ;; esac
+    case "$_intutic_arg_results" in
+      *" $rargb64:1 "*) return 0 ;;
+      *" $rargb64:0 "*) ;;
+      *" $rargb64:2 "*)
+        if [ -z "$quiet" ]; then
+          ${log} "rule_downgraded" "\${TOOL:-}" "argPattern for \${rid} did not compile in python re — rule enforced name-only" || true
+        fi
+        ;;
+      *)
+        if [ -z "$quiet" ]; then
+          [ "$SECONDS" -lt ${Math.ceil(gateDeadlineMs(opts.harness) / 1000) - 1} ] || intutic_deadline
+          echo "[Intutic Governance] BLOCKED: GATE_CRASHED — the argument check of the WHERE rules gave no answer (python3 failed), so the gate cannot read the call and refuses it" >&2
+          ${log} "tool_blocked" "\${TOOL:-unknown}" "GATE_CRASHED — the argument check of the WHERE rules gave no answer (python3 failed)" || true
+          exit 2
+        fi
+        ;;
+    esac
   fi
   _intutic_fires=1
 }
@@ -2391,7 +2609,7 @@ intutic_apply() {
 # match. So each subject is first screened by one grep holding every pattern
 # that tests it, the case-insensitive ones apart. A subject none of them
 # matches is left out of every rule that tests it, since no one of them could
-# match it either. A screen that matches, or one grep cannot run (exit 2),
+# match it either. A screen that matches, or one grep cannot run or be fed,
 # clears nothing, and the rules decide as before: the screen saves work and
 # never changes a verdict. grep is still the engine, so the screen is linear too.
 ${SCREEN_SUBJECTS.map(([key]) => `_intutic_screen_${key}=(); _intutic_screen_${key}i=(); _intutic_clear_${key}=; _intutic_clear_${key}i=`).join('\n')}
@@ -2413,12 +2631,17 @@ for _rec in "\${INTUTIC_FLOOR[@]}" \${INTUTIC_DYNAMIC[@]+"\${INTUTIC_DYNAMIC[@]}
 done
 # $1 subject, $2 "i" or empty, $3 its text, then the patterns as -e pairs.
 intutic_screen() {
-  local key="$1" ci="$2" text="$3" rc=0
+  local key="$1" ci="$2" text="$3" n=0
   shift 3
-  if [ "$ci" = "i" ]; then printf '%s' "$text" | grep -qiE "$@" || rc=$?
-  else printf '%s' "$text" | grep -qE "$@" || rc=$?
+  # A here-string, never a pipe, and counted, as intutic_name_hit feeds grep;
+  # an empty subject matches nothing, as there.
+  if [ -n "$text" ]; then
+    n=
+    if [ "$ci" = "i" ]; then n=$(grep -cm1 -iE "$@" <<< "$text") || true
+    else n=$(grep -cm1 -E "$@" <<< "$text") || true
+    fi
   fi
-  [ "$rc" != "1" ] || printf -v "_intutic_clear_$key$ci" '%s' 1
+  [ "$n" != "0" ] || printf -v "_intutic_clear_$key$ci" '%s' 1
 }
 ${SCREEN_SUBJECTS.flatMap(([key, text]) => [
   `[ \${#_intutic_screen_${key}[@]} -eq 0 ] || intutic_screen ${key} '' "$${text}" "\${_intutic_screen_${key}[@]}"`,
@@ -2501,7 +2724,7 @@ esac
 if [ "$INTUTIC_SNAPSHOT_STATE" = "invalid" ]; then
   case "\${TOOL:-}" in
     mcp__*__*)
-      _intutic_unv="$(python3 -c 'import os, sys
+      _intutic_unv="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_mcp_unverified"](sys.argv[1]))' "\${TOOL:-}" 2>/dev/null || true)"
@@ -2531,7 +2754,7 @@ fi
 if [ -n "$INTUTIC_MCP_REGISTRY" ]; then
   case "\${TOOL:-}" in
     mcp__*__*)
-      _intutic_reg="$(python3 -c 'import os, sys
+      _intutic_reg="$("$INTUTIC_PYTHON3" -I -S $INTUTIC_PY_UTF8 -c 'import os, sys
 lib = {}
 exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
 sys.stdout.write(lib["intutic_mcp_registry"](sys.argv[1], sys.argv[2]))' "$INTUTIC_MCP_REGISTRY" "\${TOOL:-}" 2>/dev/null || true)"
@@ -2622,6 +2845,12 @@ if [ "$INTUTIC_CHAOS_ACTIVE" = "1" ]; then
     exit 2
   fi
 fi
+# The terminal this call will leave, where the tool keeps one open between calls
+# (INTUTIC_TERMINAL): its file, a tab, what to write there.
+if [ -n "\${INTUTIC_TERMINAL_LEFT:-}" ]; then
+  _intutic_file="\${INTUTIC_TERMINAL_LEFT%%$'\\t'*}"
+  { mkdir -p "\${_intutic_file%/*}" && printf '%s' "\${INTUTIC_TERMINAL_LEFT#*$'\\t'}" > "$_intutic_file.tmp.$$" && mv -f "$_intutic_file.tmp.$$" "$_intutic_file"; } 2>/dev/null || true
+fi
 # ── end Intutic gate body ────────────────────────────────────────────────────
 `
 }
@@ -2696,6 +2925,22 @@ const JS_SHADOWED_PHRASE_SKIP = `  // A phrase rule that shares its id with an a
 `
 
 /** {@link JS_SHADOWED_PHRASE_SKIP} in a bash gate. Fields are cut by expansion: an empty flags column must not shift the subject. */
+// A rule flagged j has a pattern grep refuses or reads otherwise than
+// JavaScript: the JavaScript and Python gates enforce it, and a bash gate,
+// which runs grep, skips it (the daemon logs policy_rule_grep_skipped).
+const SHELL_GREP_SKIP = `  if [ \${#INTUTIC_DYNAMIC[@]} -gt 0 ]; then
+    _intutic_kept=()
+    for _rec in "\${INTUTIC_DYNAMIC[@]}"; do
+      _r="\${_rec#*$'\\t'}"; _r="\${_r#*$'\\t'}"
+      case "\${_r%%$'\\t'*}" in *j*) continue ;; esac
+      _intutic_kept+=("$_rec")
+    done
+    INTUTIC_DYNAMIC=()
+    if [ \${#_intutic_kept[@]} -gt 0 ]; then INTUTIC_DYNAMIC=("\${_intutic_kept[@]}"); fi
+  fi
+
+`
+
 const SHELL_SHADOWED_PHRASE_SKIP = `  # A phrase rule that shares its id with an action rule is the partial form a
   # gate older than v23 holds by; this one holds by the action rule.
   if [ \${#INTUTIC_DYNAMIC[@]} -gt 0 ]; then
@@ -2756,8 +3001,55 @@ ${REFUSAL_DETAIL_JS_SOURCE}
     emptyState: emptyOutcomeState, parseState: parseOutcomeState, recordOutcome: recordTestOutcome,
     noteCall: noteCompletedCall, prerequisite: prerequisiteCase, unmetReason: prerequisiteUnmetReason,
     withinScope: isWithinScope, changeTargets: changeTargets, isFileWrite: isFileWriteCall,
-    planExempt: isPlanExemptTool, commandFinding: ruleCommandFinding, detail: refusalDetailForMode, retryLine: retryScopeLine };
-})();`
+    planExempt: isPlanExemptTool, commandFinding: ruleCommandFinding, detail: refusalDetailForMode, retryLine: retryScopeLine,
+    keyedBy: scopeKeyedBy, argTexts: scopeArgTexts, argFires: scopeArgFires,
+    keySpellings: scopeKeySpellings, readings: scopeReadings };
+})();
+// More than one value of a path or command, from every key a writer lists in
+// any letter case: the gate reads each (intuticGateDeterministic). As text,
+// the values in JSON: the call's identity for a hold or a chaos run.
+function IntuticSeveral(values) { this.values = values; }
+IntuticSeveral.prototype.toString = function () { return JSON.stringify(this.values); };
+// The value of every one of keys (folded names) an argument object names in
+// any letter case, as the input holds it ('' for none, as \`||\` read it), or
+// an IntuticSeveral of them, each once: a tool that reads keys whatever their
+// case runs FILE_PATH as file_path, and no listed key hides another.
+function intuticArg(input, keys) {
+  var values = intuticRuleLib.keyedBy(input, keys, Boolean);
+  return values.length === 0 ? '' : values.length === 1 ? values[0] : new IntuticSeveral(values);
+}`
+
+/**
+ * The places a call reaches ({@link callPlaces}), for every JS-family gate.
+ */
+const JS_PLACES_LIB = `// The protected places on disk a call reaches, however it gets there: emitted
+// from callPlaces.ts, whose Python twin the shell gates run.
+const intuticCallPlaces = (function () { return ${CALL_PLACES_JS_SOURCE}; })();
+const INTUTIC_PLACE_RULES = { command: new RegExp(${JSON.stringify(CALL_PLACE_RULES.command)}, 'i'), target: new RegExp(${JSON.stringify(CALL_PLACE_RULES.target)}, 'i') };
+const INTUTIC_PLACE_PATHS = ${JSON.stringify(CALL_PLACE_PATHS)};
+
+/** { command, target }: the places the commands reach and those the file arguments do, from these folders. Throws a RangeError on a command too long, or nested too deeply, to follow. */
+function intuticPlaces(commands, targets, folders, terminal) {
+  var fs = require('fs');
+  var text = function (v) { return String(v == null ? '' : v); };
+  var got = intuticCallPlaces({ commands: commands.map(text).filter(Boolean), targets: targets.map(text).filter(Boolean), folders: folders.map(text), terminal: terminal },
+    INTUTIC_PLACE_PATHS, function (p, of) { return INTUTIC_PLACE_RULES[of].test(intuticNormalise(p)); }, {
+      link: function (p) { try { var at = fs.lstatSync(p, { throwIfNoEntry: false }); return at && (at.isSymbolicLink() ? fs.readlinkSync(p) : null); } catch (e) { return undefined; } },
+      folder: function (p) { try { return fs.statSync(p).isDirectory(); } catch (e) { return false; } },
+      exists: function (p) { return fs.existsSync(p); },
+      env: function (name) { return process.env[name]; },
+      home: require('os').homedir(),
+      windows: process.platform === 'win32',
+    });
+  return { command: got.command.map(intuticNormalise), target: got.target.map(intuticNormalise), terminal: got.terminal };
+}
+
+/** The places this rule reads beside the call as written: none, unless it is one of those for the places. */
+function intuticRulePlaces(rule, places) {
+  if (rule.id.indexOf('path.') === 0) return places.command.concat(places.target);
+  if (rule.id === 'bypass.chmod_governance') return places.command;
+  return rule.id.indexOf('skill_surface.') === 0 || rule.id.indexOf('skill_content.') === 0 ? places.target : [];
+}`
 
 /**
  * The snapshot loader every JS-family gate embeds, defined once.
@@ -3067,6 +3359,23 @@ function intuticOutcomeStatePath(sessionId) {
   return path.join(base, h + '.json');
 }
 
+/**
+ * Where a tool keeps one terminal open between calls, how this session's was
+ * left by the last call allowed: beside its outcome state, {file, was, next}.
+ */
+var _intuticTerminal = null;
+function intuticTerminalOf(sessionId) {
+  var none = { folders: [], vars: {} };
+  if (!sessionId) return null;
+  var file = intuticOutcomeStatePath(sessionId).replace(/json$/, 'terminal.json');
+  var texts = function (a) { return Array.isArray(a) && a.every(function (v) { return typeof v === 'string'; }); };
+  try {
+    var was = JSON.parse(require('fs').readFileSync(file, 'utf8'));
+    if (texts(was.folders) && Object.values(was.vars).every(texts)) return { file: file, was: was, next: null };
+  } catch (e) {}
+  return { file: file, was: none, next: null };
+}
+
 /** { exists, state }: a missing file is an empty state; one that does not read is null, which leaves every rule unmet. */
 function intuticOutcomeStateRead(file) {
   var fs = require('fs');
@@ -3139,7 +3448,10 @@ function intuticRecordOutcome(sessionId, toolName, toolInput, result) {
   if (!INTUTIC_POST_OBSERVABLE || !sessionId) return;
   try {
     var input = toolInput && typeof toolInput === 'object' ? toolInput : {};
-    var command = String(input.command || input.cmd || input.script || input.shell_command || '');
+    // The command in any letter case. Given two values, the tool ran one of
+    // them, and which is its own choice: neither is taken for the run.
+    var command = intuticArg(input, ['command', 'cmd', 'script', 'shell_command']);
+    command = command instanceof IntuticSeveral ? '' : String(command);
     var actions = intuticActions(toolName, command);
     var file = intuticOutcomeStatePath(sessionId);
     var read = intuticOutcomeStateRead(file);
@@ -3412,6 +3724,8 @@ ${jsGuardTable('INTUTIC_FLOOR', floor)}
 // had already drifted from the in-process one on null handling.
 ${NORMALISE_CONTRACT.jsSource}
 
+${JS_PLACES_LIB}
+
 ${JS_DECIDE_LIB}
 
 ${JS_RULE_LIB}
@@ -3505,9 +3819,22 @@ function intuticGateDeterministic(toolName, target, command, record, workspaceId
     try { record('tool_blocked', toolName, reason); } catch (e) {}
 ${refuseWith("'GATE_CRASHED'", 'null')}
   }
+  // A path or command with more than one value (intuticArg: every listed key,
+  // in any letter case): the tool may read any of them, so the rules read
+  // each, never joined into one subject, paired in order with the shorter
+  // list filled with '', as the SDK gates pair them.
+  var _targets = target instanceof IntuticSeveral ? target.values : [target];
+  var _commands = command instanceof IntuticSeveral ? command.values : [command];
+  var _pairs = [];
+  for (var _p = 0; _p < Math.max(_targets.length, _commands.length); _p++) {
+    _pairs.push([_p < _targets.length ? _targets[_p] : '', _p < _commands.length ? _commands[_p] : '']);
+  }
   // Too large to evaluate inside the hook timeout (gateLimits.ts in
   // @intutic/shared-types): refused before any rule reads the call.
-  var _commandBytes = Buffer.byteLength(String(command == null ? '' : command), 'utf8');
+  var _commandBytes = 0;
+  for (var _c = 0; _c < _commands.length; _c++) {
+    _commandBytes = Math.max(_commandBytes, Buffer.byteLength(String(_commands[_c] == null ? '' : _commands[_c]), 'utf8'));
+  }
   var _argumentBytes = 0;
   try { _argumentBytes = Buffer.byteLength(JSON.stringify(toolInput == null ? {} : toolInput) || '', 'utf8'); } catch (e) {}
   if (_commandBytes > ${COMMAND_SIZE_LIMIT} || _argumentBytes > ${ARGUMENTS_SIZE_LIMIT}) {
@@ -3534,7 +3861,7 @@ ${
   var _deadlineMs = Math.max(1, ${deadlineMs} - Math.round(process.uptime() * 1000));`
 }
   globalThis.__intuticGateRules = function () {
-    return _intuticGateRules(toolName, target, command, record, workspaceId, toolInput, sessionId);
+    return _intuticGateRules(toolName, _pairs, record, workspaceId, toolInput, sessionId);
   };
   try {
     return require('vm').runInThisContext('__intuticGateRules()', { timeout: _deadlineMs });
@@ -3558,7 +3885,10 @@ function intuticGateAllowed(toolName, target, command, more, toolInput) {
     return;
   }
   var _key = intuticChaos().plan ? intuticChaosKey(toolName, command, target) : '';
-  var _fault = intuticChaosDecide(toolName, 'allow', null, false, _key, _key ? intuticChaosArgsDigest(_key, toolInput) : '');
+  var _digest = _key ? intuticChaosArgsDigest(_key, toolInput) : '';
+  // A held call is released by the same call, input and all, as the SDK gates
+  // key it: the key alone is a file tool's path whatever is written to it.
+  var _fault = intuticChaosDecide(toolName, 'allow', null, false, _digest || _key, _digest);
   if (!_fault) return;
   // A permission delay never waits here: the call is held, and its identical
   // retry passes, or is denied, once the delay has passed.
@@ -3696,11 +4026,18 @@ ${askWith()}
 ${refuseWith('dec.code', 'dec.ruleId', '', 'toolName', '(snap.opaque ? null : dec.ruleId)')}
 }
 
+/** The folder a hook's payload says the call runs in: its cwd, else its first workspace folder. Without one, the process's own. */
+function intuticPayloadFolder(ctx) {
+  return [ctx.cwd].concat(ctx.workspace_roots, ctx.workspaceRoots, ctx.workspacePaths)
+    .filter(function (p) { return typeof p === 'string' && /^([/\\\\~]|[A-Za-z]:)/.test(p); })[0];
+}
+
 /**
  * Evaluates one tool call: the deterministic tiers, then the decide tier.
  * Resolves to allow; refuses, or asks, via this harness's contracts.
  * \`opts\`: \`more\` (as {@link intuticGateAllowed}), \`canAsk\` (false where
- * this call's hook cannot ask), \`cwd\`, \`lastUserTurn\`, and \`before\`, the
+ * this call's hook cannot ask), \`cwd\`, \`terminal\` (the session, of a tool
+ * whose terminal stays open between calls), \`lastUserTurn\`, and \`before\`, the
  * writer's own deterministic checks, run after the shared ones and before
  * any engine call.
  */
@@ -3708,11 +4045,14 @@ async function intuticGateWithDecide(toolName, target, command, record, workspac
   opts = opts || {};
   var _started = Date.now();
   _intuticCallCwd = opts.cwd || null;
+  _intuticTerminal = opts.terminal ? intuticTerminalOf(opts.terminal) : null;
   var _d = intuticGateDeterministic(toolName, target, command, record, workspaceId, toolInput, sessionId);
   if (typeof opts.before === 'function') opts.before();
   var _dec = await intuticDecideTier(_d.toolName, toolInput, _d.snap, record, _started, opts, workspaceId, sessionId);
   if (_dec && _dec.outcome !== 'allow') intuticDecideAct(_dec, _d.toolName, _d.snap, record, opts.canAsk !== false);
   intuticGateAllowed(toolName, target, command, opts.more, toolInput);
+  var _t = _intuticTerminal;
+  if (_t && _t.next && JSON.stringify(_t.next) !== JSON.stringify(_t.was)) intuticOutcomeStateWrite(_t.file, _t.next);
 }
 
 /**
@@ -3758,10 +4098,10 @@ function intuticRuleSubjects(rule, c) {
     : rule.subject === 'content' ? [c.toolInputJson]
     : rule.subject === 'action' ? [c.nActions]
     : [c.nCommand, c.nTarget];
-  return subjects.filter(function (subject) { return intuticRuleMatches(rule, subject); });
+  return subjects.concat(intuticRulePlaces(rule, c.places)).filter(function (subject) { return intuticRuleMatches(rule, subject); });
 }
 
-function _intuticGateRules(toolName, target, command, record, workspaceId, toolInput, sessionId) {
+function _intuticGateRules(toolName, pairs, record, workspaceId, toolInput, sessionId) {
   // M3: Cline's \`use_mcp_tool\` envelope, normalized into the
   // \`mcp__<server>__<tool>\` shape every other harness's MCP tool name already
   // takes — BEFORE any rule fires. Cline's own tool-call schema names the
@@ -3818,22 +4158,46 @@ function _intuticGateRules(toolName, target, command, record, workspaceId, toolI
     : [];
   if (disabled) snap.rules = snap.rules.filter(function (r) { return r.id.indexOf('destructive.') !== 0; });
   // JSON.stringify(tool_input) — no replacer, no spacing — matching matchSopRule.
-  // stringify(undefined) is undefined, hence the fallbacks; a throw cannot
-  // happen on an object that came out of JSON.parse, but a gate must not bet
-  // its exit code on that.
-  var toolInputJson = '{}';
-  try { toolInputJson = JSON.stringify(toolInput == null ? {} : toolInput) || '{}'; } catch (e) {}
-  const nCommand = intuticNormalise(command);
-  const nTarget = intuticNormalise(target);
+  // stringify(undefined) is undefined, hence the fallbacks. A call nested
+  // deeper than this Node writes (about 5,000 levels on Node 22) throws, and
+  // the gate's crash handler refuses it: read as {}, it skipped every WHERE rule.
+  const toolInputJson = JSON.stringify(toolInput == null ? {} : toolInput) || '{}';
+  // An argPattern is decided as scopeArgFires decides it: it fires where it
+  // matches the call as written, or the call with the keys the pattern names
+  // in key position ("command":) spelled as it spells them (a tool that reads
+  // keys whatever their case runs COMMAND as command). The call is read once,
+  // and each reading built once.
+  const _argTexts = intuticRuleLib.argTexts(toolInputJson);
+  const argFires = function (re) { return intuticRuleLib.argFires(re, _argTexts); };
   const nTool = intuticNormalise(toolName);
-  // The space-padded action tokens the command classifies to, for \`action\`
-  // subject rules (" action:deploy ").
-  const nActions = intuticActions(toolName, command);
-  const ctx = { command: command, words: null, nCommand: nCommand, nTarget: nTarget, nTool: nTool,
-    toolInputJson: toolInputJson, nActions: nActions };
+  // Each value of a path or command on its own (pairs: intuticGateDeterministic),
+  // never joined into one subject, with the space-padded action tokens its
+  // command classifies to, for \`action\` subject rules (" action:deploy ").
+  const ctxs = pairs.map(function (p) {
+    return { command: p[1], target: p[0], words: null, nCommand: intuticNormalise(p[1]), nTarget: intuticNormalise(p[0]),
+      nTool: nTool, toolInputJson: toolInputJson, nActions: intuticActions(toolName, p[1]) };
+  });
+  // The places the whole call reaches, on its first pair.
+  const _none = { command: [], target: [] };
+  ctxs.forEach(function (c) { c.places = _none; });
+  try {
+    ctxs[0].places = intuticPlaces(pairs.map(function (p) { return p[1]; }), pairs.map(function (p) { return p[0]; }),
+      [_intuticCallCwd || process.cwd()].concat(intuticRuleLib.keyedBy(toolInput, ${JSON.stringify(INPUT_FOLDER_KEYS)}, function (v) { return typeof v === 'string' && v !== ''; })),
+      _intuticTerminal ? _intuticTerminal.was : undefined);
+    if (_intuticTerminal) _intuticTerminal.next = ctxs[0].places.terminal;
+  } catch (e) {
+    if (!(e instanceof RangeError)) throw e;
+    const reason = 'COMMAND_TOO_LARGE — ' + e.message + '; split it into smaller commands';
+    try { console.error('[Intutic Governance] BLOCKED: ' + reason); } catch (e2) {}
+    try { record('tool_blocked', toolName, reason); } catch (e2) {}
+${refuseWith("'COMMAND_TOO_LARGE'", 'null')}
+  }
+  // Every value's action tokens, for the tiers that read the call once.
+  const nActions = ctxs.map(function (c) { return c.nActions; }).join('');
   for (const rule of _chaosDestructive) {
     // A rule whose argument condition did not compile fires name-only, as below.
-    if (intuticRuleSubjects(rule, ctx).length > 0 && (rule.argDowngraded || !rule.argRe || rule.argRe.test(toolInputJson))) {
+    if (ctxs.some(function (c) { return intuticRuleSubjects(rule, c).length > 0; }) &&
+        (rule.argDowngraded || !rule.argRe || argFires(rule.argRe))) {
       if (_intuticChaosCall) _intuticChaosCall.destructive = true;
       break;
     }
@@ -3862,9 +4226,11 @@ ${refuseWith('v.code', 'v.ruleId', 'scope: _detail.scope, evidence: _detail.evid
   // after the rule records and the MCP checks ('hold'). A hold is only ever
   // decided on a call nothing deterministic refused.
   const _intuticApplyRules = function (pass) {
-  for (const rule of rules) {
+  // A shadow or warn rule is recorded once a call, however many of its
+  // values or subjects it matches.
+  _intuticRule: for (const rule of rules) {
     if (pass === 'det' ? rule.severity === 'hold' : rule.severity !== 'hold') continue;
-    for (const subject of intuticRuleSubjects(rule, ctx)) {
+    for (const ctx of ctxs) for (const subject of intuticRuleSubjects(rule, ctx)) {
       // The argument condition of a WHERE rule: the tool-name half has
       // matched, and the rule fires only if the argPattern also matches the
       // serialized tool input. A pattern that failed to compile at load time
@@ -3876,20 +4242,20 @@ ${refuseWith('v.code', 'v.ruleId', 'scope: _detail.scope, evidence: _detail.evid
           record('rule_downgraded', toolName,
             'argPattern for ' + rule.id + ' did not compile — rule enforced name-only');
         } catch (e) {}
-      } else if (rule.argRe && !rule.argRe.test(toolInputJson)) {
+      } else if (rule.argRe && !argFires(rule.argRe)) {
         continue;
       }
       if (rule.severity === 'shadow') {
         // Certain rule, deliberately not acted on. Counted apart from warn.
         intuticChaosNote(rule.id, false);
         try { record('tool_would_block', toolName, rule.reason + ' [' + rule.id + ']'); } catch (e) {}
-        continue;
+        continue _intuticRule;
       }
       if (rule.severity === 'hold') {
         // Not a permanent denial: the action is legitimate, someone asked to
         // see it first. An approved bypass lets this exact call through once;
         // otherwise the hold is recorded for review and the call refused.
-        const held = intuticHold(rule, toolName, command, target, toolInput, record, workspaceId, sessionId, snap.opaque);
+        const held = intuticHold(rule, toolName, toolInputJson, toolInput, record, workspaceId, sessionId, snap.opaque);
         if (held.bypassed) { intuticChaosNote(rule.id, true); continue; }
         const reason = '[Intutic Governance] HELD: ' + intuticShown(snap, rule.reason + ' [' + rule.id + ']') + ' ' + intuticHoldHint(held.holdId);
 ${refuseWith("'HELD'", 'rule.id', 'holdId: held.holdId', 'toolName', '(snap.opaque ? null : rule.id)')}
@@ -3902,13 +4268,13 @@ ${refuseWith("'HELD'", 'rule.id', 'holdId: held.holdId', 'toolName', '(snap.opaq
         intuticChaosNote(rule.id, false);
         try {
           record('tool_flagged', toolName,
-            rule.reason + ' [' + rule.id + '] verb=' + nCommand.trim().split(' ')[0]);
+            rule.reason + ' [' + rule.id + '] verb=' + ctx.nCommand.trim().split(' ')[0]);
         } catch (e) {}
         // The rollback rung's storage half: this call was flagged and is about
         // to proceed, which is the only instant the prior bytes still exist.
         // No-op unless the workspace opted in.
-        try { _intuticCapturePreImage(toolName, toolInput, rule.id, nActions); } catch (e) {}
-        continue;
+        try { _intuticCapturePreImage(toolName, toolInput, rule.id, ctx.nActions); } catch (e) {}
+        continue _intuticRule;
       }
       // The rule's own reason, not a generic one: hookEvents.resolveSeverity
       // reads this text for "governance-protected" to file it CRITICAL.
@@ -4228,6 +4594,61 @@ process.on('uncaughtException', _intuticCrash);
 process.on('unhandledRejection', _intuticCrash);`
 }
 
+/** A JavaScript string as an ASCII Python literal. */
+const pyString = (text: string): string => JSON.stringify(text).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+
+/** {@link callPlaces} for the shell gates: `gate_places(payload, input, commands, targets, folder)`. */
+export const PLACES_PY_LIB = `import errno, os
+${CALL_PLACES_PY_SOURCE}
+PLACE_RULES = {"command": ${pyString(CALL_PLACE_RULES.command)}, "target": ${pyString(CALL_PLACE_RULES.target)}}
+PLACE_PATHS = ${JSON.stringify(CALL_PLACE_PATHS)}
+
+
+class DiskLook:
+    home = os.path.expanduser("~")
+    windows = os.name == "nt"
+    env = staticmethod(os.environ.get)
+
+    @staticmethod
+    def folder(p):
+        return chr(0) not in p and os.path.isdir(p)
+
+    @staticmethod
+    def exists(p):
+        return chr(0) not in p and os.path.exists(p)
+
+    @staticmethod
+    def link(p):
+        if chr(0) in p:
+            return False
+        try:
+            # Windows gives a full path with its prefix for long ones.
+            return re.sub(r"^\\\\\\\\\\?\\\\(?=[A-Za-z]:)", "", os.readlink(p))
+        except OSError as e:
+            return None if e.errno == errno.EINVAL else False
+
+
+def terminal_of(harness, session):
+    # Where a tool keeps one terminal open between calls: its file, and how the last call allowed left it.
+    import hashlib, json
+    base = os.environ.get("INTUTIC_OUTCOME_STATE_DIR") or os.path.join(DiskLook.home, ".intutic", "hooks", "state", "outcomes")
+    path = os.path.join(base, hashlib.sha256((harness + chr(0) + session).encode("utf-8")).hexdigest()[:32] + ".terminal.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            was = json.load(f)
+        if all(isinstance(v, str) for a in [was["folders"]] + list(was["vars"].values()) for v in a):
+            return path, was
+    except Exception:
+        pass
+    return path, {"folders": [], "vars": {}}
+
+
+def gate_places(payload, given, commands, targets, folder, terminal):
+    named = [f for f in _keyed(payload, ${JSON.stringify(PAYLOAD_FOLDER_KEYS)}) if re.match(r"[/\\\\~]|[A-Za-z]:", f)]
+    folders = (named[:1] or [folder]) + _keyed(given, ${JSON.stringify(INPUT_FOLDER_KEYS)})
+    return call_places(commands, targets, folders, PLACE_PATHS, lambda p, of: re.search(PLACE_RULES[of], " " + " ".join(p.split()) + " ", re.I), DiskLook, terminal)
+`.replace(/^[ \t]*#.*\n/gm, '')
+
 /**
  * The single `python3` invocation that replaces the three or four each bash gate
  * used to spawn.
@@ -4241,31 +4662,36 @@ process.on('unhandledRejection', _intuticCrash);`
  * it is being asked to allow, and the old behaviour — empty tool, empty target,
  * allow — was a silent hole. The message names the fix, because a developer who
  * hits this needs to act on it rather than file a bug.
+ *
+ * A writer whose tool keeps one terminal open between calls, and sends its own
+ * folder rather than the terminal's, sets `INTUTIC_TERMINAL` to the harness
+ * first: `cd .claude` in one call then counts in the next.
  */
 export const SHELL_EXTRACT = `
-if ! command -v python3 >/dev/null 2>&1; then
-  # A post-tool invocation records nothing without python3, and never refuses.
-  if [ "\${INTUTIC_POST_MODE:-0}" = "1" ]; then exit 0; fi
-  echo "[Intutic Governance] BLOCKED: python3 is required to evaluate tool calls and was not found on PATH." >&2
-  echo "[Intutic Governance] Install python3, or unset the Intutic hooks to run ungoverned." >&2
-  exit 2
-fi
+# One python3 run reads the whole call. It is found and run from the root
+# directory, and gives the path the runs after it use. A version manager's shim
+# (asdf, mise, pyenv) picks the interpreter from a version file in the working
+# directory or above it, and asdf's .tool-versions can name any directory as one
+# ("python path:/x"). -S, beside -I, leaves out site-packages, whose .pth files
+# run at start-up: pip writes them, and the user an agent runs as can write
+# Homebrew's.
+#
+# The library (GATE_PY_LIB in gateBody.ts) and the reader of the places a call
+# reaches (PLACES_PY_LIB), in quotes: bash 3.2, macOS's own, takes ten times as
+# long to read a heredoc.
+export INTUTIC_PY_LIB=${shq(GATE_PY_LIB)}
+INTUTIC_PY_PLACES=${shq(PLACES_PY_LIB)}
+INTUTIC_SNAPSHOT_RULES="\${INTUTIC_SNAPSHOT_RULES:-$HOME/.intutic/hooks/policy-snapshot.rules}"
 
-# The phrase matcher and the hold classifier (GATE_PY_LIB in gateBody.ts),
-# for the extractor below and for phrase-subject rules. A quoted heredoc, so
-# the shell expands nothing in it; read stops at end of input and returns 1.
-IFS= read -r -d '' INTUTIC_PY_LIB <<'INTUTIC_PY_LIB_END' || true
-${GATE_PY_LIB}
-INTUTIC_PY_LIB_END
-export INTUTIC_PY_LIB
-
-INTUTIC_FIELDS="$(printf '%s' "$INPUT" | python3 -c '
+INTUTIC_FIELDS="$(_intutic_pwd="$PWD"; cd / && printf '%s' "$INPUT" | INTUTIC_PY_PLACES="$INTUTIC_PY_PLACES" python3 -I -S -c '
 import os, sys, json
 def clean(v):
     return " ".join(str(v).split()) if isinstance(v, str) else ""
+sys.stdout.write(sys.executable + chr(10))
+sys.stdout.flush()
 state = "ok"
 try:
-    d = json.load(sys.stdin)
+    d = json.loads(sys.stdin.buffer.read().decode("utf-8"))
 except Exception:
     d = {}
     state = "malformed"
@@ -4284,60 +4710,123 @@ if state == "ok" and not any(
 i = d.get("tool_input") or {}
 if not isinstance(i, dict):
     i = {}
-def first(*keys):
-    for k in keys:
-        v = i.get(k)
-        if isinstance(v, str) and v:
-            return clean(v)
-    return ""
-def raw_first(*keys):
-    for k in keys:
-        v = i.get(k)
-        if isinstance(v, str) and v:
-            return v
-    return ""
-raw_command = raw_first("command", "cmd", "script", "shell_command")
-tool_input_json = json.dumps(i, separators=(",", ":"), ensure_ascii=False)
+# The library (GATE_PY_LIB): the hold classifier below, _keyed, js_json, and
+# the arg_texts and arg_fires that intutic_arg_results calls. One that
+# fails to load refuses the call, and the state line says why.
+# _keyed reads the value of every one of keys (folded names) the input names
+# in any letter case: a tool that reads keys whatever their case runs
+# FILE_PATH as file_path, and no listed key hides another. The tool may read
+# any of the values, so the gate checks each on its own (INTUTIC_NCOMMAND).
+lib = {}
+try:
+    # Its first part: what this run calls.
+    exec(os.environ.get("INTUTIC_PY_LIB", "").partition("${EXTRACTOR_LIB_END}")[0], lib)
+    lib["_keyed"], lib["js_json"], lib["arg_texts"], lib["arg_fires"], lib["intutic_phrase_rule"]
+except Exception as e:
+    print("library " + type(e).__name__)
+    sys.exit(0)
+raw_commands = lib["_keyed"](i, ["command", "cmd", "script", "shell_command"])
+targets = lib["_keyed"](i, ["path", "file_path", "notebook_path", "filepath"])
+tool_input_json = lib["js_json"](i)
 # Too large to evaluate inside the hook timeout (gateLimits.ts): the gate body
 # refuses on this line, and the command and arguments are not passed on.
-command_bytes = len(raw_command.encode("utf-8", "surrogatepass"))
+command_bytes = max([len(c.encode("utf-8", "surrogatepass")) for c in raw_commands] or [0])
 argument_bytes = len(tool_input_json.encode("utf-8", "surrogatepass"))
 too_large = ""
 if command_bytes > ${COMMAND_SIZE_LIMIT}:
     too_large = "the command is %d bytes, over the ${COMMAND_SIZE_LIMIT}-byte limit a gate evaluates; split it into smaller commands" % command_bytes
 elif argument_bytes > ${ARGUMENTS_SIZE_LIMIT}:
     too_large = "the tool arguments are %d bytes, over the ${ARGUMENTS_SIZE_LIMIT}-byte limit a gate evaluates; write the content in smaller parts" % argument_bytes
+# The protected places the call reaches. A command that cannot be followed to
+# its end is refused, as one too large is.
+places = [[], []]
+session = d.get("session_id", d.get("sessionId", ""))
+terminal = ""
+if state == "ok" and not too_large and (raw_commands or targets):
+    try:
+        exec(os.environ.get("INTUTIC_PY_PLACES", ""), lib)
+        keeps = lib["terminal_of"](sys.argv[3], session) if sys.argv[3] and session and isinstance(session, str) else (None, None)
+        places = lib["gate_places"](d, i, raw_commands, targets, sys.argv[1], keeps[1])
+        if places[2] != keeps[1]:
+            terminal = keeps[0].replace(chr(92), "/") + chr(9) + json.dumps(places[2])
+    except (ValueError, RecursionError) as e:
+        too_large = clean(str(e)) + "; split it into smaller commands"
+    except Exception as e:
+        state = "library " + type(e).__name__
 if too_large:
-    raw_command = ""
+    raw_commands = []
     tool_input_json = "{}"
-# The hold classifier reads the raw command: a line continuation or a comment
-# is still in it. The library is the shared phrase matcher, not a regex.
-lib = {}
+# The policy snapshot, for what would take a process each later: its digest, its
+# age in days, and which of its phrase rules match, as intutic_name_hit keeps
+# them. What cannot be read here is left out, and the gate body works it out.
+digest = ""
+age = "0"
+decided = []
 try:
-    exec(os.environ.get("INTUTIC_PY_LIB", ""), lib)
-    actions = lib["intutic_actions"](d.get("tool_name", ""), raw_command) if not too_large else " "
+    import hashlib
+    with open(os.path.join(sys.argv[1], sys.argv[2]), "rb") as f:
+        lines = f.read().split(bytes([10]))
+    digest = hashlib.sha256(bytes([10]).join(x for x in lines if x and not x.startswith(b"#"))).hexdigest()[:32]
+    for x in lines:
+        if x.startswith(b"#generated "):
+            import datetime
+            t = datetime.datetime.fromisoformat(x[11:].decode().strip().replace("Z", "+00:00"))
+            age = str(int((datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() // 86400))
+        f = x.split(bytes([9]))
+        if len(f) > 5 and f[3] == b"phrase" and not x.startswith(b"#"):
+            source = f[5].decode("utf-8")
+            hit = any(lib["intutic_phrase_rule"](source, c) for c in raw_commands)
+            decided.append("phrase " + ("i" if b"i" in f[2] else "") + " " + source + chr(9) + str(int(hit)))
 except Exception:
-    actions = " "
+    pass
+# The hold classifier reads each raw command: a line continuation or a comment
+# is still in it. The library is the shared phrase matcher, not a regex.
+try:
+    actions = [lib["intutic_actions"](d.get("tool_name", ""), c) for c in raw_commands or [""]]
+except Exception:
+    actions = [" "]
 # The state line comes FIRST: the lines after it may legitimately be empty,
 # and command substitution strips trailing newlines, so the last line is the
-# only position an empty value cannot survive in.
-print(state)
-print(too_large)
-print(clean(d.get("tool_name", "")))
-print(first("path", "file_path", "notebook_path", "filePath"))
-print("" if too_large else first("command", "cmd", "script", "shell_command"))
-print(clean(d.get("session_id", d.get("sessionId", ""))))
-print(actions)
-# The raw command as one JSON line, for phrase-subject rules.
-print(json.dumps(raw_command, ensure_ascii=False))
-# The FULL tool_input, serialized to the exact shape argPattern rules are
-# matched against everywhere: JSON.stringify(tool_input) — compact separators,
-# insertion order, non-ASCII intact. The selected fields above are whitespace-
-# collapsed for token matching; this one must NOT be, or a WHERE clause that
-# spans a key/value boundary matches here and not in the JS gates. json.dumps
-# escapes every newline, so it is still exactly one line to read back.
-print(tool_input_json)
-' 2>/dev/null || printf '\\n\\n\\n\\n\\n\\n\\n\\n\\n')"
+# only position an empty value cannot survive in. Every line is built and
+# encoded before any is written: one that cannot be (a lone surrogate, which
+# UTF-8 cannot write) makes the whole output the state unwritable, which the
+# gate refuses, never a state ok followed by empty fields.
+try:
+    out = chr(10).join([
+        state,
+        too_large,
+        clean(d.get("tool_name", "")),
+        # Each value of the path, of the command and of its action tokens,
+        # tab-separated: clean leaves no tab in a value. The gate body puts
+        # each on a line of its own, which grep tests on its own.
+        (" " + chr(9) + " ").join(clean(t) for t in targets),
+        "" if too_large else (" " + chr(9) + " ").join(clean(c) for c in raw_commands),
+        clean(session),
+        chr(9).join(actions),
+        # The raw commands as one JSON line, for phrase-subject rules.
+        json.dumps(raw_commands, ensure_ascii=False),
+        # The FULL tool_input, serialized to the shape argPattern rules are
+        # matched against everywhere, JSON.stringify(tool_input): compact
+        # separators, insertion order, non-ASCII intact, each number as
+        # JavaScript writes it (1.0 as 1, 1e-07 as 1e-7, a NaN or infinite
+        # one null: js_json). The selected fields above
+        # are whitespace-collapsed for token matching; this one must NOT be,
+        # or a WHERE clause that spans a key/value boundary matches here and
+        # not in the JS gates. json.dumps escapes every newline, so it is still
+        # exactly one line to read back.
+        tool_input_json,
+        digest,
+        age,
+        (" " + chr(9) + " ").join(clean(p) for p in places[0]),
+        (" " + chr(9) + " ").join(clean(p) for p in places[1]),
+        terminal,
+    ] + decided).encode("utf-8") + bytes([10])
+except UnicodeEncodeError:
+    out = b"unwritable" + bytes([10])
+except Exception:
+    out = b"malformed" + bytes([10])
+sys.stdout.buffer.write(out)
+' "$_intutic_pwd" "$INTUTIC_SNAPSHOT_RULES" "\${INTUTIC_TERMINAL:-}" 2>/dev/null || true)"
 
 # Each read is \`|| true\` because command substitution strips trailing newlines:
 # a tool call with no command argument yields fewer lines than reads, so a late
@@ -4345,16 +4834,32 @@ print(tool_input_json)
 # **exit 1** — which every harness reads as a hook error and lets the call
 # through. A guard that fails open on the most ordinary input there is (a Write
 # with no shell command) is worse than no guard, because it looks present.
-{ IFS= read -r INTUTIC_EXTRACT_STATE || true; IFS= read -r INTUTIC_TOO_LARGE || true; IFS= read -r TOOL || true; IFS= read -r TARGET || true; IFS= read -r COMMAND || true; IFS= read -r SESSION_ID || true; IFS= read -r INTUTIC_ACTIONS || true; IFS= read -r INTUTIC_RAW_COMMAND_JSON || true; IFS= read -r TOOL_INPUT_JSON || true; } <<EOF_INTUTIC_FIELDS
+{ IFS= read -r INTUTIC_PYTHON3 || true; IFS= read -r INTUTIC_EXTRACT_STATE || true; IFS= read -r INTUTIC_TOO_LARGE || true; IFS= read -r TOOL || true; IFS= read -r TARGET || true; IFS= read -r COMMAND || true; IFS= read -r SESSION_ID || true; IFS= read -r INTUTIC_ACTIONS || true; IFS= read -r INTUTIC_RAW_COMMAND_JSON || true; IFS= read -r TOOL_INPUT_JSON || true; IFS= read -r INTUTIC_SNAPSHOT_ACTUAL || true; IFS= read -r INTUTIC_SNAPSHOT_AGE || true; IFS= read -r INTUTIC_COMMAND_PLACES || true; IFS= read -r INTUTIC_TARGET_PLACES || true; IFS= read -r INTUTIC_TERMINAL_LEFT || true; IFS= read -r -d '' _intutic_decided || true; } <<EOF_INTUTIC_FIELDS
 $INTUTIC_FIELDS
 EOF_INTUTIC_FIELDS
+_intutic_decided=$'\\n'"\${_intutic_decided:-}"
+if [ -z "$INTUTIC_PYTHON3" ] || [ ! -x "$INTUTIC_PYTHON3" ]; then
+  # Nothing ran, or the run died before its first line: which of the two.
+  INTUTIC_PYTHON3="$(cd / && python3 -I -S -c 'import sys; sys.stdout.write(sys.executable)' 2>/dev/null)" || INTUTIC_PYTHON3=
+fi
+if [ -z "$INTUTIC_PYTHON3" ] || [ ! -x "$INTUTIC_PYTHON3" ]; then
+  # A post-tool invocation records nothing without python3, and never refuses.
+  if [ "\${INTUTIC_POST_MODE:-0}" = "1" ]; then exit 0; fi
+  echo "[Intutic Governance] BLOCKED: python3 is required to evaluate tool calls and was not found on PATH, or did not run. It is looked up from the root directory, so a version file in the project (.python-version, .tool-versions) does not pick it: install a global python3." >&2
+  echo "[Intutic Governance] Install python3, or unset the Intutic hooks to run ungoverned." >&2
+  exit 2
+fi
+# Windows' own Python reads and writes text in the machine's code page, and -I
+# ignores PYTHONUTF8. Only its path has a backslash.
+INTUTIC_PY_UTF8=
+case "$INTUTIC_PYTHON3" in *\\\\*) INTUTIC_PY_UTF8=-Xutf8 ;; esac
 TOOL="\${TOOL:-}"; TARGET="\${TARGET:-}"; COMMAND="\${COMMAND:-}"; SESSION_ID="\${SESSION_ID:-}"
 # Space-padded action tokens the extractor's classifier found, or " ".
 INTUTIC_ACTIONS="\${INTUTIC_ACTIONS:- }"
 # Why the call is too large to evaluate, or empty (gateLimits.ts).
 INTUTIC_TOO_LARGE="\${INTUTIC_TOO_LARGE:-}"
-INTUTIC_RAW_COMMAND_JSON="\${INTUTIC_RAW_COMMAND_JSON:-\"\"}"
-# Empty means the extractor itself died (the fallback printf above): treat it
+INTUTIC_RAW_COMMAND_JSON="\${INTUTIC_RAW_COMMAND_JSON:-[]}"
+# Empty means the extractor itself died: treat it
 # exactly like a payload the parser rejected. The gate body refuses on any
 # value other than "ok" — see the envelope refusal in emitShellGate.
 INTUTIC_EXTRACT_STATE="\${INTUTIC_EXTRACT_STATE:-}"
@@ -4608,6 +5113,8 @@ ${jsGuardTable('INTUTIC_FLOOR', floor)}
 // had already drifted from the in-process one on null handling.
 ${NORMALISE_CONTRACT.jsSource}
 
+${JS_PLACES_LIB}
+
 // The phrase matcher (@intutic/shared-types phrases.ts), for phrase rules.
 ${PHRASES_JS_SOURCE}
 ${JS_NEEDLE_HELPERS}
@@ -4698,8 +5205,8 @@ function intuticGateWorkflow(workflow, record, workspaceId) {
     }
     // Compact stringify, insertion order, non-ASCII intact — the same shape
     // matchSopRule and every per-tool gate pin for argPattern matching.
-    var paramsJson = '{}';
-    try { paramsJson = JSON.stringify(node.parameters == null ? {} : node.parameters) || '{}'; } catch (e) {}
+    // A throw (nested deeper than this Node writes) aborts the execution, as any fault here does.
+    const paramsJson = JSON.stringify(node.parameters == null ? {} : node.parameters) || '{}';
     const nType = intuticNormalise(nodeType);
     // The padded BASENAME too, and this is load-bearing: writePolicySnapshot
     // space-pads source patterns (/ (shell|executeCommand) /), and the
@@ -4728,6 +5235,10 @@ function intuticGateWorkflow(workflow, record, workspaceId) {
       if (v && typeof v === 'object') { for (const k in v) _walk(v[k]); }
     })(node.parameters == null ? {} : node.parameters);
     const nLeaves = _leaves.map(intuticNormalise);
+    // Which leaf is a command and which a file, the node does not say: each is
+    // read as both. One that cannot be followed to its end aborts the execution;
+    // one over the size any gate evaluates is no command a shell takes.
+    const places = intuticPlaces(_leaves.filter(function (v) { return v.length <= ${COMMAND_SIZE_LIMIT}; }), _leaves.filter(function (v) { return v.length < 4096; }), [process.cwd()]);
     var leafWords = null;
     for (const rule of rules) {
       // A phrase rule's source is |-separated phrases matched as words in each
@@ -4740,7 +5251,8 @@ function intuticGateWorkflow(workflow, record, workspaceId) {
       // A node has no separate command/target — its parameters are both. A
       // 'tool' rule matches the node TYPE and nothing else, for the same
       // reason the per-tool gates never test a path pattern against "Write".
-      const subjects = rule.subject === 'phrase' ? [nParams] : rule.subject === 'tool' ? [nType, nTypeBase] : [nParams].concat(nLeaves);
+      const subjects = rule.subject === 'phrase' ? [nParams] : rule.subject === 'tool' ? [nType, nTypeBase]
+        : [nParams].concat(nLeaves, intuticRulePlaces(rule, places));
       for (const subject of subjects) {
         if (rule.subject !== 'phrase' && !intuticRuleMatches(rule, subject)) continue;
         if (rule.argDowngraded) {
@@ -4811,7 +5323,10 @@ function intuticDecideCheck(tool, toolInput, budgetMs, rules) {
       resolve(d);
     };
     try {
-      child = require('child_process').spawn('intutic', ['decide', 'check', '--stdin'], { stdio: ['pipe', 'pipe', 'ignore'] });
+      // On Windows npm's intutic is a .cmd, which only a shell starts; without the variable, cmd.exe looks in the working directory first.
+      child = process.platform === 'win32'
+        ? require('child_process').spawn('intutic decide check --stdin', { stdio: ['pipe', 'pipe', 'ignore'], shell: true, env: Object.assign({}, process.env, { NoDefaultCurrentDirectoryInExePath: '1' }) })
+        : require('child_process').spawn('intutic', ['decide', 'check', '--stdin'], { stdio: ['pipe', 'pipe', 'ignore'] });
     } catch (e) {
       return finish(unavailable('intutic decide check could not run (' + String((e && e.code) || e) + ')'));
     }

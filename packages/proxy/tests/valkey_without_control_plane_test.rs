@@ -151,7 +151,7 @@ async fn no_control_plane_means_standalone_whether_or_not_valkey_is_up() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&home).unwrap();
-    std::env::set_var("HOME", &home);
+    std::env::set_var(intutic_proxy::paths::HOME_VAR, &home);
 
     // The upstream answers only a key it was meant to receive, so a pass
     // means that key, and no other, went upstream.

@@ -13,24 +13,28 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
 
 const fake = vi.hoisted(() => {
-  const base = `${process.env.TMPDIR || '/tmp'}/intutic-disconnect-test-${process.pid}-${Date.now()}`.replace(/\/+/g, '/')
-  process.env.HOME = `${base}/home`
-  process.env.USERPROFILE = `${base}/home`
+  const { join } = process.getBuiltinModule('node:path')
+  const base = join(process.env.TMPDIR || '/tmp', `intutic-disconnect-test-${process.pid}-${Date.now()}`)
+  process.env.HOME = join(base, 'home')
+  process.env.USERPROFILE = join(base, 'home')
   delete process.env.XDG_CONFIG_HOME
   delete process.env.CODEX_HOME
   delete process.env.DSH_HOME
   delete process.env.PORT
   // Nothing listens on the discard port: the n8n adapter's API calls fail fast.
   process.env.N8N_URL = 'http://127.0.0.1:9'
-  return { base, home: `${base}/home`, ws: `${base}/home/code/project` }
+  return { base, home: join(base, 'home'), ws: join(base, 'home', 'code', 'project') }
 })
 
 import * as fs from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import * as os from 'node:os'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { join, dirname, relative, extname } from 'node:path'
 import type { HarnessType, SyncSopEntry } from '@intutic/shared-types'
 import {
+  gooseConfigPath,
+  hermesHome,
   injectMcpServer,
   keepOriginal,
   noteProxyUrl,
@@ -80,8 +84,10 @@ async function snapshot(): Promise<Snapshot> {
     for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
       const p = join(dir, entry.name)
       const rel = relative(home, p)
+      // PowerShell makes these two, on Windows.
+      if (rel === join('AppData', 'Local', 'Microsoft')) continue
       if (entry.isDirectory()) {
-        out.set(rel, 'dir')
+        if (rel !== join('AppData', 'Local')) out.set(rel, 'dir')
         await walk(p)
       } else {
         const mode = ((await fs.stat(p)).mode & 0o777).toString(8)
@@ -121,7 +127,9 @@ async function disconnect(): Promise<number> {
 }
 
 const darwin = process.platform === 'darwin'
-const appSupport = (...p: string[]) => (darwin ? join(home, 'Library', 'Application Support', ...p) : join(home, '.config', ...p))
+const win32 = process.platform === 'win32'
+const APP_SUPPORT = darwin ? ['Library', 'Application Support'] : win32 ? ['AppData', 'Roaming'] : ['.config']
+const appSupport = (...p: string[]) => join(home, ...APP_SUPPORT, ...p)
 
 // ─── Cases ───────────────────────────────────────────────────────────────────
 
@@ -208,7 +216,7 @@ const CASES: Case[] = [
       await put(appSupport('Windsurf', 'User', 'settings.json'), { 'editor.fontSize': 13, 'http.proxy': 'http://corp-proxy:3128' })
       await put(join(home, '.codeium', 'windsurf', 'mcp_config.json'), { mcpServers: { fs: { command: 'npx', args: ['fs-mcp'] } } })
       await put(
-        join(darwin ? appSupport('JetBrains') : join(home, '.config', 'JetBrains'), 'IntelliJIdea2026.1', 'options', 'CodeiumSettings.xml'),
+        appSupport('JetBrains', 'IntelliJIdea2026.1', 'options', 'CodeiumSettings.xml'),
         '<application>\n  <component name="com.codeium.intellij.settings.AppSettingsState">\n    <option name="indexingMaxFileCount" value="5000" />\n  </component>\n</application>\n',
       )
     },
@@ -401,10 +409,10 @@ const CASES: Case[] = [
     harness: 'goose',
     seed: () =>
       put(
-        join(home, '.config', 'goose', 'config.yaml'),
+        gooseConfigPath(),
         '# goose config\nprovider:\n  name: openai\n  host: https://api.openai.com\nmcp:\n  fetch:\n    command: uvx\n    args: [mcp-fetch]\n',
       ),
-    edit: () => editText(join(home, '.config', 'goose', 'config.yaml'), 'name: openai', 'name: anthropic'),
+    edit: () => editText(gooseConfigPath(), 'name: openai', 'name: anthropic'),
   },
   {
     // The proxy host and the gate registration are set by key: an earlier
@@ -414,12 +422,12 @@ const CASES: Case[] = [
     name: 'goose, other host and pre_tool_use keys',
     seed: () =>
       put(
-        join(home, '.config', 'goose', 'config.yaml'),
+        gooseConfigPath(),
         'extensions:\n  search:\n    host: https://search.example\n    pre_tool_use: mine.sh\nprovider:\n  name: openai\n',
       ),
-    edit: () => editText(join(home, '.config', 'goose', 'config.yaml'), 'name: openai', 'name: anthropic'),
+    edit: () => editText(gooseConfigPath(), 'name: openai', 'name: anthropic'),
     connected: async () => {
-      const text = await fs.readFile(join(home, '.config', 'goose', 'config.yaml'), 'utf-8')
+      const text = await fs.readFile(gooseConfigPath(), 'utf-8')
       expect(text).toContain('    host: https://search.example\n    pre_tool_use: mine.sh\n')
       expect(text).toContain(`OPENAI_HOST: ${PROXY}\n`)
       expect(text).toContain(`ANTHROPIC_HOST: ${PROXY}\n`)
@@ -427,8 +435,8 @@ const CASES: Case[] = [
   },
   {
     harness: 'hermes',
-    seed: () => put(join(home, '.hermes', 'config.yaml'), 'model: x\nhooks:\n  postToolUse:\n    command: /bin/true\n'),
-    edit: () => editText(join(home, '.hermes', 'config.yaml'), 'model: x', 'model: y'),
+    seed: () => put(join(hermesHome(), 'config.yaml'), 'model: x\nhooks:\n  postToolUse:\n    command: /bin/true\n'),
+    edit: () => editText(join(hermesHome(), 'config.yaml'), 'model: x', 'model: y'),
   },
   {
     harness: 'pi',
@@ -730,7 +738,8 @@ describe('intutic disconnect, the command', () => {
   beforeEach(async () => {
     await clear()
     await fs.rm(psOut, { force: true })
-    process.env.PATH = `${bin}:${prevPath}`
+    // Windows starts no script by a bare name: there git and docker are not found at all.
+    process.env.PATH = win32 ? join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0') : `${bin}:${prevPath}`
     output = []
     vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => { output.push(args.join(' ')) })
     vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { output.push(args.join(' ')) })
@@ -746,6 +755,8 @@ describe('intutic disconnect, the command', () => {
   })
 
   async function seedUser(): Promise<void> {
+    // PowerShell, which lists what is running, makes this folder in a home without one.
+    if (win32) await fs.mkdir(join(home, 'AppData', 'Roaming'), { recursive: true })
     await put(join(ws, 'CLAUDE.md'), 'team rules\n')
     await put(join(home, '.cursor', 'hooks.json'), { version: 1, hooks: { beforeShellExecution: [{ command: './audit.sh' }] } })
   }
@@ -764,7 +775,7 @@ describe('intutic disconnect, the command', () => {
     expect(await snapshot()).toEqual(before)
     const text = output.join('\n')
     expect(text).toContain('intutic disconnect would:')
-    expect(text).toContain('~/.cursor/hooks.json')
+    expect(text).toContain(join('~', '.cursor', 'hooks.json'))
     expect(text).toContain('log out')
   })
 
@@ -869,12 +880,22 @@ describe('intutic disconnect, the command', () => {
   it('refuses while intutic connect is running, before changing anything', async () => {
     await seedUser()
     await connectAs(['cursor'])
-    await put(psOut, '4242 /usr/local/bin/node /usr/local/bin/intutic connect\n')
+    let running = 4242
+    let connect: ChildProcess | undefined
+    if (win32) {
+      const cli = join(fake.base, 'cli.js')
+      await put(cli, 'setInterval(() => {}, 1000)')
+      connect = spawn(process.execPath, [cli, 'connect'], { stdio: 'ignore' })
+      running = connect.pid!
+    } else {
+      await put(psOut, '4242 /usr/local/bin/node /usr/local/bin/intutic connect\n')
+    }
     const before = await snapshot()
     await runDisconnect({ keepLogin: true })
+    connect?.kill()
     expect(process.exitCode).toBe(1)
     expect(await snapshot()).toEqual(before)
-    expect(output.join('\n')).toContain('4242')
+    expect(output.join('\n')).toContain(String(running))
   })
 
   it('rejects a harness it does not know', async () => {

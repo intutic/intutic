@@ -11,14 +11,36 @@
  *
  * # What gets governed, and what deliberately passes through unchanged
  *
- * Only `tools/call` is evaluated. AWS invokes the REQUEST interceptor for
- * EVERY MCP method (`initialize`, `tools/list`, `resources/list`, ...), but
- * this codebase's governance model is a per-TOOL-CALL allow/deny gate (the
- * same scope `POST /api/v1/hook-gate` and every harness adapter's gate
- * already have) — there is nothing to allow/deny about a client listing
- * available tools. Every non-`tools/call` method, and a malformed
- * `tools/call` missing `params.name`, passes through unchanged; the real
- * target (or the gateway's own JSON-RPC validation) handles it from there.
+ * A `tools/call` gets the full check: DLP, SOP `BLOCK:` rules, guardrails.
+ *
+ * What else the client sends a server gets the DLP scan alone, its
+ * credential and destructive-command patterns and the workspace's PII
+ * detectors (`message` on the gateway-check request): a request's parameters
+ * (a `resources/read` URI, a prompt's arguments, a tool call's `_meta`), the
+ * client's answer to a server's own request (sampling, elicitation, roots), a
+ * notification, and `initialize` (the client describing itself). A request
+ * that matches is refused, as a tool call is. An answer, a notification or
+ * `initialize` goes on with each match replaced, as the MCP proxy does; one
+ * that carries a destructive command, or cannot be redacted, is withheld: an
+ * answer replaced by an error so the server is not left waiting, a
+ * notification not sent, `initialize` refused. AWS does not document whether
+ * the gateway hands answers and notifications to this interceptor; when it
+ * does, they are checked.
+ *
+ * What routes a message is checked too (`routing`): its method, its id, a
+ * list request's `cursor`, a `progressToken`, the `requestId` a cancellation
+ * names. It is never redacted, since a redacted value routes nowhere: a match
+ * keeps the whole message back, and an answer whose own id matched gets no
+ * error, which would carry the id to the server. This interceptor sees
+ * requests only and keeps nothing between them, so unlike the MCP proxy it
+ * cannot tell a cursor or token the server handed out from one the client
+ * made up: it checks them all. A message is not sent for the check when all
+ * it carries is a method MCP defines, numbers too short for a card number and
+ * empty members. A `tools/call` missing `params.name` gets this check alone,
+ * then passes through for the target or the gateway's own JSON-RPC
+ * validation to answer. A body that is not one JSON-RPC message (a batch, a
+ * bare value, a `method` or `id` of the wrong type) is refused, and so is a
+ * message nested too deep to check, whatever `INTUTIC_FAIL_OPEN` says.
  *
  * # Fail-open vs fail-closed on a control-plane failure
  *
@@ -98,6 +120,10 @@ export interface GatewayCheckResponse {
   /** `GOVERNANCE_UNAVAILABLE` on a shadow workspace's degraded allow; `INVALID_REQUEST` on a 400; `INSUFFICIENT_SCOPE` for a key without the scope. */
   code?: string
   degraded?: boolean
+  /** For an answer, notification or `initialize` that matched: its content with each match replaced. */
+  redacted?: unknown
+  /** The message's own id is what matched, so no error goes back under it. */
+  idMatched?: boolean
 }
 
 /** The control plane's code for a call whose checks could not run. */
@@ -118,7 +144,7 @@ const INSUFFICIENT_SCOPE = 'INSUFFICIENT_SCOPE'
  */
 export async function checkToolCall(
   config: InterceptorConfig,
-  args: { toolName: string; toolInput: unknown; sessionId?: string },
+  args: { toolName: string; toolInput: unknown; sessionId?: string; message?: SentKind; routing?: Routing },
 ): Promise<GatewayCheckResponse> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), config.timeoutMs)
@@ -135,6 +161,8 @@ export async function checkToolCall(
         toolInput: args.toolInput,
         sessionId: args.sessionId,
         gatewayId: config.gatewayId,
+        message: args.message,
+        routing: args.routing !== undefined && Object.keys(args.routing).length > 0 ? args.routing : undefined,
       }),
       signal: controller.signal,
     })
@@ -183,10 +211,10 @@ function passThroughRequest(body: unknown): McpInterceptorOutput {
 }
 
 /** A denial short-circuit: the gateway returns this JSON-RPC error to the caller without ever calling the target. */
-function denyResponse(id: number | string, reason: string): McpInterceptorOutput {
+function denyResponse(id: number | string | null | undefined, reason: string): McpInterceptorOutput {
   const errorBody: JsonRpcErrorBody = {
     jsonrpc: '2.0',
-    id,
+    id: id ?? null,
     error: { code: -32000, message: `Blocked by Intutic governance: ${reason}` },
   }
   return {
@@ -195,8 +223,220 @@ function denyResponse(id: number | string, reason: string): McpInterceptorOutput
   }
 }
 
-function isToolsCall(body: { method: string }): body is McpToolsCallBody {
+function isToolsCall(body: McpRequestBody): body is McpRequestBody & McpToolsCallBody {
   return body.method === 'tools/call'
+}
+
+type McpRequestBody = McpRequestInterceptorEvent['mcp']['gatewayRequest']['body']
+
+/** What kind of client message the gateway check scans without the tool rules. */
+type SentKind = 'request' | 'answer' | 'notification' | 'initialize'
+
+/** What routes a message, sent for the check as `routing`. */
+type Routing = Partial<Record<'id' | 'cursor' | 'progressToken' | 'requestId', unknown>>
+
+/**
+ * The methods MCP (revision 2025-06-18) defines for a client to send. None of these names can
+ * match a pattern or detector, so a message that carries nothing else the
+ * check looks for is not sent for it; any other method is.
+ */
+const MCP_CLIENT_METHODS = new Set([
+  'initialize', 'ping', 'tools/list', 'tools/call', 'resources/list', 'resources/templates/list', 'resources/read',
+  'resources/subscribe', 'resources/unsubscribe', 'prompts/list', 'prompts/get', 'completion/complete', 'logging/setLevel',
+  'notifications/initialized', 'notifications/cancelled', 'notifications/progress', 'notifications/roots/list_changed',
+])
+
+/**
+ * The `params` member that routes a notification, held out of the scan: the
+ * token of the progress it reports, the id of the request it cancels.
+ */
+const ROUTING = new Map<string, keyof Routing>([['notifications/progress', 'progressToken'], ['notifications/cancelled', 'requestId']])
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/**
+ * One JSON-RPC message as MCP sends it: an object with `jsonrpc: "2.0"`, a
+ * `method` that is a string if present, and an `id` that is a string, a number
+ * or null if present. Anything else, a batch included, is refused unread.
+ */
+function isEnvelope(body: unknown): body is McpRequestBody {
+  if (!isRecord(body) || body.jsonrpc !== '2.0') return false
+  const { method, id } = body
+  return (method === undefined || typeof method === 'string')
+    && (id === undefined || id === null || typeof id === 'string' || typeof id === 'number')
+}
+
+/**
+ * Deeper than any MCP message nests, and well short of where a recursive walk
+ * on the way to the target overflows the stack: this file's own, and
+ * `JSON.stringify` on Node 22, the Lambda runtime's included, near 5,000 levels.
+ */
+const MAX_DEPTH = 1000
+
+/**
+ * Whether a message nests objects and arrays more than {@link MAX_DEPTH} levels
+ * inside it, walked without recursion: one iterator per open level, so what it
+ * holds grows with the depth, not the size.
+ */
+function nestedTooDeep(message: unknown): boolean {
+  const open: Array<Iterator<unknown>> = []
+  const enter = (v: unknown): boolean => {
+    if (typeof v === 'object' && v !== null) open.push((Array.isArray(v) ? v : Object.values(v))[Symbol.iterator]())
+    return open.length - 1 > MAX_DEPTH
+  }
+  if (enter(message)) return true
+  while (open.length > 0) {
+    const next = open[open.length - 1].next()
+    if (next.done === true) open.pop()
+    else if (enter(next.value)) return true
+  }
+  return false
+}
+
+/**
+ * Whether `value` holds what the check could match: a string anywhere, object
+ * keys included, or a number of 13 digits or more, as long as the shortest
+ * card number. Nothing else a pattern or detector finds is written without a
+ * letter or a separator; a shorter number's fraction is glued to it by `.`,
+ * which the detectors do not take for a boundary.
+ */
+function mayMatch(value: unknown): boolean {
+  if (typeof value === 'string') return true
+  if (typeof value === 'number') return Math.abs(value) >= 1e12
+  if (Array.isArray(value)) return value.some(mayMatch)
+  return isRecord(value) && Object.keys(value).length > 0
+}
+
+/** Whether a message's members may carry a match: any member but `params`, `result` or `error` does, by its name. */
+function carriesText(members: Record<string, unknown>): boolean {
+  return Object.entries(members).some(([key, value]) => !['params', 'result', 'error'].includes(key) || mayMatch(value))
+}
+
+/**
+ * What a client message carries for the DLP check — every member but
+ * `jsonrpc`, `id` and `method`, less the `params` members that route it or
+ * that the tool check covers — its routing values, which the check scans and
+ * never redacts (those {@link mayMatch} admits), and how to put a redacted
+ * copy back in its place, the members held out restored.
+ */
+function sentContent(body: McpRequestBody): {
+  kind: SentKind
+  label: string
+  content: Record<string, unknown>
+  routing: Routing
+  put: (redacted: unknown) => McpRequestBody
+} {
+  const { jsonrpc, id, method, ...members } = body
+  const kind: SentKind = method === undefined ? 'answer'
+    : id === undefined ? 'notification'
+      : method === 'initialize' ? 'initialize' : 'request'
+  const params = members.params
+  const held: Record<string, unknown> = {}
+  const routing: Routing = {}
+  const route = (key: keyof Routing, value: unknown): void => {
+    if (mayMatch(value)) routing[key] = value
+  }
+  route('id', id)
+  let progressToken: { value: unknown } | undefined
+  if (method !== undefined && isRecord(params)) {
+    const scanned: Record<string, unknown> = { ...params }
+    const hold = (key: string): boolean => {
+      if (!Object.hasOwn(scanned, key)) return false
+      held[key] = scanned[key]
+      delete scanned[key]
+      return true
+    }
+    const routingKey = ROUTING.get(method)
+    if (routingKey !== undefined && hold(routingKey)) route(routingKey, held[routingKey])
+    // A cursor goes back as the server wrote it; a redacted one would break paging.
+    if (method.endsWith('/list') && hold('cursor')) route('cursor', held.cursor)
+    // The tool check covers these when it runs, which it does only for a named tool.
+    if (method === 'tools/call' && typeof scanned.name === 'string') {
+      hold('name')
+      hold('arguments')
+    }
+    // One token per message is routing; another, in a progress notification's
+    // `_meta`, is checked and redacted as content.
+    if (isRecord(scanned._meta) && Object.hasOwn(scanned._meta, 'progressToken') && !Object.hasOwn(held, 'progressToken')) {
+      const { progressToken: token, ...meta } = scanned._meta
+      progressToken = { value: token }
+      route('progressToken', token)
+      if (Object.keys(meta).length > 0) scanned._meta = meta
+      else delete scanned._meta
+    }
+    if (Object.keys(scanned).length > 0) members.params = scanned
+    else delete members.params
+  }
+  return {
+    kind,
+    label: method ?? 'answer to a server request',
+    content: members,
+    routing,
+    put: (redacted) => {
+      const out: Record<string, unknown> = isRecord(redacted) ? { ...redacted } : {}
+      if (method !== undefined && isRecord(params)) {
+        const restored: Record<string, unknown> = { ...(isRecord(out.params) ? out.params : {}), ...held }
+        if (progressToken !== undefined) restored._meta = { ...(isRecord(restored._meta) ? restored._meta : {}), progressToken: progressToken.value }
+        out.params = restored
+      }
+      return { ...out, jsonrpc, ...(id === undefined ? {} : { id }), ...(method === undefined ? {} : { method }) } as McpRequestBody
+    },
+  }
+}
+
+/**
+ * The DLP check of what a client message carries besides a tool call's
+ * arguments. Undefined when it may go on unchanged; otherwise what to return
+ * instead: a request's refusal, a redacted copy, or, when there is none, the
+ * message withheld.
+ */
+async function checkSent(
+  config: InterceptorConfig,
+  body: McpRequestBody,
+  sessionId: string | undefined,
+): Promise<McpInterceptorOutput | undefined> {
+  const sent = sentContent(body)
+  const { method } = body
+  // A named tool call's routing values go with its tool check; this check is
+  // for what else it carries.
+  const named = method === 'tools/call' && isRecord(body.params) && typeof body.params.name === 'string'
+  const due = named
+    ? carriesText(sent.content)
+    : (method !== undefined && !MCP_CLIENT_METHODS.has(method)) || Object.keys(sent.routing).length > 0 || carriesText(sent.content)
+  if (!due) return undefined
+  let verdict: GatewayCheckResponse
+  // Whether the control plane scanned the message: not when the call failed,
+  // or was refused for the request itself (`code`, a 400 or a missing scope).
+  let scanned = true
+  try {
+    verdict = await checkToolCall(config, { toolName: sent.label, toolInput: sent.content, sessionId, message: sent.kind, routing: named ? undefined : sent.routing })
+  } catch (err) {
+    if (config.failOpen) return undefined
+    scanned = false
+    verdict = { allowed: false, reason: `Intutic governance check failed (${err instanceof Error ? err.message : String(err)}) — failing closed` }
+  }
+  if (verdict.allowed) return undefined
+  if (verdict.code !== undefined) scanned = false
+  const reason = verdict.reason ?? 'denied by policy'
+  if (sent.kind === 'request') return denyResponse(body.id, reason)
+  if (verdict.redacted !== undefined) return passThroughRequest(sent.put(verdict.redacted))
+  // The client is waiting on its initialize, as on any request.
+  if (sent.kind === 'initialize') return denyResponse(body.id, reason)
+  // An answer whose own id matched, or was never checked, gets no error,
+  // which would carry the id to the server; the server is left to time its
+  // request out. An id too short to match anything goes back with the error.
+  if (sent.kind === 'notification' || verdict.idMatched === true || (!scanned && Object.hasOwn(sent.routing, 'id'))) {
+    // Not sent: the gateway answers the client's POST itself, as a server accepts a notification.
+    return { interceptorOutputVersion: '1.0', mcp: { transformedGatewayResponse: { statusCode: 202, body: null } } }
+  }
+  // The server gets an error in place of the answer, so it is not left
+  // waiting, and is not told what matched: it is who the value is kept from.
+  const withheld: JsonRpcErrorBody = {
+    jsonrpc: '2.0',
+    id: body.id ?? null,
+    error: { code: -32603, message: '[Intutic Governance] The client\'s answer was withheld.' },
+  }
+  return passThroughRequest(withheld)
 }
 
 async function handleRequestInterceptor(
@@ -204,30 +444,44 @@ async function handleRequestInterceptor(
   config: InterceptorConfig,
 ): Promise<McpInterceptorOutput> {
   const { body, headers } = event.mcp.gatewayRequest
-
-  if (!isToolsCall(body) || typeof body.params?.name !== 'string') {
-    // Not a tool call (or malformed one) — nothing for this gate to decide.
-    return passThroughRequest(body)
-  }
-
-  const toolName = body.params.name
-  const toolInput = body.params.arguments
   // Only present when the gateway's `passRequestHeaders` interceptor config
   // is enabled (see types.ts's module doc) — absent otherwise, and that is
   // fine: sessionId is a correlation aid for control-plane logging, never
   // part of the allow/deny decision itself.
   const sessionId = headers?.['Mcp-Session-Id']
 
+  // A batch or a malformed message: what it carries cannot be told apart, so
+  // none of it goes on unchecked.
+  if (!isEnvelope(body)) return denyResponse(null, 'the request body is not a single JSON-RPC message')
+  // Unreadable, not the control plane down, so `INTUTIC_FAIL_OPEN` does not apply.
+  if (nestedTooDeep(body)) return denyResponse(body.id, `the message nests more than ${MAX_DEPTH} levels deep and cannot be checked`)
+
+  const sentVerdict = await checkSent(config, body, sessionId)
+  if (sentVerdict?.mcp.transformedGatewayResponse) return sentVerdict
+  // What goes on: the message, or the copy the credential check redacted. A
+  // tool call's own check still applies to that copy.
+  const forwarded = (sentVerdict?.mcp.transformedGatewayRequest?.body ?? body) as McpRequestBody
+
+  if (!isToolsCall(forwarded) || typeof forwarded.params?.name !== 'string') {
+    // Not a tool call (or malformed one) — nothing more for this gate to decide.
+    return passThroughRequest(forwarded)
+  }
+
+  const toolName = forwarded.params.name
+  const toolInput = forwarded.params.arguments
+  // Its id and progress token, which the tool check scans with its name.
+  const { routing } = sentContent(forwarded)
+
   try {
-    const verdict = await checkToolCall(config, { toolName, toolInput, sessionId })
-    if (verdict.allowed) return passThroughRequest(body)
-    return denyResponse(body.id, verdict.reason ?? 'denied by policy')
+    const verdict = await checkToolCall(config, { toolName, toolInput, sessionId, routing })
+    if (verdict.allowed) return passThroughRequest(forwarded)
+    return denyResponse(forwarded.id, verdict.reason ?? 'denied by policy')
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     if (config.failOpen) {
-      return passThroughRequest(body)
+      return passThroughRequest(forwarded)
     }
-    return denyResponse(body.id, `Intutic governance check failed (${message}) — failing closed`)
+    return denyResponse(forwarded.id, `Intutic governance check failed (${message}) — failing closed`)
   }
 }
 
@@ -271,10 +525,13 @@ export type RequestInterceptorLogic = (
  *    (`transformedGatewayResponse`), that answer is returned as-is and
  *    Intutic is never called.
  * 2. Otherwise Intutic checks the body `ownLogic` forwards, which may be a
- *    rewrite of the original, because that is what reaches the target. Only
- *    `tools/call` is checked, the same as {@link handler}.
+ *    rewrite of the original, because that is what reaches the target. The
+ *    check is the one {@link handler} runs.
  * 3. Allowed: `ownLogic`'s output is returned unchanged. Denied: the Intutic
- *    denial is returned instead.
+ *    denial is returned instead. Redacted (an answer, a notification or
+ *    `initialize` that carried a credential or personal data): Intutic's
+ *    copy of the forwarded body, with each match replaced, or the message
+ *    withheld, is returned instead.
  * 4. A control-plane failure follows `INTUTIC_FAIL_OPEN` (closed by default),
  *    exactly as {@link handler} does. If `ownLogic` THROWS, the call is denied
  *    regardless of that flag: the flag is about Intutic's availability, and
@@ -312,7 +569,9 @@ export function composeRequestInterceptor(
       { ...requestEvent, mcp: { ...requestEvent.mcp, gatewayRequest: { ...requestEvent.mcp.gatewayRequest, body: forwarded } } },
       config,
     )
-    return verdict.mcp.transformedGatewayResponse ? verdict : own
+    // Intutic's denial, or its redacted copy of what `ownLogic` forwards, wins.
+    const rewritten = verdict.mcp.transformedGatewayRequest?.body !== forwarded
+    return verdict.mcp.transformedGatewayResponse || rewritten ? verdict : own
   }
 }
 

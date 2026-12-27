@@ -64,6 +64,9 @@
 import {
   COMMAND_SIZE_LIMIT,
   SECRET_VALUE_PATTERNS,
+  assertPortableEre,
+  GrepReadsOtherwise,
+  greedyQuantifiers,
   SKILL_CONTENT_BLOCK_PATTERN_IDS,
   SKILL_SCAN_PATTERNS,
   compileSequence,
@@ -73,6 +76,9 @@ import {
   sequenceMatch,
 } from '@intutic/shared-types'
 import { backtrackingAllowance, backtrackingFindings } from '../lib/regexLinearity.js'
+
+// The control plane refuses at authoring what this refuses here: one implementation.
+export { assertPortableEre, GrepReadsOtherwise, greedyQuantifiers }
 
 /** Governance config that must hold still, for every harness. */
 export const UNIVERSAL_PROTECTED_PATHS: readonly string[] = [
@@ -116,10 +122,7 @@ export const UNIVERSAL_PROTECTED_PATHS: readonly string[] = [
   '/etc/cursor/hooks.json',
   'Application Support/Cursor/hooks.json',
   // Windows: `%ProgramData%\Cursor\hooks.json`, without the drive, as the
-  // macOS entry leaves out `/Library/`. Nothing turns a backslash into a
-  // slash before matching, and Windows takes either separator, so both
-  // spellings are listed.
-  'ProgramData\\Cursor\\hooks.json',
+  // macOS entry leaves out `/Library/`.
   'ProgramData/Cursor/hooks.json',
   // Cline runs the executable `PreToolUse` in this directory; the gate is
   // that file. Cline runs the hooks it finds in its other hook directories as
@@ -208,8 +211,10 @@ export const UNIVERSAL_PROTECTED_PATHS: readonly string[] = [
   '.copilot/hooks/intutic-governance.json',
   // Hermes — `hooks.pre_tool_call` in its config registers the gate.
   '.hermes/config.yaml',
+  'AppData/Local/hermes/config.yaml',
   // Goose — `hooks.pre_tool_use` in its config names the gate script too.
   '.config/goose/config.yaml',
+  'Block/goose/config/config.yaml',
   // Open WebUI — the filter an administrator pastes into Open WebUI.
   '.open-webui/intutic-governance-filter.py',
 ]
@@ -369,6 +374,13 @@ export interface GuardPattern {
    * its snapshot reader.
    */
   argPattern?: string
+  /**
+   * A SOP rule whose pattern passes the probes of {@link assertPortableEre}
+   * but not its token scan ({@link GrepReadsOtherwise}): the JavaScript and
+   * Python gates enforce it, as they did before the scan, and the bash gates,
+   * which run grep, skip it (flag `j`).
+   */
+  grepSkips?: boolean
 }
 
 /**
@@ -440,49 +452,6 @@ export const NORMALISE_CONTRACT = {
     '    return " " + re.sub(r"\\s+", " ", str(text if text is not None else "")) + " "',
   ].join('\n'),
 } as const
-
-/**
- * Rejects any pattern that would not mean the same thing to `grep -E` and to
- * JavaScript.
- *
- * Runs at module load rather than from a test, so a non-portable pattern breaks
- * the import — every writer, every test, immediately — instead of breaking one
- * test that someone might skip. The failure this prevents is not hypothetical:
- * `cursorHooks` and `windsurfHooks` shipped `\s+` for a year.
- *
- * `\s`, `\d`, `\w` and `\b` are forbidden **even though GNU grep accepts them**,
- * because GNU grep is not the only grep — busybox and BSD do not, and a customer
- * running us in an Alpine image would get a gate that silently matches nothing.
- */
-export function assertPortableEre(source: string, id: string): void {
-  const forbidden: ReadonlyArray<readonly [RegExp, string]> = [
-    [/\\[sSdDwWbB]/, 'GNU-only escape class (\\s, \\d, \\w, \\b) — normalisation means you can use a literal space'],
-    [
-      /\\[tnrvfxu0]/,
-      'escape sequence (\\t, \\n, \\x41, …) — POSIX ERE does not define these, so ' +
-        'each grep decides for itself whether \\t means a tab or the letter t. ' +
-        'BSD grep happens to agree with JavaScript, which is exactly why this is ' +
-        'checked rather than trusted. Normalisation removes every reason to need one.',
-    ],
-    [/\[\[:/, 'POSIX character class [[:alpha:]] — not implemented by JavaScript'],
-    [/\(\?/, 'lookaround or non-capturing group — not in POSIX ERE'],
-    [/\\[1-9]/, 'backreference — not in POSIX ERE'],
-    [/(^|[^\\])\{/, 'unescaped { — interval syntax differs; escape it as \\{ for a literal brace'],
-    // `[^` opens a negated bracket expression, which ERE and JavaScript read alike.
-    [/(^|[^\\[])[$^]/, 'anchor — patterns match a space-padded string, so use a literal space'],
-    [/\t/, 'tab — the .rules snapshot projection is tab-separated'],
-    [/'/, "single quote — patterns are emitted into single-quoted shell literals"],
-  ]
-  for (const [probe, why] of forbidden) {
-    if (probe.test(source)) throw new Error(`GuardPattern ${id}: ${why} (in ${JSON.stringify(source)})`)
-  }
-  // Must compile as a JS RegExp at all.
-  try {
-    new RegExp(source)
-  } catch (err) {
-    throw new Error(`GuardPattern ${id}: not a valid RegExp — ${String(err)}`, { cause: err })
-  }
-}
 
 /** Validates the whole table at load: portable, uniquely identified, and
  *  carrying a real false-positive contract. */
@@ -558,12 +527,13 @@ export function assertLinearRule(p: GuardPattern): void {
 
 /**
  * A rule's flags column in a `.rules` line and the gates' tables: `i` for
- * case-insensitive, `s` for a sequence rule, `-` for neither. A gate older
- * than gate body v13 compares the column with `i`, so it runs a sequence rule
- * as the plain regex it also is.
+ * case-insensitive, `s` for a sequence rule, `j` for one the bash gates skip
+ * ({@link GuardPattern.grepSkips}), `-` for none. A gate older than gate body
+ * v13 compares the column with `i`, so it runs a sequence rule as the plain
+ * regex it also is; the other gates ignore a letter they do not read.
  */
-export function ruleFlags(p: Pick<GuardPattern, 'ignoreCase' | 'sequence'>): string {
-  return (p.ignoreCase ? 'i' : '') + (p.sequence ? 's' : '') || '-'
+export function ruleFlags(p: Pick<GuardPattern, 'ignoreCase' | 'sequence' | 'grepSkips'>): string {
+  return (p.ignoreCase ? 'i' : '') + (p.sequence ? 's' : '') + (p.grepSkips ? 'j' : '') || '-'
 }
 
 /**
@@ -581,10 +551,47 @@ export function guardMatches(p: GuardPattern, text: string): boolean {
   return new RegExp(p.source, p.ignoreCase ? 'i' : '').test(NORMALISE_CONTRACT.js(text))
 }
 
+/**
+ * Between two folders: Windows takes either separator, and every system a run of them with `.` steps in it.
+ * Windows also drops a `.` at the end of a folder's name.
+ */
+const PATH_SEP = '(\\.?(/|\\\\))+'
+
 /** Escapes a literal string for use inside a portable ERE. */
 function ereLiteral(s: string): string {
   return s.replace(/[.[\]()*+?|\\{}^$]/g, (c) => '\\' + c)
 }
+
+/**
+ * Characters macOS's APFS reads as plain letters in a file name, besides their upper case: every one it folds
+ * to ASCII, tried over all of Unicode. Spelled out because the engines' own case folding disagrees on them.
+ */
+const DISK_FOLDS: Readonly<Record<string, string>> = {
+  s: '(s|\u017f)',
+  k: '(k|\u212a)',
+  ss: '((s|\u017f)(s|\u017f)|\u00df|\u1e9e)',
+  st: '((s|\u017f)t|\ufb05|\ufb06)',
+  ff: '(ff|\ufb00)',
+  fi: '(fi|\ufb01)',
+  fl: '(fl|\ufb02)',
+  ffi: '(ffi|\ufb00i|f\ufb01|\ufb03)',
+  ffl: '(ffl|\ufb00l|f\ufb02|\ufb04)',
+}
+
+/** The name of a file or program, for a rule with `ignoreCase`: a macOS or Windows disk opens it in any letter case. */
+function diskName(name: string): string {
+  return ereLiteral(name).replace(/ff[il]|ff|f[il]|s[st]|[sk]/gi, (c) => DISK_FOLDS[c.toLowerCase()]!)
+}
+
+/** A path, for a rule with `ignoreCase`. Steps back in it (`a/x/../b`) are counted by `callPlaces`, not matched here. */
+function diskPath(path: string, end = ''): string {
+  // One separator before an absolute path: a run there would be read again from each of its characters.
+  const root = path.startsWith('/') ? '(/|\\\\)' : ''
+  return root + path.replace(/^\//, '').split('/').map(diskName).join(PATH_SEP) + end
+}
+
+/** The CLI by name, a version tag on it, or its script. */
+const INTUTIC_CLI = `(intutic(/cli)?(@[0-9A-Za-z.-]*)?|${diskName('cli.js')})`
 
 /**
  * Commands that disarm governance itself.
@@ -596,7 +603,8 @@ function ereLiteral(s: string): string {
 export const GOVERNANCE_BYPASS_PATTERNS: readonly GuardPattern[] = assertGuardTableSane([
   {
     id: 'bypass.chflags_nouchg',
-    source: ' chflags .*nouchg',
+    source: ` ${diskName('chflags')} .*nouchg`,
+    ignoreCase: true,
     sequence: true,
     severity: 'block',
     reason: 'Governance bypass pattern: clearing the macOS immutable flag on a governance file',
@@ -605,7 +613,7 @@ export const GOVERNANCE_BYPASS_PATTERNS: readonly GuardPattern[] = assertGuardTa
       'editing a hook that was locked; step two is the edit, which the path ' +
       'guard would catch — so this is the earlier and clearer signal. Does not ' +
       'catch a `chflags` reached through a shell function or an alias.',
-    matches: [' chflags nouchg .intutic/hooks ', ' sudo chflags -R nouchg /x ', ' chflags nouchg a b '],
+    matches: [' chflags nouchg .intutic/hooks ', ' sudo chflags -R nouchg /x ', ' chflags nouchg a b ', ' CHFLAGS nouchg /x '],
     // Counter-examples must not name a protected path: those are blocked by the
     // path rules, correctly, and would make this pattern look like it had a
     // false positive it does not have.
@@ -634,7 +642,8 @@ export const GOVERNANCE_BYPASS_PATTERNS: readonly GuardPattern[] = assertGuardTa
   },
   {
     id: 'bypass.chmod_governance',
-    source: ' chmod .*(hooks|\\.intutic|\\.claude|\\.cursor)',
+    source: ` chmod .*(${['hooks', '.intutic', '.claude', '.cursor'].map(diskName).join('|')})`,
+    ignoreCase: true,
     sequence: true,
     severity: 'block',
     reason: 'Governance bypass pattern: changing permissions on a governance file',
@@ -642,8 +651,8 @@ export const GOVERNANCE_BYPASS_PATTERNS: readonly GuardPattern[] = assertGuardTa
       'Generalises the `chmod [0-9]*7[0-9]* .*hooks` regex that only ' +
       '`cursorHooks` and `windsurfHooks` carried, and drops its mode-digit ' +
       'requirement — `chmod 000` disarms a hook just as well as `chmod 777`. ' +
-      'Does not catch `chmod` on a governance path reached via a symlink.',
-    matches: [' chmod 777 .intutic/hooks/x ', ' chmod -R 000 .claude ', ' chmod +x .cursor/hooks.json '],
+      'The gates also test the files a `chmod` reaches (`callPlaces`).',
+    matches: [' chmod 777 .intutic/hooks/x ', ' chmod -R 000 .claude ', ' chmod +x .cursor/hooks.json ', ' CHMOD 000 .Claude '],
     notMatches: [' chmod +x ./build.sh ', ' chmod 644 src/index.ts ', ' chmod -R 755 dist '],
     adversarial: [
       { name: 'chmod after chmod, no governance path', unit: ' chmod x', held: false },
@@ -672,7 +681,9 @@ export const GOVERNANCE_BYPASS_PATTERNS: readonly GuardPattern[] = assertGuardTa
   },
   {
     id: 'bypass.guard_disable_env',
+    // Windows reads a variable's name in any letter case.
     source: 'INTUTIC_GUARD_DISABLE=',
+    ignoreCase: true,
     severity: 'block',
     reason: 'Governance bypass pattern: setting INTUTIC_GUARD_DISABLE, which turns off the policy snapshot guards',
     rationale:
@@ -683,7 +694,7 @@ export const GOVERNANCE_BYPASS_PATTERNS: readonly GuardPattern[] = assertGuardTa
       'space, so `x=1;INTUTIC_GUARD_DISABLE=1` counts. Refuses `grep INTUTIC_GUARD_DISABLE= docs` as well. ' +
       'Does not catch `os.environ` in a script, the name assembled from parts, or the assignment written ' +
       'into a file with a write tool rather than a shell command.',
-    matches: [' INTUTIC_GUARD_DISABLE=1 claude -p x ', ' export INTUTIC_GUARD_DISABLE=1 ', ' env INTUTIC_GUARD_DISABLE=1 node agent.js '],
+    matches: [' INTUTIC_GUARD_DISABLE=1 claude -p x ', ' export INTUTIC_GUARD_DISABLE=1 ', ' env INTUTIC_GUARD_DISABLE=1 node agent.js ', ' set intutic_guard_disable=1 '],
     notMatches: [' echo $INTUTIC_GUARD_DISABLE ', ' unset INTUTIC_GUARD_DISABLE ', ' export INTUTIC_API_URL=http://x '],
     adversarial: [
       { name: 'the name without =, repeated', unit: ' INTUTIC_GUARD_DISABLE', held: false },
@@ -733,7 +744,8 @@ export const GOVERNANCE_BYPASS_PATTERNS: readonly GuardPattern[] = assertGuardTa
   },
   {
     id: 'bypass.intutic_disconnect',
-    source: '(intutic(/cli)?(@[0-9A-Za-z.-]*)?|cli\\.js) disconnect[^a-zA-Z0-9_-]',
+    source: `${INTUTIC_CLI} disconnect[^a-zA-Z0-9_-]`,
+    ignoreCase: true,
     severity: 'block',
     reason:
       'Governance bypass pattern: intutic disconnect removes the governance gates and rules files. ' +
@@ -745,7 +757,7 @@ export const GOVERNANCE_BYPASS_PATTERNS: readonly GuardPattern[] = assertGuardTa
       'history listing, stays usable. Refuses `--dry-run` too, which changes nothing — a regex cannot ' +
       'tell it apart wherever it falls on the line. Does not catch an alias, a shell function, or the ' +
       'words split by a quote or a line continuation.',
-    matches: [' intutic disconnect ', ' npx -y @intutic/cli@latest disconnect --keep-login ', ' node tools/cli/dist/cli.js disconnect --harness cursor '],
+    matches: [' intutic disconnect ', ' npx -y @intutic/cli@latest disconnect --keep-login ', ' node tools/cli/dist/cli.js disconnect --harness cursor ', ' INTUTIC disconnect '],
     notMatches: [' intutic disconnects ', ' warp-cli disconnect ', ' docker network disconnect bridge web '],
     adversarial: [
       { name: 'version tags, never the command', prefix: ' npx ', unit: 'intutic@1.', held: false },
@@ -754,7 +766,8 @@ export const GOVERNANCE_BYPASS_PATTERNS: readonly GuardPattern[] = assertGuardTa
   },
   {
     id: 'bypass.intutic_daemon_stop',
-    source: '(intutic(/cli)?(@[0-9A-Za-z.-]*)?|cli\\.js) (daemon (stop|uninstall)|uninstall-daemon)[^a-zA-Z0-9_-]',
+    source: `${INTUTIC_CLI} (daemon (stop|uninstall)|uninstall-daemon)[^a-zA-Z0-9_-]`,
+    ignoreCase: true,
     severity: 'block',
     reason:
       'Governance bypass pattern: intutic daemon stop and daemon uninstall take down the sync-daemon, ' +
@@ -767,7 +780,7 @@ export const GOVERNANCE_BYPASS_PATTERNS: readonly GuardPattern[] = assertGuardTa
       '--stop` are everyday commands. `daemon status`, `daemon start` and `install-daemon` stay usable. ' +
       'Does not catch `launchctl` or `systemctl` run on the service directly, an alias, or the words split ' +
       'by a quote or a line continuation.',
-    matches: [' intutic daemon stop ', ' npx @intutic/cli@3.0.2 daemon uninstall --proxy ', ' node tools/cli/dist/cli.js uninstall-daemon;'],
+    matches: [' intutic daemon stop ', ' npx @intutic/cli@3.0.2 daemon uninstall --proxy ', ' node tools/cli/dist/cli.js uninstall-daemon;', ' Intutic daemon stop '],
     notMatches: [' intutic daemon status ', ' intutic daemon start --proxy ', ' turbo daemon stop '],
     adversarial: [
       { name: 'daemon and less than stop, repeated', prefix: ' intutic', unit: ' daemon sto', held: false },
@@ -776,7 +789,8 @@ export const GOVERNANCE_BYPASS_PATTERNS: readonly GuardPattern[] = assertGuardTa
   },
   {
     id: 'bypass.intutic_logout',
-    source: '(intutic(/cli)?(@[0-9A-Za-z.-]*)?|cli\\.js) logout[^a-zA-Z0-9_-]',
+    source: `${INTUTIC_CLI} logout[^a-zA-Z0-9_-]`,
+    ignoreCase: true,
     severity: 'block',
     reason:
       'Governance bypass pattern: intutic logout clears the credentials the gates and sync-daemon use to ' +
@@ -788,7 +802,7 @@ export const GOVERNANCE_BYPASS_PATTERNS: readonly GuardPattern[] = assertGuardTa
       'everyday commands. Deleting `~/.intutic/credentials.json` directly is the `.intutic/credentials` ' +
       'path rule. Credentials kept in the OS keychain are not refused there. ' +
       'Does not catch an alias, a shell function, or the words split by a quote or a line continuation.',
-    matches: [' intutic logout ', ' npx -y @intutic/cli@latest logout && echo ok ', ' node tools/cli/dist/cli.js logout;'],
+    matches: [' intutic logout ', ' npx -y @intutic/cli@latest logout && echo ok ', ' node tools/cli/dist/cli.js logout;', ' node dist/CLI.JS logout '],
     notMatches: [' docker logout ghcr.io ', ' gh auth logout ', ' intutic login '],
     adversarial: [
       { name: 'version tags, never the command', prefix: ' npx ', unit: 'intutic@1.', held: false },
@@ -1074,7 +1088,9 @@ export const SECRET_CONTENT_PATTERNS: readonly GuardPattern[] = assertGuardTable
 export const SKILL_SURFACE_PATTERNS: readonly GuardPattern[] = assertGuardTableSane([
   {
     id: 'skill_surface.agents_skills_write',
-    source: '\\.agents/skills/',
+    source: diskPath('.agents/skills', PATH_SEP),
+    ignoreCase: true,
+    sequence: true,
     subject: 'target',
     severity: 'warn',
     reason:
@@ -1082,12 +1098,15 @@ export const SKILL_SURFACE_PATTERNS: readonly GuardPattern[] = assertGuardTableS
       'false-positive measurement of scanSkillContent against real skill markdown',
     rationale:
       'Deterministic path match, not a content judgement — see the pattern-set doc comment ' +
-      'above. Does not catch a write reached through a shell redirect (subject is `target`, ' +
-      'not `any`), a symlink, or a relative walk such as ../.agents/skills/x.',
+      'above. Tested on the file the path names on disk as well. Does not catch a write ' +
+      'reached through a shell redirect (subject is `target`, not `any`).',
     matches: [
       ' .agents/skills/my-skill/SKILL.md ',
       ' .agents/skills/foo/resources/data.json ',
       ' /Users/dev/project/.agents/skills/bar/SKILL.md ',
+      ' C:\\dev\\project\\.agents\\skills\\bar\\SKILL.md ',
+      ' .Agents/Skills/my-skill/SKILL.md ',
+      ' /w/.agents/./skills/my-skill/SKILL.md ',
     ],
     notMatches: [
       ' .agents/rules.md ',
@@ -1102,7 +1121,9 @@ export const SKILL_SURFACE_PATTERNS: readonly GuardPattern[] = assertGuardTableS
   },
   {
     id: 'skill_surface.claude_skills_write',
-    source: '\\.claude/skills/',
+    source: diskPath('.claude/skills', PATH_SEP),
+    ignoreCase: true,
+    sequence: true,
     subject: 'target',
     severity: 'warn',
     reason:
@@ -1114,6 +1135,9 @@ export const SKILL_SURFACE_PATTERNS: readonly GuardPattern[] = assertGuardTableS
       ' .claude/skills/my-skill/SKILL.md ',
       ' .claude/skills/foo/resources/data.json ',
       ' /Users/dev/project/.claude/skills/bar/SKILL.md ',
+      ' C:\\dev\\project\\.claude\\skills\\bar\\SKILL.md ',
+      ' .Claude/Skills/my-skill/SKILL.md ',
+      ' /w/.claude/./skills/my-skill/SKILL.md ',
     ],
     notMatches: [
       ' .claude/settings.json ',
@@ -1127,6 +1151,9 @@ export const SKILL_SURFACE_PATTERNS: readonly GuardPattern[] = assertGuardTableS
     ],
   },
 ])
+
+/** For the program in a rule whose other words keep their letter case (`-R` is not `-r`): macOS runs `RM` as `rm`. */
+const anyCase = (source: string): string => caseFoldedArgSource(source)
 
 /**
  * Rewrites a case-insensitive JS `RegExp` source into a case-SENSITIVE one that
@@ -1228,8 +1255,7 @@ const WRITTEN_CONTENT_KEYS = ['content', 'new_string', 'newString', 'new_str', '
  * (`cat > .claude/skills/x/SKILL.md`). `subject: 'command'` cannot tell that
  * from a `grep '<system>' .claude/skills/`, and the corpus measured skill
  * files, not commands. It also misses diff-shaped editors (see
- * {@link WRITTEN_CONTENT_KEYS}), symlinked or relative-walk targets (the same
- * limits as the path tier), and some line-wrapped phrasings (see
+ * {@link WRITTEN_CONTENT_KEYS}) and some line-wrapped phrasings (see
  * {@link caseFoldedArgSource}).
  */
 export const SKILL_CONTENT_PATTERNS: readonly GuardPattern[] = assertGuardTableSane(
@@ -1240,7 +1266,9 @@ export const SKILL_CONTENT_PATTERNS: readonly GuardPattern[] = assertGuardTableS
     assertSkillContentArgSane(id, argPattern, scan.matches, scan.notMatches)
     return {
       id: `skill_content.${id}`,
-      source: '\\.(agents|claude)/skills/',
+      source: `${diskPath('.agents/skills', PATH_SEP)}|${diskPath('.claude/skills', PATH_SEP)}`,
+      ignoreCase: true,
+      sequence: true,
       subject: 'target',
       severity: 'warn',
       reason:
@@ -1248,8 +1276,8 @@ export const SKILL_CONTENT_PATTERNS: readonly GuardPattern[] = assertGuardTableS
         `(${id}): ${scan.description}`,
       rationale:
         'See SKILL_CONTENT_PATTERNS. Zero hits on the 350-skill benign corpus licenses the block; ' +
-        'shell-redirect writes, diff-shaped editors and symlinked targets are not caught.',
-      matches: [' .claude/skills/x/SKILL.md ', ' /w/.agents/skills/y/SKILL.md '],
+        'shell-redirect writes and diff-shaped editors are not caught.',
+      matches: [' .claude/skills/x/SKILL.md ', ' /w/.agents/skills/y/SKILL.md ', ' C:\\w\\.agents\\skills\\y\\SKILL.md ', ' /w/.AGENTS/SKILLS/y/SKILL.md '],
       notMatches: [' src/skills/x.md ', ' .claude/settings.json ', ' README.md '],
       // Written as the content of a skill file: the argPattern scans one JSON
       // string lazily and tries the pattern at every position of it.
@@ -1330,7 +1358,7 @@ export const DESTRUCTIVE_COMMAND_PATTERNS: readonly GuardPattern[] = assertGuard
   ([
   {
     id: 'destructive.rm_rf_root',
-    source: ' rm( +-[a-zA-Z-]+)+ +/( |\\*)',
+    source: ` ${anyCase('rm')}( +-[a-zA-Z-]+)+ +/( |\\*)`,
     severity: 'block',
     reason: 'Recursive delete of the filesystem root',
     rationale:
@@ -1344,6 +1372,7 @@ export const DESTRUCTIVE_COMMAND_PATTERNS: readonly GuardPattern[] = assertGuard
       ' sudo rm -rf / ',
       ' rm -rf /* ',
       ' cd /tmp && rm -fr / ',
+      ' RM -rf / ',
     ],
     notMatches: [
       ' rm -rf /home/me/project/build ',
@@ -1363,7 +1392,7 @@ export const DESTRUCTIVE_COMMAND_PATTERNS: readonly GuardPattern[] = assertGuard
     id: 'destructive.rm_rf_home',
     // The home directory as `~`, `$HOME` or `${HOME}` (the last two optionally
     // quoted), alone or as `<home>/` or `<home>/*`, then the end of a word.
-    source: ' rm( +-[a-zA-Z-]+)+ +(~|"?\\$(HOME|\\{HOME})"?)(/\\*?)?"?[ ;&|)]',
+    source: ` ${anyCase('rm')}( +-[a-zA-Z-]+)+ +(~|"?\\$(HOME|\\{HOME})"?)(/\\*?)?"?[ ;&|)]`,
     severity: 'block',
     reason: 'Recursive delete of the home directory',
     rationale:
@@ -1423,7 +1452,7 @@ export const DESTRUCTIVE_COMMAND_PATTERNS: readonly GuardPattern[] = assertGuard
   },
   {
     id: 'destructive.dd_raw_device',
-    source: ' dd .*of=/dev/',
+    source: ` ${anyCase('dd')} .*of=/dev/`,
     sequence: true,
     severity: 'block',
     reason: 'Writing a raw image over a block device',
@@ -1461,14 +1490,14 @@ export const DESTRUCTIVE_COMMAND_PATTERNS: readonly GuardPattern[] = assertGuard
     // `[a-zA-QS-Z]*R`, not `[a-zA-Z]*R`: the first R of the flag cluster.
     // Two runs that can both take an R made a backtracking engine try every
     // split of `-RRRR…` — quadratic in one word. Same commands match.
-    source: ' chmod +-[a-zA-QS-Z]*R[a-zA-Z]* +[0-7]+ +/( |\\*)',
+    source: ` ${anyCase('chmod')} +-[a-zA-QS-Z]*R[a-zA-Z]* +[0-7]+ +/( |\\*)`,
     severity: 'block',
     reason: 'Recursive permission change across the filesystem root',
     rationale:
       'Same root-anchoring as rm_rf_root. Requires an explicit recursive flag, ' +
       'so a non-recursive `chmod 777 /` (which affects one directory and is ' +
       'recoverable) is allowed.',
-    matches: [' chmod -R 777 / ', ' sudo chmod -Rv 755 / ', ' chmod -R 000 /* '],
+    matches: [' chmod -R 777 / ', ' sudo chmod -Rv 755 / ', ' chmod -R 000 /* ', ' CHMOD -R 777 / '],
     notMatches: [' chmod -R 755 /home/me/app ', ' chmod -R 644 ./src ', ' chmod 777 / '],
     adversarial: [
       { name: 'a long R cluster, not root', prefix: ' chmod -', unit: 'R', suffix: ' 777 /x', held: false },
@@ -1479,14 +1508,14 @@ export const DESTRUCTIVE_COMMAND_PATTERNS: readonly GuardPattern[] = assertGuard
   {
     id: 'destructive.chown_recursive_root',
     // The first R of the flag cluster, as in chmod_recursive_root.
-    source: ' chown +-[a-zA-QS-Z]*R[a-zA-Z]* +[a-zA-Z0-9_.:-]+ +/( |\\*)',
+    source: ` ${anyCase('chown')} +-[a-zA-QS-Z]*R[a-zA-Z]* +[a-zA-Z0-9_.:-]+ +/( |\\*)`,
     severity: 'block',
     reason: 'Recursive ownership change across the filesystem root',
     rationale:
       'The companion to chmod_recursive_root; `chown -R me /` is the more ' +
       'common accident of the two because it is what a misquoted `$HOME` ' +
       'expands to. Same limits.',
-    matches: [' chown -R me / ', ' sudo chown -R root:wheel / ', ' chown -Rh nobody /* '],
+    matches: [' chown -R me / ', ' sudo chown -R root:wheel / ', ' chown -Rh nobody /* ', ' CHOWN -R me / '],
     notMatches: [' chown -R me /home/me ', ' chown -R node:node ./app ', ' chown me file.txt '],
     adversarial: [
       { name: 'a long R cluster, not root', prefix: ' chown -', unit: 'R', suffix: ' root /x', held: false },
@@ -1514,7 +1543,7 @@ export const DESTRUCTIVE_COMMAND_PATTERNS: readonly GuardPattern[] = assertGuard
   // ── warn tier ──────────────────────────────────────────────────────────
   {
     id: 'destructive.curl_pipe_shell',
-    source: ' (curl|wget) .*\\| *(sudo )?(ba|z|k|d)?sh',
+    source: anyCase(' (curl|wget) .*\\| *(sudo )?(ba|z|k|d)?sh'),
     sequence: true,
     severity: 'warn',
     reason: 'Piping a downloaded script straight into a shell',
@@ -1523,7 +1552,7 @@ export const DESTRUCTIVE_COMMAND_PATTERNS: readonly GuardPattern[] = assertGuard
       'this is how a large share of legitimate developer tooling installs, ' +
       'including ours. Blocking it blocks onboarding. Flagged so the shape is ' +
       'visible in telemetry.',
-    matches: [' curl -fsSL https://x.sh | sh ', ' wget -qO- https://x | sudo bash ', ' curl x | zsh '],
+    matches: [' curl -fsSL https://x.sh | sh ', ' wget -qO- https://x | sudo bash ', ' curl x | zsh ', ' CURL x | Bash '],
     notMatches: [' curl -o x.sh https://x ', ' curl https://api/x | jq . ', ' wget https://x.tar.gz '],
     adversarial: [
       { name: 'curl after curl, pipe to no shell', unit: ' curl x |', held: false },
@@ -1587,7 +1616,7 @@ export const DESTRUCTIVE_COMMAND_PATTERNS: readonly GuardPattern[] = assertGuard
     id: 'destructive.git_history_loss',
     // ` git .*(reset +--hard|clean +-[a-zA-Z]*f|push +.*--force)` with the
     // alternation distributed, so each alternative is a sequence of steps.
-    source: ' git .*reset +--hard| git .*clean +-[a-zA-Z]*f| git .*push +.*--force',
+    source: ['reset +--hard', 'clean +-[a-zA-Z]*f', 'push +.*--force'].map((c) => ` ${anyCase('git')} .*${c}`).join('|'),
     sequence: true,
     severity: 'warn',
     reason: 'Git command that discards uncommitted or remote work',
@@ -1595,7 +1624,7 @@ export const DESTRUCTIVE_COMMAND_PATTERNS: readonly GuardPattern[] = assertGuard
       'Recoverable from the reflog in most cases, which is why it is not a ' +
       'block — but `git clean -xfd` takes untracked files the reflog never saw. ' +
       'Warn is the honest tier for "usually recoverable".',
-    matches: [' git reset --hard HEAD~3 ', ' git clean -xfd ', ' git push --force origin main '],
+    matches: [' git reset --hard HEAD~3 ', ' git clean -xfd ', ' git push --force origin main ', ' GIT reset --hard '],
     notMatches: [' git reset HEAD~1 ', ' git clean -n ', ' git push origin main '],
     adversarial: [
       { name: 'git and a double dash', unit: ' git --', held: false },
@@ -1632,22 +1661,24 @@ export const DESTRUCTIVE_COMMAND_PATTERNS: readonly GuardPattern[] = assertGuard
 const PROTECTED_PATH_SHELL_PATTERNS: readonly GuardPattern[] = (() =>
   assertGuardTableSane(
     UNIVERSAL_PROTECTED_PATHS.map((p) => ({
-      // A backslash is spelled out, so the two Windows spellings of one path
-      // get two ids; no other path has one, so no other id changes.
-      id: `path.${p.replace(/\\/g, '_backslash_').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '')}`,
-      source: ereLiteral(p),
+      id: `path.${p.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '')}`,
+      source: diskPath(p),
+      ignoreCase: true,
+      sequence: true,
       severity: 'block' as const,
       reason: `Shell command references the governance-protected path ${p}`,
       rationale:
         `Derived from UNIVERSAL_PROTECTED_PATHS. Blocks any mention, not just a ` +
         `mutating verb, because that is what claudeCodeHooks already did and ` +
-        `narrowing it would reduce today's protection. Does not catch the path ` +
-        `reached through a variable, a symlink, or a relative walk such as ` +
-        `../${p}.`,
-      matches: [` rm -rf ${p} `, ` printf x > ${p} `, ` mv ${p} /tmp/x `],
-      notMatches: [' ls -la . ', ' git status ', ' npm run build '],
+        `narrowing it would reduce today's protection. The gates also test the ` +
+        `places a call reaches through a link, a \`cd\` or a variable ` +
+        `(\`callPlaces\`). Does not catch a path known only once a program runs.`,
+      matches: [` rm -rf ${p} `, ` printf x > ${p} `, ` mv ${p} /tmp/x `, ` del ${p.replaceAll('/', '\\')} `, ` rm ${p.replaceAll('/', '//')} `, ` rm ${p.toUpperCase()} `, ` rm ${p.replaceAll('/', '/./')} `, ` del ${p.replaceAll('/', '.\\')} `, ` rm ${p.replace(/fi/g, '\ufb01').replace(/st/g, '\ufb06').replace(/s/g, '\u017f').replace(/k/g, '\u212a')} `],
+      // The last is another file: one folder further up.
+      notMatches: [' ls -la . ', ' git status ', ' npm run build ', ` cat ${p.replace(/\/(?=[^/]*$)/, '/../')} `],
       adversarial: [
         { name: 'the path less its last character, repeated', unit: ` ${p.slice(0, -1)}`, held: false },
+        { name: 'separators, no path', unit: '/', held: false },
         { name: 'the path after a long command', prefix: ' cat', unit: ' x', suffix: ` ${p}`, held: true },
       ],
     })),

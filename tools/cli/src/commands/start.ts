@@ -47,7 +47,7 @@ import { log } from '../lib/logger.js'
 import { loadConfig, loadCredentials } from '../config/store.js'
 import { installLocalGates, localGatesInstalled } from '../lib/localGates.js'
 import { ensureValkey, valkeyRemediation } from '../lib/ensureValkey.js'
-import { dockerBridgeAddress, localProxyBinary, sandboxListenEnv, sandboxListenIps } from '../lib/proxyBinary.js'
+import { dockerBridgeAddress, proxyCommand, sandboxListenEnv, sandboxListenIps } from '../lib/proxyBinary.js'
 import { localProxyPort, sandboxListenPort, upstreamUrls } from '../lib/localProxy.js'
 
 /** How long `.intutic/sops` must be quiet before the gates are refreshed. */
@@ -155,14 +155,15 @@ export async function runStart(opts: {
 
   // Prefer the binary the proxy launcher already downloaded; fall back to the
   // `intutic-proxy` shim on PATH, which downloads on first run.
-  const binary = localProxyBinary() ?? 'intutic-proxy'
+  const { command, shell } = proxyCommand()
 
   log.info(
     valkey.running
       ? `Starting proxy on port ${proxyPort}…`
       : `Starting proxy on port ${proxyPort} (standalone)…`,
   )
-  const child = spawn(binary, [], {
+  const child = spawn(command, [], {
+    shell,
     stdio: 'inherit',
     env: {
       ...process.env,

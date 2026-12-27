@@ -520,8 +520,8 @@ function ruleCommandFinding(records: readonly AllowCommandsRecord[], call: GateR
   if (records.length === 0 || !scopeToolIs(call.tool, SCOPE_SHELL_TOOLS)) return null
   const allow: string[] = []
   for (const r of records) for (const c of r.commands) if (allow.indexOf(c) === -1) allow.push(c)
-  // Every key: which one a harness runs is not known here.
-  const commands = SCOPE_COMMAND_KEYS.map((k) => scopeKeyed(call.input, [k])).filter((c): c is string => c !== null)
+  // Every key, in any letter case: which one a harness runs is not known here.
+  const commands = SCOPE_COMMAND_KEYS.flatMap((k) => scopeKeyed(call.input, [k]))
   const outside = commands.length === 0 ? ['(no command)'] : commands.flatMap((c) => commandsOutsideAllow(c, allow))
   if (outside.length === 0) return null
   const rec = records[0]!

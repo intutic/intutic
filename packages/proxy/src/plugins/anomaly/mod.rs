@@ -716,13 +716,13 @@ mod tests {
     /// `HOME` and a cleared cache makes the cap the 10.0 default, so the
     /// detector sees $0 spent whatever the clock says. Same discipline as
     /// `local_spend`'s and `store/memory`'s `HOME`-mutating tests.
-    fn quiet_budget_home() -> std::sync::MutexGuard<'static, ()> {
+    pub(super) fn quiet_budget_home() -> std::sync::MutexGuard<'static, ()> {
         let guard = crate::test_support::HOME_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let home = std::env::temp_dir().join("intutic_anomaly_registry_test_home");
         let _ = std::fs::remove_dir_all(&home);
-        std::env::set_var("HOME", &home);
+        std::env::set_var(crate::paths::HOME_VAR, &home);
         crate::local_config::reset_cache_for_test();
         guard
     }

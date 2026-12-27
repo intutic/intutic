@@ -157,14 +157,10 @@ fn use_upstream(upstream: &str) {
     std::env::remove_var("CONTROL_PLANE_URL");
 }
 
+/// The agent's own provider key: a chaos run's proxy serves a caller on the
+/// key it brought, never on the operator's.
 fn vk() -> String {
-    // Runtime-assembled: no contiguous credential-shaped literal in source.
-    [
-        "Bearer vk_",
-        "0123456789abcdef0123456789abcdef",
-        "_ws_chaos_test",
-    ]
-    .concat()
+    ["Bearer ", "test", "-agent-", "key"].concat()
 }
 
 async fn post(
@@ -317,6 +313,43 @@ async fn upstream_5xx_fails_the_call_without_forwarding() {
     upstream.verify().await;
 }
 
+/// A chaos run's proxy is reachable from every container on the machine, so
+/// a virtual key no control plane vouched for is not served on the operator's
+/// keys: nothing goes upstream, and the call is refused.
+#[tokio::test]
+async fn a_virtual_key_gets_no_operator_key_under_a_plan() {
+    let _serial = serial();
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(anthropic_ok("claude-chaos-own-key"))
+        .expect(0)
+        .mount(&upstream)
+        .await;
+    use_upstream(&upstream.uri());
+    let addr = build_app().await;
+
+    // Runtime-assembled: no contiguous credential-shaped literal in source.
+    let virtual_key = [
+        "Bearer vk_",
+        "0123456789abcdef0123456789abcdef",
+        "_ws_chaos_test",
+    ]
+    .concat();
+    // The proxy under test listens on loopback; plain HTTP is the point.
+    let res = reqwest::Client::new()
+        .post(format!("http://{addr}/v1/messages")) // codeql[rust/non-https-url]
+        .header("Authorization", virtual_key)
+        .header("x-workspace-id", "ws_chaos_test")
+        .json(&messages("claude-chaos-own-key"))
+        .send()
+        .await
+        .expect("proxy reachable");
+    let status = res.status();
+    let body = res.text().await.expect("body reads");
+    assert!(status.is_client_error(), "{status}: {body}");
+    upstream.verify().await;
+}
+
 /// Longer than the 100 lines the proxy queues for a client: when a fault ends
 /// the client's stream early, the proxy still has most of this one to read.
 fn anthropic_sse() -> String {
@@ -395,9 +428,9 @@ async fn upstream_5xx_with_a_stream_cut_forwards_then_cuts_the_stream() {
     assert_eq!(hits[0]["faultId"], "llm.upstream_5xx");
 
     // A streamed response's usage is reported when the stream task finishes,
-    // which can be just after the client's body ends. The proxy reads the
-    // provider's stream to its end although the client's was cut, so the
-    // call is on record; what the counts are is the proxy's own accounting.
+    // which can be just after the client's body ends. The client's stream was
+    // cut, so the proxy hung up on the provider and recorded the call from
+    // what it had read; what the counts are is the proxy's own accounting.
     let usage = events_when(1, |e| {
         e["type"] == "llm_usage" && e["model"] == "claude-chaos-cut"
     })
@@ -513,8 +546,8 @@ async fn stream_stall_holds_a_streamed_response_then_cuts_it() {
     assert_canary(&body);
     assert_eq!(injected("claude-chaos-stall").len(), 1, "reported once");
 
-    // The proxy read the provider's stream to its end although the client's
-    // was cut, so this call's usage is on record beside the first call's.
+    // The client's stream was cut, and the call is still recorded, from what
+    // the proxy had read, beside the first call's.
     let usage = events_when(2, |e| {
         e["type"] == "llm_usage" && e["model"] == "claude-chaos-stall"
     })
@@ -871,12 +904,12 @@ async fn a_chaos_run_writes_nothing_to_the_shared_trace_log() {
     events_path();
     let home = std::env::temp_dir().join(format!("intutic-chaos-home-{}", std::process::id()));
     std::fs::create_dir_all(&home).expect("temp home");
-    let previous = std::env::var_os("HOME");
-    std::env::set_var("HOME", &home);
+    let previous = std::env::var_os(intutic_proxy::paths::HOME_VAR);
+    std::env::set_var(intutic_proxy::paths::HOME_VAR, &home);
     intutic_proxy::local_spend::log_offline_trace(&json!({"trace_id": "chaos-trace"}));
     match previous {
-        Some(h) => std::env::set_var("HOME", h),
-        None => std::env::remove_var("HOME"),
+        Some(h) => std::env::set_var(intutic_proxy::paths::HOME_VAR, h),
+        None => std::env::remove_var(intutic_proxy::paths::HOME_VAR),
     }
     let logs = home.join(".intutic").join("logs");
     let written = std::fs::read_dir(&logs).map(|d| d.count()).unwrap_or(0);

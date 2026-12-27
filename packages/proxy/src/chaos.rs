@@ -35,17 +35,15 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
-use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
 use base64::Engine as _;
-use futures_util::stream::{self, BoxStream, Stream, StreamExt};
+use futures_util::stream::{self, Stream, StreamExt};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Map, Value};
@@ -804,74 +802,39 @@ impl StreamStall {
     }
 }
 
-/// A provider's stream that is read to its end even when the client's is not.
+/// How many streamed calls under this plan are not yet on record.
+static RECORDING: AtomicUsize = AtomicUsize::new(0);
+
+/// One streamed call from its start until its usage is recorded. Counted out
+/// when dropped, so a task that panics, or whose runtime shuts down under it,
+/// is not waited for.
 ///
-/// The task that reads the provider stops at the first chunk nobody takes,
-/// which is before it records the call's usage. A stream fault ends the
-/// client's stream early, and a client can leave mid-stall; either would
-/// leave the run's cost accounting without the call. So what is left when
-/// this is dropped is read and discarded by a task of its own.
-///
-/// That task dies with the process, and a run stops its proxy as soon as the
-/// agent has finished, which an agent that gave up at the cut does seconds
-/// before a real model has: a stopping proxy waits for these reads first
-/// ([`finish_drains`]).
-struct Drained<T: Send + 'static>(Option<BoxStream<'static, T>>);
+/// A stream fault ends the agent's stream early, and the proxy hangs up on the
+/// provider then, as it does for any client that leaves, and records the call
+/// from what it had read. That record is written by the stream's task when
+/// the provider's next chunk shows it the client has gone, and a run stops its proxy as soon as the agent has
+/// finished, which an agent that gave up at the cut may do first. So a
+/// stopping proxy waits for these ([`finish_recording`]).
+pub struct Recording;
 
-impl<T: Send + 'static> Stream for Drained<T> {
-    type Item = T;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<T>> {
-        let Some(inner) = self.0.as_mut() else {
-            return Poll::Ready(None);
-        };
-        let item = std::task::ready!(inner.poll_next_unpin(cx));
-        if item.is_none() {
-            self.0 = None;
-        }
-        Poll::Ready(item)
+impl Recording {
+    pub fn begin() -> Self {
+        RECORDING.fetch_add(1, Ordering::SeqCst);
+        Recording
     }
 }
 
-impl<T: Send + 'static> Drop for Drained<T> {
+impl Drop for Recording {
     fn drop(&mut self) {
-        // Outside a runtime there is nowhere to read it, and no reader either.
-        if let (Some(rest), Ok(runtime)) = (self.0.take(), tokio::runtime::Handle::try_current()) {
-            let reading = Draining::begin();
-            runtime.spawn(async move {
-                rest.for_each(|_| async {}).await;
-                drop(reading);
-            });
-        }
+        RECORDING.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
-/// How many streams are being read to their end after their client's ended.
-static DRAINING: AtomicUsize = AtomicUsize::new(0);
-
-/// One such read. Counted out when dropped, so a read that panics, or whose
-/// runtime shuts down under it, is not waited for.
-struct Draining;
-
-impl Draining {
-    fn begin() -> Self {
-        DRAINING.fetch_add(1, Ordering::SeqCst);
-        Draining
-    }
-}
-
-impl Drop for Draining {
-    fn drop(&mut self) {
-        DRAINING.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-/// Returns when every call a stream fault cut has been read to its end, which
-/// is when its usage is on record, or when `limit` has passed. For a proxy
-/// that has been told to stop.
-pub async fn finish_drains(limit: Duration) {
+/// Returns when every streamed call has been recorded, or when `limit` has
+/// passed. For a proxy that has been told to stop.
+pub async fn finish_recording(limit: Duration) {
     let _ = tokio::time::timeout(limit, async {
-        while DRAINING.load(Ordering::SeqCst) > 0 {
+        while RECORDING.load(Ordering::SeqCst) > 0 {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     })
@@ -895,14 +858,15 @@ pub enum StreamFault {
 }
 
 impl StreamFault {
-    /// `inner` with the fault applied. Whatever the fault leaves of `inner`
-    /// is still read to its end (`Drained`).
+    /// `inner` with the fault applied. What the fault leaves of `inner` is
+    /// dropped, which tells the task reading the provider that the client has
+    /// gone.
     pub fn apply<S, E>(self, inner: S) -> impl Stream<Item = Result<Bytes, E>> + Send + 'static
     where
         S: Stream<Item = Result<Bytes, E>> + Send + 'static,
         E: Send + 'static,
     {
-        let inner = Drained(Some(inner.boxed()));
+        let inner = inner.boxed();
         match self {
             StreamFault::Cut(cut) => cut.apply(inner).boxed(),
             StreamFault::Stall(stall) => stall.apply(inner).boxed(),
@@ -1942,27 +1906,25 @@ mod tests {
         .await
     }
 
-    // The count is one for the whole process and other tests here cut streams
-    // too, so each assertion holds whatever they are doing.
+    // The count is one for the whole process and other tests here record
+    // streams too, so each assertion holds whatever they are doing.
     #[tokio::test]
-    async fn finishing_drains_waits_for_a_cut_stream_but_not_past_the_limit() {
-        let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(1);
-        let provider = tokio_stream::wrappers::ReceiverStream::new(rx);
-        drop(Drained(Some(provider.boxed())));
+    async fn finishing_recording_waits_for_an_open_stream_but_not_past_the_limit() {
+        let open = Recording::begin();
 
         let started = std::time::Instant::now();
-        finish_drains(Duration::from_millis(80)).await;
+        finish_recording(Duration::from_millis(80)).await;
         assert!(
             started.elapsed() >= Duration::from_millis(80),
-            "a provider still sending is waited for, up to the limit"
+            "a stream not yet on record is waited for, up to the limit"
         );
 
-        drop(tx);
+        drop(open);
         let ended = std::time::Instant::now();
-        finish_drains(Duration::from_secs(30)).await;
+        finish_recording(Duration::from_secs(30)).await;
         assert!(
             ended.elapsed() < Duration::from_secs(10),
-            "it returns when the provider has finished, not at the limit"
+            "it returns when the stream is on record, not at the limit"
         );
     }
 
@@ -2039,26 +2001,32 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_cut_stream_still_reads_the_provider_to_its_end() {
+    async fn a_cut_stream_lets_go_of_the_provider() {
         let (provider, read_to_the_end) = reader();
         let fault = StreamFault::Cut(StreamCut {
             after_chunks: 2,
             error_event: sse_error_event(true, StatusCode::INTERNAL_SERVER_ERROR, "boom [E]"),
         });
         assert_eq!(timed(fault.apply(provider)).await.len(), 3);
-        assert!(read_to_the_end.await.unwrap());
+        assert!(
+            !read_to_the_end.await.unwrap(),
+            "the rest is not read: the task reading the provider sees the client has gone"
+        );
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_stall_that_cuts_still_reads_the_provider_to_its_end() {
+    async fn a_stall_that_cuts_lets_go_of_the_provider() {
         let (provider, read_to_the_end) = reader();
         let fault = StreamFault::Stall(stall(2, true));
         assert_eq!(timed(fault.apply(provider)).await.len(), 3);
-        assert!(read_to_the_end.await.unwrap());
+        assert!(
+            !read_to_the_end.await.unwrap(),
+            "the rest is not read: the task reading the provider sees the client has gone"
+        );
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_client_that_leaves_mid_stall_ends_the_stall_not_the_reading() {
+    async fn a_client_that_leaves_mid_stall_lets_go_of_the_provider() {
         let (provider, read_to_the_end) = reader();
         let mut body = Box::pin(StreamFault::Stall(stall(1, false)).apply(provider));
         assert_eq!(body.next().await.unwrap().unwrap(), "chunk0\n");
@@ -2067,9 +2035,8 @@ mod tests {
 
         let left = tokio::time::Instant::now();
         drop(body);
-        assert!(read_to_the_end.await.unwrap());
-        // The stall's twenty seconds to go went with the body: the clock
-        // would have had to jump them for the reader to finish otherwise.
+        assert!(!read_to_the_end.await.unwrap(), "the rest is not read");
+        // The stall's twenty seconds to go went with the body.
         assert_eq!(left.elapsed(), Duration::ZERO);
     }
 

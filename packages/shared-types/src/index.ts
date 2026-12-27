@@ -834,6 +834,8 @@ export {
   type WorkspacePiiDetectors,
 } from './piiDetectors.js'
 
+export { PII_DETECTORS, detectPii, findPii, type PiiDetector } from './piiDetect.js'
+
 export {
   SKILL_SCAN_PATTERNS,
   SKILL_CONTENT_BLOCK_PATTERN_IDS,
@@ -901,6 +903,7 @@ export type { PhraseText } from './phrases.js'
 export { parseShell, dropCarriedText, isAllowEntry, commandsOutsideAllow, SHELL_PARSE_JS_SOURCE } from './shellParse.js'
 export type { SimpleCommand } from './shellParse.js'
 export { sequenceAlternatives, compileSequence, sequenceMatch, SEQUENCE_JS_SOURCE } from './sequence.js'
+export { assertPortableEre, GrepReadsOtherwise, greedyQuantifiers } from './portableEre.js'
 export {
   COMMAND_SIZE_LIMIT,
   ARGUMENTS_SIZE_LIMIT,

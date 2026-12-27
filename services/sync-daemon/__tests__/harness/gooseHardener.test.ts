@@ -15,6 +15,7 @@ import { spawnSync } from 'node:child_process'
 import * as node_path from 'node:path'
 import * as node_os from 'node:os'
 import { hardenGoosePlugin, unharden } from '../../src/harness/gooseHardener.js'
+import { gooseHooksConfig } from '../../src/harness/gooseHooks.js'
 
 describe('hardenGoosePlugin', () => {
   let dir = ''
@@ -37,11 +38,12 @@ describe('hardenGoosePlugin', () => {
 
     await hardenGoosePlugin(dir)
 
-    expect(statSync(script).mode & 0o777).toBe(0o555)
+    if (process.platform !== 'win32') expect(statSync(script).mode & 0o777).toBe(0o555)
     expect(statSync(node_path.join(dir, 'plugin.json')).mode & 0o777).toBe(0o444)
     expect(statSync(node_path.join(dir, 'hooks', 'hooks.json')).mode & 0o777).toBe(0o444)
-    // As Goose runs it: the command is the script's quoted path.
-    const run = spawnSync('sh', ['-c', `'${script}'`], { encoding: 'utf8' })
+    // As Goose runs it.
+    const { hooks } = gooseHooksConfig(script) as { hooks: { PreToolUse: Array<{ hooks: Array<{ command: string }> }> } }
+    const run = spawnSync('sh', ['-c', hooks.PreToolUse[0]!.hooks[0]!.command], { encoding: 'utf8' })
     expect(run.status).toBe(0)
     expect(run.stdout.trim()).toBe('ok')
   })

@@ -218,9 +218,8 @@ process.stdin.on('end', async () => {
     // Every spelling any harness uses, matching the bash extractor. A field name
     // this list misses is a path guard that silently does not run — and the
     // caller controls which spelling it sends.
-    const targetPath = input.path || input.file_path || input.filePath || input.file ||
-      input.target || input.notebook_path || '';
-    const command = input.command || input.cmd || input.script || '';
+    const targetPath = intuticArg(input, ['path', 'file_path', 'filepath', 'file', 'target', 'notebook_path']);
+    const command = intuticArg(input, ['command', 'cmd', 'script']);
     let toolName = ctx.tool_name || ctx.toolName || event || 'tool';
 
     // M3: a \`beforeMCPExecution\` payload's \`tool_name\` is the BARE MCP tool
@@ -247,7 +246,7 @@ process.stdin.on('end', async () => {
     // Cursor's session is its conversation (conversation_id), which
     // requires_before [ok] and plan_approval key their state on (gate body v23).
     await intuticGateWithDecide(toolName, targetPath, command, logEvent, _intuticWsId, input, String(ctx.conversation_id || ''),
-      { canAsk: event === 'beforeshellexecution' || event === 'beforemcpexecution' });
+      { canAsk: event === 'beforeshellexecution' || event === 'beforemcpexecution', cwd: intuticPayloadFolder(ctx) });
 
     // Allow — explicitly: with failClosed set, Cursor treats a hook that
     // prints nothing as a failure and blocks the call.

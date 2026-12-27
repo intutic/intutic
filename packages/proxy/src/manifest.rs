@@ -157,6 +157,33 @@ pub fn fingerprint_tool(token: &str) -> &str {
     }
 }
 
+/// Whether a serde_json error is its recursion limit (128 levels): the text
+/// is JSON, nested too deep for any key in it to be read. Told apart from
+/// text that was never JSON by serde_json's own error, not by its shape.
+pub fn is_depth_error(e: &serde_json::Error) -> bool {
+    e.classify() == serde_json::error::Category::Syntax
+        && e.to_string().starts_with("recursion limit exceeded")
+}
+
+/// Whether `raw` is JSON nested past serde_json's recursion limit. Such tool
+/// arguments arrive as their raw string, where a check reading `path` or
+/// `command` would find no target at all; a request carrying them is refused.
+/// Narrower than [`unreadable_arguments`] so that a call cut short in history
+/// does not refuse every later turn of its session.
+pub fn nested_too_deep(raw: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(raw).is_err_and(|e| is_depth_error(&e))
+}
+
+/// Whether a tool call's `arguments` string is shaped like JSON (`{` or `[`)
+/// and serde_json cannot read it, for any reason: nested too deep, a `NaN`, a
+/// lone surrogate escape, cut short. A harness's parser may still read it, so
+/// the response gate refuses it rather than find no target in it. Text not
+/// shaped like JSON (freeform tool input, empty) is not this.
+pub fn unreadable_arguments(raw: &str) -> bool {
+    raw.trim_start().starts_with(['{', '['])
+        && serde_json::from_str::<serde_json::Value>(raw).is_err()
+}
+
 pub fn extract_request_tool_invocations(body: &serde_json::Value) -> Vec<ToolInvocation> {
     let mut tool_names = Vec::new();
     if let Some(messages) = body.get("messages").and_then(|m| m.as_array()) {
@@ -375,12 +402,13 @@ fn anthropic_tool_use_names(
 /// Row size must therefore not be something the agent gets to decide.
 const TARGET_MAX: usize = 512;
 
-/// Most entries recorded for one request, for the same reason.
+/// Most entries stored for one request, for the same reason
+/// ([`redacted_for_storage`]); the detectors read every entry.
 ///
 /// A turn that genuinely touches more than this is already the kind of blast
 /// radius a reviewer should see; at that point the count is the signal, not the
 /// hundred-and-first path.
-const MAX_ENTRIES: usize = 100;
+pub(crate) const MAX_ENTRIES: usize = 100;
 
 /// Path fragments naming infrastructure a change can take down.
 const INFRA_PATH_FRAGMENTS: &[&str] = &[
@@ -505,14 +533,17 @@ pub(crate) fn may_change_files(name: &str) -> bool {
         || tool_is(name, EDITOR_TOOLS)
 }
 
-/// Argument keys that name a filesystem path.
+/// Argument keys that name a filesystem path, as [`fold_key`] folds them
+/// (`filePath` is `filepath`).
 const PATH_KEYS: &[&str] = &[
     "file_path",
     "filepath",
     "path",
     "filename",
     "target_file",
+    "targetfile",
     "notebook_path",
+    "notebookpath",
 ];
 /// Argument keys that carry a shell command.
 pub(crate) const COMMAND_KEYS: &[&str] = &["command", "cmd", "script"];
@@ -530,7 +561,19 @@ const CONTENT_KEYS: &[&str] = &[
     "source",
 ];
 
-/// Read one recognised key, if the arguments are an object carrying it.
+/// An argument key as a reader that ignores case reads it (`scopeFoldKey` in
+/// shared-types scopeMatch.ts): Go's encoding/json runs `{"Command": …}` as
+/// `command`, and folds the long s into `s` and the Kelvin sign into `k`.
+/// Lower case, upper case, lower case again folds every pair Go folds.
+pub(crate) fn fold_key(name: &str) -> String {
+    name.to_lowercase().to_uppercase().to_lowercase()
+}
+
+/// The values of the recognised keys, if the arguments are an object carrying
+/// them: the non-empty strings of every one of `keys` (folded names) that the
+/// arguments name in any letter case, in the order of `keys`, one per member
+/// whose name folds to the key, in order of member name, each value once. A
+/// tool may read any of them, so no listed key hides another.
 ///
 /// Deliberately *not* `flatten_input` from `actions.rs`. That function
 /// concatenates every string value with the keys discarded and everything
@@ -538,23 +581,99 @@ const CONTENT_KEYS: &[&str] = &[
 /// structurally incapable of telling `{"file_path": "/etc/passwd"}` from
 /// `{"pattern": "/etc/passwd"}`. A manifest that cannot tell those apart is
 /// worse than none, because it reports edits that never happened.
-fn keyed(input: &serde_json::Value, keys: &[&str]) -> Option<String> {
-    let map = input.as_object()?;
-    for key in keys {
-        if let Some(s) = map.get(*key).and_then(|v| v.as_str()) {
-            if !s.is_empty() {
-                return Some(s.to_string());
+pub(crate) fn keyed(input: &serde_json::Value, keys: &[&str]) -> Vec<String> {
+    let Some(map) = input.as_object() else {
+        return Vec::new();
+    };
+    // Each name folded once, and each value kept once by a set: a crafted call
+    // can spell one key in thousands of ways.
+    let strings: Vec<(String, &str)> = map
+        .iter()
+        .filter_map(|(name, v)| {
+            v.as_str()
+                .filter(|s| !s.is_empty())
+                .map(|s| (fold_key(name), s))
+        })
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    keys.iter()
+        .flat_map(|key| strings.iter().filter(move |(folded, _)| folded == key))
+        .filter(|(_, s)| seen.insert(*s))
+        .map(|(_, s)| s.to_string())
+        .collect()
+}
+
+/// Whether an object in `input` names two members whose names fold alike
+/// ([`fold_key`]) with different values ([`same_value`]). A tool reads one of
+/// them, and which one is not known here, so no excluded literal may exempt
+/// the call (`scopeArgTexts` in shared-types scopeMatch.ts); a member named
+/// twice with one value is read the same either way. A pair whose values nest
+/// deeper than [`DEEPEST_COMPARED`] levels is two values, never compared.
+pub(crate) fn names_twice(input: &serde_json::Value) -> bool {
+    let mut stack = vec![input];
+    while let Some(v) = stack.pop() {
+        match v {
+            serde_json::Value::Array(a) => stack.extend(a),
+            serde_json::Value::Object(m) => {
+                let mut seen = std::collections::HashMap::new();
+                for (name, x) in m {
+                    if let Some(first) = seen.insert(fold_key(name), x) {
+                        if nests_deeper(first, DEEPEST_COMPARED)
+                            || nests_deeper(x, DEEPEST_COMPARED)
+                            || !same_value(first, x)
+                        {
+                            return true;
+                        }
+                    }
+                    stack.push(x);
+                }
             }
+            _ => {}
         }
     }
-    None
+    false
+}
+
+/// The deepest a pair's values may nest and be compared: one limit on every
+/// surface (`scopeScanNames` in shared-types scopeMatch.ts), below every
+/// engine's stack and serde_json's own 128.
+const DEEPEST_COMPARED: usize = 100;
+
+/// Whether `v` nests more than `levels` levels deep: a scalar nests none, `[]` one.
+fn nests_deeper(v: &serde_json::Value, levels: usize) -> bool {
+    match v {
+        serde_json::Value::Array(a) => levels == 0 || a.iter().any(|x| nests_deeper(x, levels - 1)),
+        serde_json::Value::Object(m) => {
+            levels == 0 || m.values().any(|x| nests_deeper(x, levels - 1))
+        }
+        _ => false,
+    }
+}
+
+/// Whether two JSON values are one value as JavaScript reads them: a number
+/// as an IEEE double (`1` and `1.0`), never a boolean; an object's members in
+/// any order.
+fn same_value(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    use serde_json::Value::{Array, Number, Object};
+    match (a, b) {
+        (Number(x), Number(y)) => x.as_f64() == y.as_f64(),
+        (Array(x), Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same_value(p, q))
+        }
+        (Object(x), Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, p)| y.get(k).is_some_and(|q| same_value(p, q)))
+        }
+        _ => a == b,
+    }
 }
 
 fn content_bytes(input: &serde_json::Value) -> Option<u64> {
     let map = input.as_object()?;
-    CONTENT_KEYS
-        .iter()
-        .filter_map(|k| map.get(*k).and_then(|v| v.as_str()))
+    map.iter()
+        .filter(|(name, _)| CONTENT_KEYS.contains(&fold_key(name).as_str()))
+        .filter_map(|(_, v)| v.as_str())
         .map(|s| s.len() as u64)
         .max()
 }
@@ -645,22 +764,36 @@ pub fn manifest_from_invocations(invocations: &[ToolInvocation]) -> Vec<ChangeEn
         if call.source != InvocationSource::Call {
             continue;
         }
-        if out.len() >= MAX_ENTRIES {
-            break;
-        }
         let name = call.name.as_str();
         let bytes = content_bytes(&call.input);
 
         // A move names two things and both matter — where it left and where it
         // landed. Recorded as two entries so each is risk-classified.
         if tool_is(name, MOVE_TOOLS) {
-            let from = keyed(&call.input, &["source", "source_path", "from", "old_path"]);
+            let from = keyed(
+                &call.input,
+                &[
+                    "source",
+                    "source_path",
+                    "sourcepath",
+                    "from",
+                    "old_path",
+                    "oldpath",
+                ],
+            );
             let to = keyed(
                 &call.input,
-                &["destination", "destination_path", "to", "new_path"],
+                &[
+                    "destination",
+                    "destination_path",
+                    "destinationpath",
+                    "to",
+                    "new_path",
+                    "newpath",
+                ],
             );
-            if from.is_some() || to.is_some() {
-                for t in [from, to].into_iter().flatten() {
+            if !from.is_empty() || !to.is_empty() {
+                for t in from.into_iter().chain(to) {
                     out.push(entry(name, ChangeOp::Move, t, TargetKind::Path, None));
                 }
                 continue;
@@ -700,12 +833,20 @@ pub fn manifest_from_invocations(invocations: &[ToolInvocation]) -> Vec<ChangeEn
             continue;
         };
 
-        match keyed(&call.input, keys) {
-            Some(target) => out.push(entry(name, op, target, kind, bytes)),
+        let targets = keyed(&call.input, keys);
+        if targets.is_empty() {
             // Recognised tool, unrecognised argument shape — still not silence.
-            None => out.push(entry(name, op, String::new(), TargetKind::Opaque, bytes)),
+            out.push(entry(name, op, String::new(), TargetKind::Opaque, bytes));
+        }
+        // A key spelled two ways is an entry per value: the tool may read either.
+        for target in targets {
+            out.push(entry(name, op, target, kind, bytes));
         }
     }
+    // Every entry, uncapped: a detector reads every target of every call, so
+    // no call hides one behind earlier entries (a key in many spellings, or a
+    // hundred calls before it). The stored row is capped
+    // ([`redacted_for_storage`]).
     out
 }
 
@@ -726,11 +867,13 @@ pub fn change_targets(tool: &str, input: &serde_json::Value) -> Vec<ChangeEntry>
     .collect()
 }
 
-/// The manifest as a trace stores it: each target through
-/// `dlp::redact_for_storage`. A target is the command, path or URL a call
-/// named, so it is where an address, a phone number or a token in a header
-/// would reach the trace; the detectors keep reading the unredacted entries.
+/// The manifest as a trace stores it: the first [`MAX_ENTRIES`] entries, each
+/// target through `dlp::redact_for_storage`. A target is the command, path or
+/// URL a call named, so it is where an address, a phone number or a token in
+/// a header would reach the trace; the detectors keep reading every
+/// unredacted entry.
 pub fn redacted_for_storage(mut entries: Vec<ChangeEntry>) -> Vec<ChangeEntry> {
+    entries.truncate(MAX_ENTRIES);
     for e in &mut entries {
         if let Some(clean) = crate::dlp::redact_for_storage(&e.target) {
             e.target = clean;
@@ -1011,6 +1154,38 @@ mod tests {
         assert!(extract_request_tool_invocations(&body).is_empty());
     }
 
+    #[test]
+    fn only_json_past_the_depth_limit_is_nested_too_deep() {
+        let deep = |n: usize| format!("{}0{}", "[".repeat(n), "]".repeat(n));
+        assert!(nested_too_deep(&format!(
+            r#"{{"path":"a","pad":{}}}"#,
+            deep(200)
+        )));
+        assert!(!nested_too_deep(&deep(100)));
+        // Never JSON, malformed or cut short: not this error, left as they were.
+        for raw in ["ls -la", "", "{\"path\": \"a\"", "{path: a}", "[1,]"] {
+            assert!(!nested_too_deep(raw), "{raw}");
+        }
+    }
+
+    #[test]
+    fn json_shaped_arguments_serde_rejects_are_unreadable() {
+        let deep = format!("{}0{}", "[".repeat(200), "]".repeat(200));
+        for raw in [
+            deep.as_str(),
+            r#"{"file_path":"/etc/x","a":NaN}"#,
+            r#"{"file_path":"/etc/x","a":"\ud800"}"#,
+            r#"  {"file_path":"/etc/x""#,
+            "[1,]",
+        ] {
+            assert!(unreadable_arguments(raw), "{raw}");
+        }
+        // Readable JSON, and text not shaped like JSON, are not.
+        for raw in [r#"{"file_path":"src/a.rs"}"#, "ls -la src", "", "  ", "NaN"] {
+            assert!(!unreadable_arguments(raw), "{raw}");
+        }
+    }
+
     // ─── manifest ───────────────────────────────────────────────────────
 
     fn call(name: &str, input: serde_json::Value) -> ToolInvocation {
@@ -1122,7 +1297,39 @@ mod tests {
         let many: Vec<ToolInvocation> = (0..500)
             .map(|i| call("Write", serde_json::json!({"file_path": format!("/f{i}")})))
             .collect();
-        assert_eq!(manifest_from_invocations(&many).len(), MAX_ENTRIES);
+        // Every entry for the detectors; the stored row capped.
+        assert_eq!(manifest_from_invocations(&many).len(), 500);
+        assert_eq!(
+            redacted_for_storage(manifest_from_invocations(&many)).len(),
+            MAX_ENTRIES
+        );
+
+        // One call naming its path key in 256 letter cases, a value under
+        // each, is an entry per value, and no value is dropped from what the
+        // detectors read: the cap holds on the stored row only.
+        let mut spelled = serde_json::Map::new();
+        for n in 0..256u32 {
+            let name: String = "file_path"
+                .chars()
+                .filter(|c| *c != '_')
+                .enumerate()
+                .map(|(k, c)| {
+                    if n & (1 << k) != 0 {
+                        c.to_ascii_uppercase()
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            spelled.insert(name, serde_json::json!(format!("/w/f{n}")));
+        }
+        let m = manifest_from_invocations(&[
+            call("Write", serde_json::Value::Object(spelled)),
+            call("Write", serde_json::json!({"file_path": "/etc/passwd"})),
+        ]);
+        assert_eq!(m.len(), 257);
+        assert!(m.iter().any(|e| e.target == "/etc/passwd"));
+        assert_eq!(redacted_for_storage(m).len(), MAX_ENTRIES);
     }
 
     #[test]
@@ -1287,6 +1494,44 @@ mod lld75_scope_vectors {
                 "{}",
                 c["name"]
             );
+        }
+    }
+
+    #[test]
+    fn argument_keys_are_read_whatever_their_case() {
+        let Some(v) = crate::plugins::anomaly::outcome::lld75_fixture("scope-plan-vectors.json")
+        else {
+            return;
+        };
+        for c in v["foldKey"].as_array().unwrap() {
+            assert_eq!(
+                fold_key(c["name"].as_str().unwrap()),
+                c["folded"],
+                "{}",
+                c["name"]
+            );
+        }
+        for c in v["keyed"].as_array().unwrap() {
+            let keys: Vec<&str> = c["keys"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|k| k.as_str().unwrap())
+                .collect();
+            assert_eq!(
+                serde_json::json!(keyed(&c["input"], &keys)),
+                c["values"],
+                "{}",
+                c["name"]
+            );
+        }
+        for c in v["argTexts"].as_array().unwrap() {
+            // Text that is not JSON names no member and is read as written only.
+            let twice = serde_json::from_str::<serde_json::Value>(c["json"].as_str().unwrap())
+                .ok()
+                .as_ref()
+                .is_some_and(names_twice);
+            assert_eq!(twice, c["twice"].as_bool().unwrap(), "{}", c["name"]);
         }
     }
 }

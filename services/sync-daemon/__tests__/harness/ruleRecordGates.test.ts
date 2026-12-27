@@ -416,7 +416,7 @@ describe('reversibility lanes', () => {
 describe('requires_before: action:run_tests[ok] at every gate', () => {
   it('registers the refusal codes the gates use', () => {
     for (const code of ['PREREQUISITE_UNMET', 'OUT_OF_SCOPE', 'COMMAND_NOT_ALLOWED', 'PLAN_NOT_APPROVED', 'OFF_PLAN']) expect(HOOK_REFUSAL_CODES).toContain(code)
-    expect(GATE_VERSION).toBe(25)
+    expect(GATE_VERSION).toBe(26)
   })
 
   for (const g of ALL) {
@@ -476,11 +476,35 @@ describe('post-tool outcomes replayed from the captured payloads', () => {
       expect(afterWrite.text).toContain('files changed after the last passing action:run_tests')
     }, 60_000)
 
+    it(`${name}: records a test run only when the command has one value, in whatever letter case`, async () => {
+      // A tool that reads keys whatever their case runs one of two values, and
+      // which is its own choice: neither is recorded as the run.
+      const g = GATES.find((x) => x.name === name)!
+      const env = { INTUTIC_SNAPSHOT_RULES: snaps.outcome! }
+      const post = async (session: string, input: Record<string, unknown>) => {
+        const e = fixtureEvent(harness, okIndex, 'cargo test')
+        e.session_id = session
+        e.tool_input = input
+        const r = await spawnGate(g, e, env, ['--event', 'post'])
+        expect(r.status, `${name} post-tool handler exited ${r.status}: ${r.stderr}`).toBe(0)
+      }
+      const deploy = (session: string) => call(g, 'Bash', { command: 'git push origin main' }, snaps.outcome!, session)
+      for (const [i, input] of [{ command: 'cargo test', COMMAND: 'ls' }, { command: 'ls', COMMAND: 'cargo test' }].entries()) {
+        const session = `sess_twice_${name}_${i}`
+        await post(session, input)
+        expect((await deploy(session)).refused, `${name} took ${JSON.stringify(input)} for a passing run`).toBe(true)
+      }
+      const session = `sess_upper_${name}`
+      await post(session, { COMMAND: 'cargo test' })
+      const after = await deploy(session)
+      expect(after.refused, `${name} did not record cargo test given as COMMAND: ${after.text.slice(0, 300)}`).toBe(false)
+    }, 60_000)
+
     it(`${name}: a post-tool handler that cannot read its payload exits 0`, async () => {
       const g = GATES.find((x) => x.name === name)!
       const r = await new Promise<number>((resolve) => {
         const child = spawn(g.runner === 'node' ? process.execPath : g.runner, [join(roots.get(g.name)!, g.artifact), '--event', 'post'], {
-          env: { ...process.env, HOME: roots.get(g.name)! },
+          env: { ...process.env, HOME: roots.get(g.name)!, USERPROFILE: roots.get(g.name)! },
           stdio: ['pipe', 'ignore', 'ignore'],
         })
         child.on('close', (code) => resolve(code ?? -1))

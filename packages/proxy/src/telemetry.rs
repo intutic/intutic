@@ -712,20 +712,21 @@ mod tests {
     #[test]
     fn every_construction_site_computes_response_injection_findings_not_a_hardcoded_default() {
         let src = include_str!("proxy.rs");
-        // Six no-response sites (blocked/cache-hit/5xx-or-unservable-error,
-        // plus the three previously-silent failure sites this phase adds a
-        // trace to: initial connection failure, non-streaming body-read
-        // failure, mid-stream chunk failure) hardcode an empty Vec -- that is
-        // correct, there is no response to scan on any of them. The two
-        // success sites (non-streaming, streaming) assign via shorthand field
-        // init from a locally computed `response_injection_findings` binding.
-        // Together that is 8 field mentions in struct literals, matching the
-        // eight ExecutionTrace construction sites.
+        // Seven no-response sites (blocked/cache-hit/5xx-or-unservable-error,
+        // the three failure sites: initial connection failure, non-streaming
+        // body-read failure, mid-stream chunk failure, and the record of a
+        // call whose client left before it was answered) hardcode an empty
+        // Vec -- that is correct, there is no response to scan on any of
+        // them. The two success sites (non-streaming, streaming) assign via
+        // shorthand field init from a locally computed
+        // `response_injection_findings` binding. Together that is 9 field
+        // mentions in struct literals, matching the nine ExecutionTrace
+        // construction sites.
         assert_eq!(
             src.matches("response_injection_findings: Vec::new()")
                 .count(),
-            6,
-            "expected exactly the 6 no-response trace sites to hardcode an empty Vec"
+            7,
+            "expected exactly the 7 no-response trace sites to hardcode an empty Vec"
         );
         assert_eq!(
             src.matches("response_injection_findings,").count(),
@@ -835,11 +836,12 @@ mod tests {
         assert_eq!(
             src.matches("proxy_instance_id: proxy_instance_id()")
                 .count(),
-            8,
-            "every one of the eight trace sites must publish the process id \
-             (the original five, plus the three failure sites this phase adds \
-             a trace to: initial connection failure, non-streaming body-read \
-             failure, mid-stream chunk failure)"
+            9,
+            "every one of the nine trace sites must publish the process id \
+             (the original five, the three failure sites: initial connection \
+             failure, non-streaming body-read failure, mid-stream chunk \
+             failure, and the record of a call whose client left before it \
+             was answered)"
         );
     }
 

@@ -51,7 +51,7 @@ export {
 } from './harness/claudeCodeHooks.js'
 export type { SopHookConstraints } from './harness/claudeCodeHooks.js'
 
-export { injectMcpServer } from './harness/mcpAutoWrite.js'
+export { injectMcpServer, gooseConfigPath } from './harness/mcpAutoWrite.js'
 export { planDisconnect, DisconnectPlan, HARNESS_REVERSERS, keepOriginal, noteWritten, noteProxyUrl, writeOwnedFile } from './disconnect/index.js'
 export type { DisconnectOptions, PlannedChange, PlanNote } from './disconnect/index.js'
 
@@ -73,7 +73,7 @@ export { writeOpenWebuiHooks } from './harness/openWebuiHooks.js'
 export { writeN8nHooks } from './harness/n8nHooks.js'
 
 // WS-C — Proprietary harness hook coverage (Hermes, Openclaw, Pi)
-export { writeHermesHooks } from './harness/hermesHooks.js'
+export { writeHermesHooks, hermesHome } from './harness/hermesHooks.js'
 export { writeOpenclawHooks, openclawAgentWorkspace } from './harness/openclawHooks.js'
 export { writePiHooks } from './harness/piHooks.js'
 

@@ -255,7 +255,7 @@ async fn a_gateway_that_requires_keys_takes_pins_from_resolve_and_writes_and_upl
         json!({"url": engine_stub.uri(), "adapter": "logprobs", "model": STUB_MODEL}).to_string(),
     )
     .unwrap();
-    std::env::set_var("HOME", &home);
+    std::env::set_var(intutic_proxy::paths::HOME_VAR, &home);
     std::env::remove_var("INTUTIC_DECIDE_MODEL_DIGEST");
     std::env::remove_var("INTUTIC_DECIDE_MAX_RESPONSE_STATE_BYTES");
     intutic_proxy::decide::gateway::install_from_env();

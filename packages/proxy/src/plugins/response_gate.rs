@@ -171,8 +171,13 @@ pub enum DenialReason {
         tool: String,
         denial: crate::plugins::anomaly::graph_detectors::NodeKindDenial,
     },
-    /// The body did not parse, so the gate could not show it carried no denied
-    /// call. Only ever produced when `fail_closed` is set.
+    /// The body, or a tool call's arguments in it, did not parse, so the gate
+    /// could not show it carried no denied call. Produced for a body only when
+    /// `fail_closed` is set, and for a call whose JSON-shaped arguments
+    /// serde_json cannot read beside readable ones, likewise. On a stream: a
+    /// held block with such arguments, by each refusing check that held it (a
+    /// decide rule only under `fail_closed`), and a `data:` line nested too
+    /// deep to read while any refusing check is in force.
     Unparseable,
 }
 
@@ -416,7 +421,7 @@ impl Denial {
                 denial.rule
             ),
             DenialReason::Unparseable => format!(
-                "Response blocked by anomaly policy [{}]: response body did not parse, and a tool deny list, SSO group policy or SQL guard is in force — cannot show it carries no forbidden call",
+                "Response blocked by anomaly policy [{}]: the response body or a tool call's arguments did not parse, and a response-gate policy is in force — cannot show it carries no forbidden call",
                 AnomalyKind::UnauthorizedTool.as_str()
             ),
         }
@@ -492,8 +497,8 @@ impl Denial {
                 denial.reason, denial.rule
             ),
             DenialReason::Unparseable => {
-                "[Intutic] The model's response could not be parsed, and a tool deny list, SSO group policy or SQL guard is in force \
-                 for this agent role, so the proxy could not show the response carried no forbidden \
+                "[Intutic] The model's response, or a tool call's arguments in it, could not be parsed, and a response-gate policy \
+                 is in force for this agent role, so the proxy could not show the response carried no forbidden \
                  tool call. The response was withheld. Retry the request."
                     .to_string()
             }
@@ -685,6 +690,19 @@ pub fn gate_stream_line(
     })
 }
 
+/// A `data:` line nested past serde_json's depth limit. No stream gate can
+/// read it, so a tool call it opens would be seen by none of them; the caller
+/// refuses it while a refusing check is in force.
+pub fn deep_data_line(line: &str) -> bool {
+    let Some(data) = line.strip_prefix("data:") else {
+        return false;
+    };
+    // Nesting past 128 levels needs more than 128 openers: most lines stop here.
+    data.bytes().filter(|b| matches!(b, b'{' | b'[')).count() > 128
+        && serde_json::from_str::<Value>(data.trim())
+            .is_err_and(|e| crate::manifest::is_depth_error(&e))
+}
+
 /// Evaluate a complete, parsed response body against the hook-rule guardrails
 /// in force (`plugins::hook_rules`).
 ///
@@ -814,11 +832,10 @@ pub struct CommandGate {
 
 /// What a shell call's arguments run that `allow` does not cover.
 pub(crate) fn commands_outside(args: &Value, allow: &[String]) -> Vec<String> {
-    // Every key: which one a harness runs is not known here.
-    let commands: Vec<&str> = crate::manifest::COMMAND_KEYS
+    // Every key, in any letter case: which one a harness runs is not known here.
+    let commands: Vec<String> = crate::manifest::COMMAND_KEYS
         .iter()
-        .filter_map(|k| args.get(*k).and_then(Value::as_str))
-        .filter(|c| !c.is_empty())
+        .flat_map(|k| crate::manifest::keyed(args, &[k]))
         .collect();
     if commands.is_empty() {
         return vec!["(no command)".to_string()];
@@ -2586,6 +2603,40 @@ mod lld75_arg_gate_tests {
         assert!(gates
             .check("Read", &serde_json::json!({ "file_path": "a" }))
             .is_none());
+    }
+
+    #[test]
+    fn a_command_key_is_read_whatever_its_case() {
+        let mut gates = command_gates();
+        assert!(gates
+            .check("Bash", &json!({ "Command": "git status" }))
+            .is_none());
+        let long_s_script = format!("{}cript", char::from_u32(0x17f).unwrap());
+        for input in [
+            json!({ "Command": "git push" }),
+            json!({ long_s_script: "git push" }),
+            json!({ "command": "git status", "COMMAND": "git push" }),
+        ] {
+            let refused = gates.check("Bash", &input);
+            let Some(DenialReason::CommandNotAllowed { commands, .. }) = refused else {
+                panic!("{input}: {refused:?}");
+            };
+            assert_eq!(commands, vec!["git push"], "{input}");
+        }
+        // A quote opened in one spelling hides nothing in the other: each value is read on its own.
+        for input in [
+            json!({ "COMMAND": "git status '", "command": "git push #'" }),
+            json!({ "COMMAND": "git push #'", "command": "git status '" }),
+        ] {
+            let refused = gates.check("Bash", &input);
+            let Some(DenialReason::CommandNotAllowed { commands, .. }) = refused else {
+                panic!("{input}: {refused:?}");
+            };
+            assert!(
+                commands.iter().any(|c| c == "git push"),
+                "{input}: {commands:?}"
+            );
+        }
     }
 
     #[test]

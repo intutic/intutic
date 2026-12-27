@@ -160,7 +160,7 @@ process.exit(1)
     expect(result.remediation).toBe('pipx install cisco-ai-skill-scanner')
   })
 
-  it('passes and reports the version when the binary is present', async () => {
+  it.skipIf(process.platform === 'win32')('passes and reports the version when the binary is present', async () => {
     process.env.PATH = `${binDir}:${originalPath ?? ''}`
     const result = await checkCiscoScanner()
     expect(result.passed).toBe(true)
@@ -296,7 +296,7 @@ describe('runDoctor on an open-core install', () => {
   }, 30_000)
 })
 
-describe('linuxCaTrustInstalled', () => {
+describe.skipIf(process.platform === 'win32')('linuxCaTrustInstalled', () => {
   const readerFor = (present: string) => (path: string) => {
     if (path === present) return '-----BEGIN CERTIFICATE-----'
     throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })

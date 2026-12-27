@@ -34,7 +34,7 @@ import type { IntuticConfig } from '@intutic/shared-types'
 import { log } from '../lib/logger.js'
 import { reportDisconnect } from '../lib/deviceReport.js'
 import { linuxConnectCaRemoval, removeLinuxConnectCaTrust } from '../lib/caTrust.js'
-import { getRawProcessList } from '../lib/process.js'
+import { getRawProcessList, parseProcessOutput } from '../lib/process.js'
 import { clearCredentials, loadConfig, loadCredentials, saveConfig } from '../config/store.js'
 import { getCredentialsPath, getIntuticDir } from '../config/paths.js'
 import { getServicePaths, uninstallDaemon, uninstallMcpDaemon, uninstallProxyService, type ServiceTarget } from './install-daemon.js'
@@ -194,11 +194,22 @@ export function caStaysTrusted(err: unknown): boolean {
 /** Long enough to type a password at the keychain prompt; with no screen to show it on, `security` waits forever. */
 const SECURITY_PROMPT_MS = 120_000
 
+/** Every Node process with its command line, which `tasklist` does not give. */
+function windowsNodeProcesses(): Array<{ pid: number; command: string }> {
+  // Not Get-CimInstance: loading its module can take PowerShell 10 seconds or more.
+  const list = `([wmisearcher]"select ProcessId,CommandLine from Win32_Process where Name='node.exe'").Get() | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }`
+  try {
+    const out = execFileSync('powershell', ['-NoProfile', '-Command', list], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 })
+    return parseProcessOutput(out, 'linux')
+  } catch {
+    return []
+  }
+}
+
 /** PIDs of `intutic connect` processes other than this one. */
 function runningConnects(): number[] {
-  if (process.platform === 'win32') return []
-  return getRawProcessList()
-    .filter(({ pid, command }) => pid !== process.pid && /(?:^|[\\/\s])intutic(?:\.js|\.cjs|\.mjs)?\s+connect\b|cli\.js\s+connect\b/.test(command))
+  return (process.platform === 'win32' ? windowsNodeProcesses() : getRawProcessList())
+    .filter(({ pid, command }) => pid !== process.pid && /(?:^|[\\/\s])intutic(?:\.js|\.cjs|\.mjs)?\s+connect\b|cli\.js"?\s+connect\b/.test(command))
     .map(({ pid }) => pid)
 }
 

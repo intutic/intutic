@@ -4,23 +4,17 @@
  * @module
  */
 import * as net from 'node:net'
-import * as path from 'node:path'
-import * as os from 'node:os'
-
-function getSocketPath(): string {
-  return process.env['MCP_DAEMON_SOCKET'] ??
-    path.join(os.homedir(), '.intutic', 'mcp-proxy.sock')
-}
+import { socketToConnectTo } from './daemonSocket.js'
 
 /**
- * Sends a JSON-RPC request to the mcp-daemon Unix domain socket.
+ * Sends a JSON-RPC request to the mcp-daemon socket.
  */
 export function callDaemonSocket<T = unknown>(
   method: string,
   params: Record<string, unknown>,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
-    const socket = net.createConnection(getSocketPath())
+    const socket = net.createConnection(socketToConnectTo())
     socket.setEncoding('utf8')
 
     let buffer = ''

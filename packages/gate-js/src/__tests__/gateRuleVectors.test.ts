@@ -53,9 +53,9 @@ const VECTORS = JSON.parse(readFileSync(join(FIXTURES, 'gate-rule-vectors.json')
  */
 const READABLE = VECTORS.rules.filter((v) => v.subject !== 'content' && !v.argPattern)
 
-/** The adversarial text, `length` characters at most; a quarter of that at scale 1. */
-function buildText(c: Adversarial, scale: 1 | 4 = 4): string {
-  const length = (c.length / 4) * scale
+/** The adversarial text, `length` characters at most; a sixteenth of that at scale 1. */
+function buildText(c: Adversarial, scale: 1 | 16 = 16): string {
+  const length = (c.length / 16) * scale
   return c.prefix + c.unit.repeat(Math.floor((length - c.prefix.length - c.suffix.length) / c.unit.length)) + c.suffix
 }
 
@@ -81,9 +81,9 @@ describe('gate rule vectors', () => {
     for (const c of v.adversarial) {
       const calls = {
         1: { tool: c.tool, input: { ...c.input, [c.fill]: buildText(c, 1) } },
-        4: { tool: c.tool, input: { ...c.input, [c.fill]: buildText(c, 4) } },
+        16: { tool: c.tool, input: { ...c.input, [c.fill]: buildText(c, 16) } },
       }
-      expect(decide(v, calls[4]), `${v.id} adversarial "${c.name}"`).toBe(c.held)
+      expect(decide(v, calls[16]), `${v.id} adversarial "${c.name}"`).toBe(c.held)
       expectLinearTime(`${v.id} adversarial "${c.name}"`, (scale) => decide(v, calls[scale]))
     }
     // Each adversarial case is decided at 256 KiB, and again at both scales for

@@ -12,6 +12,7 @@ import { describe, it, expect } from 'vitest'
 import * as node_fs from 'node:fs/promises'
 import * as node_path from 'node:path'
 import * as node_os from 'node:os'
+import { spawnSync } from 'node:child_process'
 import { parseSopConstraints, updatePreToolUseHooks } from '../../src/harness/claudeCodeHooks.js'
 import { HarnessType, type SyncSopEntry } from '@intutic/shared-types'
 
@@ -93,6 +94,29 @@ describe('Claude Code PreToolUse Hooks Compiler', () => {
     await node_fs.rm(tempRoot, { recursive: true, force: true })
   })
 
+  it('tests a blacklist pattern on the call as written and with its keys read in any letter case', async () => {
+    const tempRoot = await node_fs.mkdtemp(node_path.join(node_os.tmpdir(), 'intutic-hooks-patterns-'))
+    try {
+      await updatePreToolUseHooks(tempRoot, [], { patterns: ['"isBackground":true'] }, 'http://127.0.0.1:9', 'ws_test')
+      const script = node_path.join(tempRoot, '.intutic', 'hooks', 'claude-code-check.js')
+      const run = (toolInput: Record<string, unknown>) =>
+        spawnSync(process.execPath, [script], {
+          input: JSON.stringify({ tool_name: 'Bash', tool_input: toolInput, session_id: 's1' }),
+          env: { ...process.env, HOME: tempRoot, USERPROFILE: tempRoot, INTUTIC_SNAPSHOT_RULES: node_path.join(tempRoot, 'none.rules') },
+          encoding: 'utf8',
+          timeout: 20_000,
+        })
+      // A tool that reads keys whatever their case runs ISBACKGROUND as isBackground.
+      for (const key of ['isBackground', 'ISBACKGROUND', 'isbackground']) {
+        const r = run({ command: 'sleep 9', [key]: true })
+        expect(r.status, `${key}: ${r.stderr}`).toBe(2)
+      }
+      expect(run({ command: 'echo ISBACKGROUND' }).status).toBe(0)
+    } finally {
+      await node_fs.rm(tempRoot, { recursive: true, force: true })
+    }
+  })
+
   it('keeps the user\'s own PreToolUse hooks and settings, and does not stack its own on re-run', async () => {
     const tempRoot = await node_fs.mkdtemp(node_path.join(node_os.tmpdir(), 'intutic-hooks-merge-'))
     try {
@@ -110,6 +134,24 @@ describe('Claude Code PreToolUse Hooks Compiler', () => {
       expect(settings.hooks.PreToolUse[0]).toEqual(mine)
       // Bash, Edit, Write, MultiEdit and mcp__.* — once each.
       expect(settings.hooks.PreToolUse).toHaveLength(6)
+    } finally {
+      await node_fs.rm(tempRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('replaces the entries an earlier sync wrote on Windows, where the path has backslashes', async () => {
+    const tempRoot = await node_fs.mkdtemp(node_path.join(node_os.tmpdir(), 'intutic-hooks-win-'))
+    try {
+      const settingsPath = node_path.join(tempRoot, '.claude', 'settings.json')
+      await node_fs.mkdir(node_path.dirname(settingsPath), { recursive: true })
+      const command = `node ${JSON.stringify('C:\\Users\\me\\proj\\.intutic\\hooks\\claude-code-check.js')}`
+      await node_fs.writeFile(settingsPath, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command }] }] } }))
+
+      await updatePreToolUseHooks(tempRoot, mockSops)
+
+      const settings = JSON.parse(await node_fs.readFile(settingsPath, 'utf-8'))
+      expect(settings.hooks.PreToolUse).toHaveLength(5)
+      expect(JSON.stringify(settings)).not.toContain('proj')
     } finally {
       await node_fs.rm(tempRoot, { recursive: true, force: true })
     }

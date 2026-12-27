@@ -5,6 +5,7 @@ import * as os from 'node:os'
 import * as fs from 'node:fs/promises'
 import * as http from 'node:http'
 import { callDaemonSocket } from '../../daemonClient.js'
+import { socketToListenOn } from '../../daemonSocket.js'
 import { PolicyClient } from '../../policy.js'
 import { GovernanceEmitter } from '../../emitter.js'
 import { ToolCallInterceptor } from '../../interceptor.js'
@@ -185,7 +186,7 @@ describe('Daemon-Shim Integration Tests', () => {
 
     // Start daemon socket server
     server = socketServerModule.createSocketServer()
-    await new Promise<void>((resolve) => server.listen(socketPath, () => resolve()))
+    await new Promise<void>((resolve) => server.listen(socketToListenOn(), () => resolve()))
 
     // daemon/index.ts is the only production caller of startBatcher(), and this
     // file builds the daemon from createSocketServer() directly. Without this

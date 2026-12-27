@@ -963,7 +963,7 @@ intutic traces list [options]
 The mode depends only on whether `intutic login` has stored credentials, not on whether `intutic connect` is running:
 
 - **Connected mode** (logged in) queries the control plane and shows Trace ID, Timestamp, Model, Action, Score, and Cost. `--verdict` is ignored. If the request fails, the command exits with status `1`.
-- **Local mode** (not logged in) reads the proxy's daily trace files, `~/.intutic/logs/traces-YYYY-MM-DD.jsonl` (`%APPDATA%\intutic\logs\` on Windows), newest first, and shows Trace ID, Timestamp, Model, Verdict, and Cost. There is no compliance score locally. `--model` must match the requested model exactly. It warns when a day's file reached the proxy's 64 MB daily limit (later traces that day were dropped, so the count is a minimum) and when lines could not be parsed. Passing `--action`, or a `--verdict` value not in the list, exits with status `1`.
+- **Local mode** (not logged in) reads the proxy's daily trace files, `~/.intutic/logs/traces-YYYY-MM-DD.jsonl`, newest first, and shows Trace ID, Timestamp, Model, Verdict, and Cost. There is no compliance score locally. `--model` must match the requested model exactly. It warns when a day's file reached the proxy's 64 MB daily limit (later traces that day were dropped, so the count is a minimum) and when lines could not be parsed. Passing `--action`, or a `--verdict` value not in the list, exits with status `1`.
 
 **Examples:**
 
@@ -4750,8 +4750,8 @@ intutic chaos run <file> [--sandbox-image <image>] [--out <report.json>] [--keep
 
 | Option | Description |
 |--------|-------------|
-| `--sandbox-image <image>` | Sandbox image; must contain the agent. Overrides the experiment's `sandbox_image`. Default: the [`intutic exec --sandbox`](#intutic-exec) image. For a Node agent, extend `intutic/sandbox:<CLI version>-node` ([Bring your agent](/guide/chaos-engineering#bring-your-agent)). |
-| `--out <report.json>` | Where to write the JSON report. Default: `intutic-chaos/report-<name>-<timestamp>.json` under the OS temp directory. The path is printed. |
+| `--sandbox-image <image>` | Sandbox image; must contain the agent. Overrides the experiment's `sandbox_image`, and an experiment's `sandbox_image` other than the CLI's own images is used only when this flag names it too. Default: the [`intutic exec --sandbox`](#intutic-exec) image. For a Node agent, extend `intutic/sandbox:<CLI version>-node` ([Bring your agent](/guide/chaos-engineering#bring-your-agent)). |
+| `--out <report.json>` | Where to write the JSON report. Default: `intutic-chaos/report-<name>-<timestamp>.json` under the OS temp directory, in a folder only you can read; the run refuses one owned by another user. The path is printed. |
 | `--keep` | Keep each repetition's git worktree instead of removing it. |
 | `--junit <file>` | Also write the result as JUnit XML: one test case per probe, failed when the probe did not pass every faulted repetition, skipped when it was not evaluated. An invalid or aborted run adds an erroring `verdict` case. An uploaded run adds a `gate` case with the workspace's check; a failed check fails it only under `--check`. |
 | `--markdown <file>` | Also write a Markdown summary (verdict, score, probes, warnings), for a pull request or a CI job summary. |
@@ -4845,7 +4845,7 @@ intutic chaos trial <run> <suggestion> [experiment] [--sandbox-image <image>] [-
 
 | Option | Description |
 |--------|-------------|
-| `--sandbox-image <image>` | Sandbox image; overrides the experiment's `sandbox_image`. |
+| `--sandbox-image <image>` | Sandbox image; overrides the experiment's `sandbox_image`, which is used only when it is one of the CLI's own images or this flag names it too. |
 | `--yes` | Do not ask before running. Nothing is asked without a terminal. |
 | `--workspace-policy` | Enforce the workspace's served rule files in every repetition, as `chaos run --workspace-policy` does. |
 

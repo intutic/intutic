@@ -39,7 +39,7 @@ function run(
     const child = execFile(
       process.execPath,
       ['--import', TSX, CLI, ...args],
-      { cwd, env: { ...process.env, HOME: home, INTUTIC_DEV: '', NO_COLOR: '1', ...extraEnv }, timeout: 30_000 },
+      { cwd, env: { ...process.env, HOME: home, USERPROFILE: home, INTUTIC_DEV: '', NO_COLOR: '1', ...extraEnv }, timeout: 30_000 },
       (err, stdout, stderr) => {
         const code = err ? (typeof err.code === 'number' ? err.code : 1) : 0
         done({ code, stdout, stderr })
@@ -89,7 +89,7 @@ describe('intutic CLI parsing', () => {
     expect(optionFlags(shortcut.stdout)).toEqual(optionFlags(full.stdout))
   }, 30_000)
 
-  it('lets install-daemon --proxy run without a workspace or key', async () => {
+  it.skipIf(process.platform === 'win32')('lets install-daemon --proxy run without a workspace or key', async () => {
     const res = await run(['install-daemon', '--proxy', '--dry-run', '--binary-path', '/opt/intutic/bin/intutic-proxy'])
     expect(res.stderr).not.toContain('--workspace-id')
     expect(res.code).toBe(0)
@@ -98,7 +98,7 @@ describe('intutic CLI parsing', () => {
 
   // From the command line to the service file: dropped anywhere on the way,
   // an `enforce` would be left out and nothing would say so.
-  it('puts --egress-mode and --egress-allow into the proxy service file', async () => {
+  it.skipIf(process.platform === 'win32')('puts --egress-mode and --egress-allow into the proxy service file', async () => {
     const res = await run([
       'daemon', 'install', '--proxy', '--dry-run', '--binary-path', '/opt/intutic/bin/intutic-proxy',
       '--egress-mode', 'enforce', '--egress-allow', '127.0.0.1,.internal.corp',
@@ -176,6 +176,21 @@ describe('intutic skill scan-staged', () => {
 })
 
 describe('intutic exec without a login', () => {
+  // What npm installs on Windows is a .cmd file, which starts through cmd.exe.
+  it.runIf(process.platform === 'win32')('hands an agent installed as a .cmd file its arguments as they are', async () => {
+    const dir = join(home, 'an agent')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'agent.js'), 'console.log("ARGS " + JSON.stringify(process.argv.slice(2)))')
+    await writeFile(join(dir, 'agent.cmd'), '@node "%~dp0agent.js" %*\r\n')
+    const args = ['fix the tests', 'a&b|c>d', '%PATH%', 'say "hi"', 'C:\\dir\\', '']
+    const PATH = `${dir};${process.env.PATH}`
+    for (const exe of ['agent', join(dir, 'agent.cmd')]) {
+      const res = await run(['exec', '--', exe, ...args], here, { PATH, INTUTIC_PROXY_URL: '' })
+      expect(res.stdout).toContain(`ARGS ${JSON.stringify(args)}`)
+      expect(res.code).toBe(0)
+    }
+  }, 60_000)
+
   it('points the agent at the proxy and leaves its own provider key in place', async () => {
     const script = 'process.stdout.write("RESULT " + process.env.ANTHROPIC_BASE_URL + " " + process.env.ANTHROPIC_API_KEY)'
     const res = await run(['exec', '--', process.execPath, '-e', script], here, {

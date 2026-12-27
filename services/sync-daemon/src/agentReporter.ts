@@ -16,6 +16,7 @@
  */
 
 import { readFile, readdir, access, open } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { newIso } from '@intutic/id'
@@ -258,7 +259,7 @@ export async function fetchLocalProxyInstanceId(): Promise<string | null> {
 
 /** Count `.wasm` rules under `~/.intutic/wasm` (best-effort). */
 async function countWasmRules(): Promise<number> {
-  const dir = join(process.env.HOME ?? '', '.intutic', 'wasm')
+  const dir = join(homedir(), '.intutic', 'wasm')
   try {
     const entries = await readdir(dir)
     return entries.filter((e) => e.endsWith('.wasm')).length

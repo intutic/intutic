@@ -271,6 +271,10 @@ export function continueConfigPath(): string {
 }
 
 export function gooseConfigPath(): string {
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || node_path.join(node_os.homedir(), 'AppData', 'Roaming')
+    return node_path.join(appData, 'Block', 'goose', 'config', 'config.yaml')
+  }
   return node_path.join(node_os.homedir(), '.config', 'goose', 'config.yaml')
 }
 

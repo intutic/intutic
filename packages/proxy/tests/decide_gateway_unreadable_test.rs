@@ -94,7 +94,7 @@ async fn an_unreadable_decide_line_refuses_every_response() {
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&sops_dir).unwrap();
     std::fs::write(sops_dir.join("broken.md"), SOP).unwrap();
-    std::env::set_var("HOME", &home);
+    std::env::set_var(intutic_proxy::paths::HOME_VAR, &home);
     std::env::set_var("OPENAI_UPSTREAM_URL", upstream.uri());
     std::env::set_var("OPENAI_API_KEY", ["test", "-operator-", "key"].concat());
     std::env::set_var("CONTROL_PLANE_URL", cp.uri());

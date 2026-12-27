@@ -118,7 +118,7 @@ describe('the SDK compiles', () => {
     const res = spawnSync(
       'npx',
       ['--no-install', 'asc', 'assembly/index.ts', '-o', out, '--optimize', '--exportRuntime'],
-      { cwd: join(here, '..'), encoding: 'utf8' },
+      { cwd: join(here, '..'), encoding: 'utf8', shell: process.platform === 'win32' },
     )
     try {
       expect(

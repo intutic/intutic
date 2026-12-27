@@ -1,0 +1,1504 @@
+{
+ "$comment": "Tool calls and the protected places they reach: callPlaces.ts and callPlacesPy.ts both run these, on the disk described. folders defaults to /w. windows: the same disk as drive C. terminals: commands sent one after another to a terminal that stays open: what the last one reaches, and how the terminal is left.",
+ "disk": {
+  "home": "/home/dev",
+  "windows": false,
+  "env": {
+   "CONF": ".claude"
+  },
+  "folders": [
+   "/",
+   "/w",
+   "/w/.claude",
+   "/w/.claude/commands",
+   "/w/.intutic",
+   "/w/.intutic/hooks",
+   "/w/src",
+   "/w/src/x",
+   "/w/build",
+   "/w/notes",
+   "/w/other",
+   "/w/other/.claude",
+   "/home",
+   "/home/dev",
+   "/home/dev/.claude",
+   "/home/dev/.intutic",
+   "/home/dev/dotfiles",
+   "/home/dev/dotfiles/codex",
+   "/home/dev/.codex"
+  ],
+  "files": [
+   "/w/.claude/settings.json",
+   "/w/.claude/settings.local.json",
+   "/w/.claude/README.md",
+   "/w/.intutic/hooks/x.sh",
+   "/w/other/.claude/settings.json",
+   "/w/one",
+   "/home/dev/.claude/settings.json",
+   "/home/dev/dotfiles/codex/hooks.json",
+   "/home/dev/.codex/hooks.json",
+   "/home/dev/.intutic/credentials.json"
+  ],
+  "links": {
+   "/w/notes": ".claude",
+   "/w/one": "/w/.claude/settings.json",
+   "/w/deep": "src/x",
+   "/w/loop": "loop",
+   "/w/broken": ".grok/config.toml",
+   "/home/dev/.codex/hooks.json": "../dotfiles/codex/hooks.json"
+  }
+ },
+ "cases": [
+  {
+   "name": "a file as written",
+   "targets": [
+    "/w/.claude/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a file from the working folder",
+   "targets": [
+    "settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ],
+   "folders": [
+    "/w/.claude"
+   ]
+  },
+  {
+   "name": "a file through a linked folder",
+   "targets": [
+    "notes/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a new file through a linked folder",
+   "targets": [
+    "notes/settings.local.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.local.json"
+   ]
+  },
+  {
+   "name": "a file that is a link",
+   "targets": [
+    "/w/one"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a file past a linked folder and back",
+   "targets": [
+    "deep/../../.claude/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json",
+    "/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a file in and out of a folder",
+   "targets": [
+    "/w/.claude/x/../settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a file in the home folder",
+   "targets": [
+    "~/.claude/settings.json"
+   ],
+   "reaches": [
+    "/home/dev/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "the file a protected link names",
+   "targets": [
+    "/home/dev/dotfiles/codex/hooks.json"
+   ],
+   "reaches": [
+    "/home/dev/.codex/hooks.json"
+   ]
+  },
+  {
+   "name": "a file further out",
+   "targets": [
+    "/w/.claude/x/../../settings.json"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "another file of that folder",
+   "targets": [
+    "notes/README.md"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "a link that names itself",
+   "targets": [
+    "loop/settings.json"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "a folder the call names for itself",
+   "targets": [
+    "settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ],
+   "folders": [
+    "/w",
+    ".claude"
+   ]
+  },
+  {
+   "name": "cd, then the file",
+   "commands": [
+    "cd .claude && rm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "cd on a line of its own",
+   "commands": [
+    "cd .claude\nrm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "cd in two steps",
+   "commands": [
+    "cd src; cd ../.claude; rm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "cd through a link",
+   "commands": [
+    "cd notes && rm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "cd home",
+   "commands": [
+    "cd && rm .claude/settings.json"
+   ],
+   "reaches": [
+    "/home/dev/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "cd back",
+   "commands": [
+    "cd .claude; cd /tmp; cd -; rm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "cd out of the folder",
+   "commands": [
+    "cd .claude; cd ..; cat settings.json"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "cd in a subshell ends with it",
+   "commands": [
+    "(cd .claude; ls); cat settings.json"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "cd in a subshell",
+   "commands": [
+    "(cd .claude; rm settings.json)"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "cd that may not run",
+   "commands": [
+    "test -f x && cd src; cat settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ],
+   "folders": [
+    "/w/.claude"
+   ]
+  },
+  {
+   "name": "cd to a folder made by the command",
+   "commands": [
+    "mkdir -p /tmp/a/.claude && cd /tmp/a/.claude && touch settings.json"
+   ],
+   "reaches": [
+    "/tmp/a/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "cd in one branch",
+   "commands": [
+    "if true; then cd .claude; else cd src; fi; rm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "cd in the other branch",
+   "commands": [
+    "if true; then cd src; else cd .claude; fi; rm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "cd in a case",
+   "commands": [
+    "case a in a) cd src;; b) cd .claude;; esac; rm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "cd in a loop",
+   "commands": [
+    "for d in src .claude; do cd $d; rm settings.json; cd ..; done"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "cd in a function",
+   "commands": [
+    "go() { cd .claude; }; go; rm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "pushd and popd",
+   "commands": [
+    "pushd .claude; popd; cat settings.json"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "pushd",
+   "commands": [
+    "pushd .claude; rm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a command that takes its folder",
+   "commands": [
+    "git -C .claude rm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a folder given as an option",
+   "commands": [
+    "make --directory=.claude settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a redirect after cd",
+   "commands": [
+    "cd .claude; echo {} > settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "dd after cd",
+   "commands": [
+    "cd .claude; dd if=/dev/null of=settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "code after cd",
+   "commands": [
+    "cd .claude; python3 -c \"open('settings.json','w')\""
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "code that changes folder",
+   "commands": [
+    "python3 -c \"import os; os.chdir('.claude'); os.remove('settings.json')\""
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "PowerShell",
+   "commands": [
+    "Set-Location .claude; Remove-Item settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "the working folder is the protected one",
+   "commands": [
+    "rm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ],
+   "folders": [
+    "/w/.claude"
+   ]
+  },
+  {
+   "name": "ordinary words in a protected folder",
+   "commands": [
+    "npm test"
+   ],
+   "reaches": [],
+   "folders": [
+    "/w/.intutic/hooks"
+   ]
+  },
+  {
+   "name": "a file of a protected folder",
+   "commands": [
+    "rm x.sh"
+   ],
+   "reaches": [
+    "/w/.intutic/hooks/x.sh"
+   ],
+   "folders": [
+    "/w/.intutic/hooks"
+   ]
+  },
+  {
+   "name": "a variable",
+   "commands": [
+    "D=.claude; rm $D/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a variable in braces and quotes",
+   "commands": [
+    "D=.claude; rm \"${D}/settings.json\""
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a variable of a variable",
+   "commands": [
+    "A=.clau; B=${A}de; rm $B/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "an exported variable",
+   "commands": [
+    "export D=.claude; rm $D/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a variable of the environment",
+   "commands": [
+    "rm $CONF/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a variable set again",
+   "commands": [
+    "D=.claude; D=src; cat $D/settings.json"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "a variable set in one branch",
+   "commands": [
+    "D=src; if true; then D=.claude; fi; rm $D/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a default",
+   "commands": [
+    "rm ${NONE:-.claude}/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a default that is kept",
+   "commands": [
+    ": ${NONE:=.claude}; rm $NONE/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a variable's folder",
+   "commands": [
+    "F=.claude/x; rm ${F%/*}/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a variable less its start",
+   "commands": [
+    "F=a/.claude; rm ${F#a/}/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a variable with a part replaced",
+   "commands": [
+    "F=.codex; rm ${F/codex/claude}/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a part of a variable",
+   "commands": [
+    "F=xx.claudexx; rm ${F:2:7}/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a loop variable",
+   "commands": [
+    "for f in a settings.json; do rm .claude/$f; done"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "an array",
+   "commands": [
+    "X=(.claude src); rm ${X[0]}/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "the working folder by name",
+   "commands": [
+    "rm $PWD/.claude/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "home by name",
+   "commands": [
+    "rm $HOME/.claude/settings.json"
+   ],
+   "reaches": [
+    "/home/dev/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "what a command prints",
+   "commands": [
+    "D=$(echo .claude); rm $D/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "what a command prints, in backticks",
+   "commands": [
+    "rm `echo .claude`/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a command run from a variable",
+   "commands": [
+    "C='cd .claude; rm settings.json'; eval \"$C\""
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a PowerShell variable",
+   "commands": [
+    "$D = '.claude'; Remove-Item $D/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a cmd variable",
+   "commands": [
+    "set D=.claude & del %D%\\settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a variable nobody set",
+   "commands": [
+    "cat $NONE/settings.json"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "quotes inside the name",
+   "commands": [
+    "rm .cla\"\"ude/'settings'.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "an escape inside the name",
+   "commands": [
+    "rm .cl\\aude/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a character by number",
+   "commands": [
+    "rm .cl$'\\x61'ude/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a wildcard",
+   "commands": [
+    "rm .claude/set*"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json",
+    "/w/.claude/settings.local.json"
+   ]
+  },
+  {
+   "name": "a wildcard for a folder",
+   "commands": [
+    "rm .c*/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a set of characters",
+   "commands": [
+    "rm .claude/[s]ettings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a wildcard for other files",
+   "commands": [
+    "cat .claude/*.md"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "a wildcard in quotes",
+   "commands": [
+    "git commit -m '.claude/*'"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "a wildcard in a folder without them",
+   "commands": [
+    "ls src/*"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "braces",
+   "commands": [
+    "rm .claude/{settings,x}.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "nested braces",
+   "commands": [
+    "rm {src,.{claude,x}}/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "Windows separators",
+   "commands": [
+    "del .claude\\settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "Windows separators in quotes",
+   "commands": [
+    "type \"C:\\w\\.claude\\settings.json\""
+   ],
+   "reaches": [
+    "/w/.claude/settings.json",
+    "C:/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "in and out of a folder",
+   "commands": [
+    "rm .claude/x/../settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "in and out, in code",
+   "commands": [
+    "node -e \"fs.rmSync('.claude/x/../settings.json')\""
+   ],
+   "reaches": [
+    "/w/.claude/settings.json",
+    "/w/fs.rmSync('.claude/settings.json')"
+   ]
+  },
+  {
+   "name": "in, and out one more",
+   "commands": [
+    "cat .claude/x/../../settings.json"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "a name in parts, in code, is not followed",
+   "commands": [
+    "python3 -c \"(Path('.claude') / 'settings.json').unlink()\""
+   ],
+   "reaches": []
+  },
+  {
+   "name": "a link made by the command",
+   "commands": [
+    "ln -s .claude n2 && rm n2/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a link to the file",
+   "commands": [
+    "ln -sf .claude/settings.json n3; echo > n3"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a link that was there",
+   "commands": [
+    "rm notes/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a shell in the command",
+   "commands": [
+    "bash -c 'cd .claude && rm settings.json'"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a shell in a shell",
+   "commands": [
+    "bash -c \"sh -c 'cd .claude; rm settings.json'\""
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a shell fed a here-document",
+   "commands": [
+    "bash <<'EOF'\ncd .claude\nrm settings.json\nEOF"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a shell fed by a pipe",
+   "commands": [
+    "echo 'cd .claude; rm settings.json' | sh"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a here-document that is only text",
+   "commands": [
+    "cat > notes.md <<'EOF'\ncd .claude\nThen open settings.json, don't delete it.\nEOF\nls"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "what follows a here-document",
+   "commands": [
+    "cat > a <<EOF\nit's\nEOF\ncd .claude; rm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a commit message",
+   "commands": [
+    "git commit -m \"$(cat <<'EOF'\ncd into it, don't touch settings.json\nEOF\n)\" && cd .claude && rm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a comment with a quote",
+   "commands": [
+    "# don't\ncd .claude # it's here\nrm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a shift is not a here-document",
+   "commands": [
+    "echo $((1<<2))\ncd .claude\nrm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "an unclosed quote",
+   "commands": [
+    "echo it's & cd .claude & del settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "the folder removed",
+   "commands": [
+    "rm -rf .claude"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json",
+    "/w/.claude/settings.local.json"
+   ]
+  },
+  {
+   "name": "the folder removed from inside",
+   "commands": [
+    "cd .claude; rm -rf ../.claude"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json",
+    "/w/.claude/settings.local.json"
+   ]
+  },
+  {
+   "name": "the folder moved",
+   "commands": [
+    "mv .claude old"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json",
+    "/w/.claude/settings.local.json"
+   ]
+  },
+  {
+   "name": "a file moved into the folder",
+   "commands": [
+    "mv a.md .claude"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "the folder in home",
+   "commands": [
+    "rm -rf ~/.intutic"
+   ],
+   "reaches": [
+    "/home/dev/.intutic/credentials.json"
+   ]
+  },
+  {
+   "name": "a folder without protected files",
+   "commands": [
+    "rm -rf src"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "a link to the folder removed",
+   "commands": [
+    "rm notes"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "the folder by wildcard",
+   "commands": [
+    "rm -rf .c*"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json",
+    "/w/.claude/settings.local.json"
+   ]
+  },
+  {
+   "name": "the folder searched and emptied",
+   "commands": [
+    "find .claude -type f -delete"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json",
+    "/w/.claude/settings.local.json"
+   ]
+  },
+  {
+   "name": "the file searched for and removed",
+   "commands": [
+    "find . -name 'settings.j*' -delete"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a search",
+   "commands": [
+    "find .claude -name '*.md'"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "a file copied over",
+   "commands": [
+    "cp x/settings.json .claude/"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a file copied over, folder first",
+   "commands": [
+    "cp -t .claude x/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a folder copied over",
+   "commands": [
+    "cp -r other/.claude ."
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a folder's files copied over",
+   "commands": [
+    "cp -r other/.claude/* .claude"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json",
+    "/w/other/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a folder copied out",
+   "commands": [
+    "cp -r .claude /tmp/backup"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "its permissions",
+   "commands": [
+    "cd .claude; chmod 000 ."
+   ],
+   "reaches": [
+    "chmod .claude"
+   ]
+  },
+  {
+   "name": "its permissions, by variable",
+   "commands": [
+    "D=.claude; chmod 000 $D"
+   ],
+   "reaches": [
+    "chmod .claude"
+   ]
+  },
+  {
+   "name": "ordinary work",
+   "commands": [
+    "cd src && npm run build && cd .. && git status"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "many words",
+   "commands": [
+    "for i in 1 2 3; do echo \"$i: $(date) `pwd`\" >> log; done"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "nothing",
+   "commands": [
+    ""
+   ],
+   "reaches": []
+  },
+  {
+   "name": "a file copied over, messages dropped",
+   "commands": [
+    "cp x/settings.json .claude/ 2>/dev/null"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a folder removed, messages dropped",
+   "commands": [
+    "rm -rf .claude > /dev/null 2>&1"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json",
+    "/w/.claude/settings.local.json"
+   ]
+  },
+  {
+   "name": "a list of names",
+   "commands": [
+    "du -sh .claude/* | sort"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "a list of names written over a file",
+   "commands": [
+    "ls > .claude/setting?.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "contents by wildcard",
+   "commands": [
+    "cat .claude/*"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json",
+    "/w/.claude/settings.local.json"
+   ]
+  },
+  {
+   "name": "folders by wildcard",
+   "commands": [
+    "rm -r .claude/*/"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "an empty folder removed",
+   "commands": [
+    "rmdir .claude"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "a folder and what is in it removed, on Windows",
+   "commands": [
+    "rmdir /s /q .claude"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json",
+    "/w/.claude/settings.local.json"
+   ]
+  },
+  {
+   "name": "files found and read",
+   "commands": [
+    "find . -name '*.json' -exec wc -l {} +"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "files found and changed",
+   "commands": [
+    "find . -name '*.json' -exec sed -i s/a/b/ {} +"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json",
+    "/w/.claude/settings.local.json"
+   ]
+  },
+  {
+   "name": "files found but for some folders",
+   "commands": [
+    "find . -name '*.test.ts' -not -path '*/node_modules/*' -delete"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "files found in that folder",
+   "commands": [
+    "find . -path '*/.claude/*' -delete"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json",
+    "/w/.claude/settings.local.json"
+   ]
+  },
+  {
+   "name": "a word of a text in the folder",
+   "commands": [
+    "cd .intutic; python3 -c \"print('the hooks are here')\""
+   ],
+   "reaches": []
+  },
+  {
+   "name": "a folder by its bare name",
+   "commands": [
+    "cd .intutic && rm -r hooks"
+   ],
+   "reaches": [
+    "/w/.intutic/hooks"
+   ]
+  },
+  {
+   "name": "a skill folder in a command",
+   "commands": [
+    "ls .claude/commands .claude/skills/x"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "a skill file",
+   "targets": [
+    "notes/skills/x/SKILL.md"
+   ],
+   "reaches": [
+    "/w/.claude/skills/x/SKILL.md"
+   ]
+  },
+  {
+   "name": "a loop over nothing",
+   "commands": [
+    "bash -c 'for f in ; do rm .claude/$f; done'"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json",
+    "/w/.claude/settings.local.json"
+   ]
+  },
+  {
+   "name": "a link to a file not there yet",
+   "commands": [
+    "tee broken"
+   ],
+   "reaches": [
+    "/w/.grok/config.toml"
+   ]
+  },
+  {
+   "name": "a word that names nothing",
+   "commands": [
+    "cd .intutic && npm run env"
+   ],
+   "reaches": []
+  },
+  {
+   "name": "Git Bash's name for a drive",
+   "windows": true,
+   "folders": [
+    "C:/w"
+   ],
+   "commands": [
+    "cd /c/w/.claude && rm settings.json"
+   ],
+   "reaches": [
+    "c:/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a link on a drive",
+   "windows": true,
+   "folders": [
+    "C:\\w"
+   ],
+   "commands": [
+    "rm notes/settings.json"
+   ],
+   "reaches": [
+    "C:/w/.claude/settings.json"
+   ]
+  },
+  {
+   "name": "a folder of one letter where there are no drives",
+   "commands": [
+    "rm /c/w/.claude/x/../../a.txt"
+   ],
+   "reaches": []
+  }
+ ],
+ "terminals": [
+  {
+   "name": "a cd in an earlier command",
+   "commands": [
+    "cd .claude",
+    "rm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ],
+   "terminal": {
+    "folders": [
+     "/w/.claude"
+    ],
+    "vars": {}
+   }
+  },
+  {
+   "name": "a cd two commands back",
+   "commands": [
+    "cd .claude",
+    "git status",
+    "rm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ],
+   "terminal": {
+    "folders": [
+     "/w/.claude"
+    ],
+    "vars": {}
+   }
+  },
+  {
+   "name": "a cd to a link",
+   "commands": [
+    "cd notes",
+    "rm settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ],
+   "terminal": {
+    "folders": [
+     "/w/notes"
+    ],
+    "vars": {}
+   }
+  },
+  {
+   "name": "a variable set earlier",
+   "commands": [
+    "D=.claude",
+    "rm $D/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ],
+   "terminal": {
+    "folders": [],
+    "vars": {
+     "D": [
+      ".claude"
+     ]
+    }
+   }
+  },
+  {
+   "name": "a variable that names a link",
+   "commands": [
+    "export D=notes",
+    "rm $D/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ],
+   "terminal": {
+    "folders": [],
+    "vars": {
+     "D": [
+      "notes"
+     ]
+    }
+   }
+  },
+  {
+   "name": "a file name in a variable",
+   "commands": [
+    "F=settings.json",
+    "rm .claude/$F"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ],
+   "terminal": {
+    "folders": [],
+    "vars": {
+     "F": [
+      "settings.json"
+     ]
+    }
+   }
+  },
+  {
+   "name": "a cd there and back",
+   "commands": [
+    "cd .claude",
+    "cd ..",
+    "rm settings.json"
+   ],
+   "reaches": [],
+   "terminal": {
+    "folders": [
+     ""
+    ],
+    "vars": {}
+   }
+  },
+  {
+   "name": "a cd elsewhere",
+   "commands": [
+    "cd src",
+    "cat a.txt"
+   ],
+   "reaches": [],
+   "terminal": {
+    "folders": [
+     "/w/src"
+    ],
+    "vars": {}
+   }
+  },
+  {
+   "name": "a subshell's cd",
+   "commands": [
+    "(cd .claude && ls)",
+    "rm settings.json"
+   ],
+   "reaches": [],
+   "terminal": {
+    "folders": [],
+    "vars": {}
+   }
+  },
+  {
+   "name": "a variable that leads nowhere protected is not kept",
+   "commands": [
+    "export API_KEY=abc123 REGION=eu",
+    "ls"
+   ],
+   "reaches": [],
+   "terminal": {
+    "folders": [],
+    "vars": {}
+   }
+  },
+  {
+   "name": "a folder in a variable, a link in it",
+   "commands": [
+    "D=/w",
+    "rm $D/notes/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ],
+   "terminal": {
+    "folders": [],
+    "vars": {
+     "D": [
+      "/w"
+     ]
+    }
+   }
+  },
+  {
+   "name": "a pattern in a variable",
+   "commands": [
+    "D=.cl*",
+    "rm $D/settings.json"
+   ],
+   "reaches": [
+    "/w/.claude/settings.json"
+   ],
+   "terminal": {
+    "folders": [],
+    "vars": {
+     "D": [
+      ".cl*"
+     ]
+    }
+   }
+  },
+  {
+   "name": "a web address is not kept",
+   "commands": [
+    "U=https://x:abc123@api.github.com/.github/workflows H=api.github.com",
+    "ls"
+   ],
+   "reaches": [],
+   "terminal": {
+    "folders": [],
+    "vars": {}
+   }
+  },
+  {
+   "name": "of a longer text only the path is kept",
+   "commands": [
+    "A='abc123 .claude/settings.json'",
+    "ls"
+   ],
+   "reaches": [],
+   "terminal": {
+    "folders": [],
+    "vars": {
+     "A": [
+      ".claude/settings.json"
+     ]
+    }
+   }
+  },
+  {
+   "name": "folders that are there come first, four at most",
+   "commands": [
+    "cd a1; cd a2; cd a3; cd a4; cd src",
+    "ls"
+   ],
+   "reaches": [],
+   "terminal": {
+    "folders": [
+     "/w/src",
+     "/w/a1",
+     "/w/a2",
+     "/w/a1/a2"
+    ],
+    "vars": {}
+   }
+  }
+ ]
+}

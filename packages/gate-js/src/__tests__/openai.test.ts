@@ -1133,7 +1133,7 @@ describe('real Runner over HTTP against a local Responses API stub', () => {
         proxy = spawn(proxyBinary, [], {
           env: {
             PATH: process.env.PATH ?? '',
-            HOME: proxyHome,
+            HOME: proxyHome, USERPROFILE: proxyHome,
             PORT: String(port),
             INTUTIC_STANDALONE: '1',
             OPENAI_UPSTREAM_URL: stub.url,

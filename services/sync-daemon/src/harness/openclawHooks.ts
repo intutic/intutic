@@ -173,8 +173,9 @@ async function intuticEvaluate(event, ctx) {
     try { logEvent('tool_blocked', tool, reason); } catch (e) {}
     throw new Error(reason);
   }
-  const command = params.command || params.cmd || params.script || '';
-  const direct = params.path || params.file_path || params.filePath || params.target || '';
+  // Each key in any letter case, every spelling of it (intuticArg).
+  const command = intuticArg(params, ['command', 'cmd', 'script']);
+  const direct = intuticArg(params, ['path', 'file_path', 'filepath', 'target']);
   const derived = event && Array.isArray(event.derivedPaths) ? event.derivedPaths.filter((p) => typeof p === 'string' && p) : [];
   const targets = derived.length > 0 ? (direct ? [direct].concat(derived) : derived) : [direct];
   // One call: every target but the last tells the gate more of it follows, so

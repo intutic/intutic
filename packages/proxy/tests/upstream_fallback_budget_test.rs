@@ -26,7 +26,7 @@ async fn a_fallback_that_would_overshoot_the_budget_is_skipped() {
         r#"{"maxDailyBudgetUsd": 0.10}"#,
     )
     .expect("config.json");
-    std::env::set_var("HOME", &home);
+    std::env::set_var(intutic_proxy::paths::HOME_VAR, &home);
     std::env::remove_var("CONTROL_PLANE_URL");
     std::env::remove_var("INTUTIC_LOCAL_BUDGET_ENFORCE");
     std::env::remove_var("UPSTREAM_URL");

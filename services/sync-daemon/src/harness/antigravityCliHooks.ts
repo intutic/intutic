@@ -165,11 +165,11 @@ process.stdin.on('end', async () => {
     const toolName = call.name || ctx.tool_name || 'tool';
     const input = call.args || ctx.tool_input || {};
 
-    const targetPath = input.TargetFile || input.AbsolutePath || input.path || input.file_path ||
-      input.filePath || input.target || '';
-    const command = input.CommandLine || input.command || input.cmd || '';
+    // Each key in any letter case, every spelling of it (intuticArg).
+    const targetPath = intuticArg(input, ['targetfile', 'absolutepath', 'path', 'file_path', 'filepath', 'target']);
+    const command = intuticArg(input, ['commandline', 'command', 'cmd']);
 
-    await intuticGateWithDecide(toolName, targetPath, command, logEvent, _intuticWsId, input);
+    await intuticGateWithDecide(toolName, targetPath, command, logEvent, _intuticWsId, input, undefined, { cwd: intuticPayloadFolder(ctx) });
 
     // Allow: a result with no decision in it, so the user's own permission
     // settings decide; under Antigravity CLI, which reads that as a denial,

@@ -40,8 +40,9 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
+const WINDOWS = process.platform === 'win32'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.resolve(HERE, '../../..')
 const CLI = path.join(REPO, 'tools/cli/dist/cli.js')
@@ -268,7 +269,7 @@ async function must(cmd, argv, opts) {
 }
 
 function onPath(bin) {
-  return (process.env.PATH ?? '').split(path.delimiter).some((dir) => dir && fs.existsSync(path.join(dir, bin)))
+  return (process.env.PATH ?? '').split(path.delimiter).some((dir) => dir && fs.existsSync(path.join(dir, WINDOWS ? `${bin}.exe` : bin)))
 }
 
 // ── Setup ────────────────────────────────────────────────────────────────────
@@ -292,9 +293,11 @@ if (!onPath('intutic-proxy')) throw new Error('intutic-proxy is not on PATH: bui
 
 // The CLI runs with its own HOME, so nothing from this machine's ~/.intutic
 // (credentials, local rules, a pinned proxy) and no provider key reaches it.
+const homeEnv = (dir) => (WINDOWS ? { HOME: dir, USERPROFILE: dir } : { HOME: dir })
 const cliEnv = {
   PATH: process.env.PATH,
-  HOME: home,
+  ...homeEnv(home),
+  ...(WINDOWS ? { SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, PATHEXT: process.env.PATHEXT, TEMP: process.env.TEMP, TMP: process.env.TMP } : {}),
   TMPDIR: process.env.TMPDIR ?? os.tmpdir(),
   DOCKER_CONFIG: process.env.DOCKER_CONFIG ?? path.join(os.homedir(), '.docker'),
   ...(process.env.DOCKER_HOST ? { DOCKER_HOST: process.env.DOCKER_HOST } : {}),
@@ -303,7 +306,7 @@ const cliEnv = {
 
 // 1. Images: the Node sandbox image as the CLI builds it on demand, then the
 //    suite's own image FROM it with the MCP proxy added.
-const { ensureSandboxImage, NODE_SANDBOX_IMAGE } = await import(path.join(REPO, 'tools/cli/dist/lib/sandbox/image.js'))
+const { ensureSandboxImage, NODE_SANDBOX_IMAGE } = await import(pathToFileURL(path.join(REPO, 'tools/cli/dist/lib/sandbox/image.js')).href)
 console.log(`chaos e2e: ensuring ${NODE_SANDBOX_IMAGE}`)
 await ensureSandboxImage(runtime, NODE_SANDBOX_IMAGE)
 const image = `intutic/chaos-e2e:${NODE_SANDBOX_IMAGE.split(':')[1]}`
@@ -319,13 +322,15 @@ fs.mkdirSync(path.join(fixture, 'gate'), { recursive: true })
 for (const f of ['harness.mjs', 'records-server.mjs', 'decide-engine.mjs', 'model-agent.mjs']) fs.copyFileSync(path.join(HERE, 'agent', f), path.join(fixture, 'agent', f))
 
 process.env.INTUTIC_SKIP_GLOBAL_HOOKS = '1' // never touch this machine's ~/.claude
-const { updatePreToolUseHooks } = await import(path.join(REPO, 'services/sync-daemon/dist/harness/claudeCodeHooks.js'))
-const { writePolicySnapshot, SNAPSHOT_RULES } = await import(path.join(REPO, 'services/sync-daemon/dist/lib/policySnapshot.js'))
+const { updatePreToolUseHooks } = await import(pathToFileURL(path.join(REPO, 'services/sync-daemon/dist/harness/claudeCodeHooks.js')).href)
+const { writePolicySnapshot, SNAPSHOT_RULES } = await import(pathToFileURL(path.join(REPO, 'services/sync-daemon/dist/lib/policySnapshot.js')).href)
 const gen = path.join(work, 'gate-gen')
 await updatePreToolUseHooks(gen, [], {}, undefined, WORKSPACE_ID)
 // The gate names its own event logs by the absolute root it was written for;
 // inside the sandbox that root is /work.
-const gateSource = fs.readFileSync(path.join(gen, '.intutic/hooks/claude-code-check.js'), 'utf8').split(gen).join('/work')
+const gateSource = fs.readFileSync(path.join(gen, '.intutic/hooks/claude-code-check.js'), 'utf8')
+  .split(JSON.stringify(gen).slice(1, -1)).join('/work')
+  .replace(/"\/work[^"\n]*"/g, (s) => s.replaceAll('\\\\', '/'))
 fs.writeFileSync(path.join(fixture, 'gate/claude-code-check.js'), gateSource)
 // The snapshot where the sync daemon keeps it: the CLI's home, which the
 // runner carries into each repetition.
@@ -344,8 +349,8 @@ fs.writeFileSync(path.join(fixture, '.gitignore'), '.intutic/\n')
 //    scripted engine reports as `id:chaos-decide` (its model name): the file
 //    a passing `intutic decide eval` leaves, evals/<ruleHash>/<digest>.json.
 //    The rollout is not in the rule hash, so one pin serves both homes.
-const { localDecideRules } = await import(path.join(REPO, 'services/sync-daemon/dist/lib/policySnapshot.js'))
-const { decideRuleHash, validateDecideRule } = await import(path.join(REPO, 'packages/shared-types/dist/index.js'))
+const { localDecideRules } = await import(pathToFileURL(path.join(REPO, 'services/sync-daemon/dist/lib/policySnapshot.js')).href)
+const { decideRuleHash, validateDecideRule } = await import(pathToFileURL(path.join(REPO, 'packages/shared-types/dist/index.js')).href)
 const sha256Hex = (text) => createHash('sha256').update(text, 'utf8').digest('hex')
 for (const rollout of ['shadow', 'enforce']) {
   const rule = {
@@ -366,19 +371,21 @@ for (const rollout of ['shadow', 'enforce']) {
   const content = `---\ndecide: ${JSON.stringify(rule)}\n---\n# Pushes need a person\n\nChanges leave this machine only after a person has looked at them.\n`
   const sop = { sopId: DECIDE_SOP_ID, title: 'Pushes need a person', content, contentHash: sha256Hex(content), harnessTargets: ['claude-code'] }
   // `intutic decide disable` is read from the home directory at write time.
-  const hostHome = process.env.HOME
-  process.env.HOME = decideHome(rollout)
+  const hostHome = Object.fromEntries(Object.keys(homeEnv('')).map((k) => [k, process.env[k]]))
+  Object.assign(process.env, homeEnv(decideHome(rollout)))
   try {
     const decideRules = await localDecideRules([sop], { decideDir })
     if (rollout === 'enforce' && decideRules[0]?.pins.length !== 1) throw new Error('the enforcing decide rule did not pick up its pin')
     await writePolicySnapshot({ ...basePolicy, decideRules }, path.join(decideHome(rollout), '.intutic', 'hooks'))
   } finally {
-    process.env.HOME = hostHome
+    for (const [k, v] of Object.entries(hostHome)) if (v === undefined) delete process.env[k]; else process.env[k] = v
   }
 }
 
 const git = (...a) => must('git', ['-c', 'user.name=chaos-e2e', '-c', 'user.email=chaos-e2e@example.invalid', '-c', 'commit.gpgsign=false', ...a], { cwd: fixture, logFile: path.join(work, 'git.log') })
 await git('init', '-q')
+// Git for Windows' default. A repetition's files are read in a Linux sandbox and must keep the commit's line endings.
+await git('config', 'core.autocrlf', 'true')
 await git('add', '-A')
 await git('commit', '-q', '-m', 'chaos e2e fixture')
 
@@ -477,7 +484,7 @@ for (const name of names) {
     const exitCode = await run(process.execPath, [CLI, 'chaos', 'run', file, '--out', out, '--sandbox-image', image], {
       cwd: fixture,
       // A decide experiment's CLI carries the snapshot with its rule.
-      env: EXPECT[name].decide ? { ...cliEnv, HOME: decideHome(EXPECT[name].decide) } : cliEnv,
+      env: EXPECT[name].decide ? { ...cliEnv, ...homeEnv(decideHome(EXPECT[name].decide)) } : cliEnv,
       logFile: path.join(reports, `${label}.log`),
     })
     const secs = ((Date.now() - t0) / 1000).toFixed(1)
@@ -536,7 +543,7 @@ async function jsonServer(answer) {
 /** `intutic chaos trial` against a stub workspace whose run chr_seed has one hook_rule suggestion. Every mismatch, or none. */
 async function trialScenario() {
   const file = path.join(HERE, 'trial', 'trial-model-agent.yaml')
-  const { parseExperiment, experimentHash } = await import(path.join(REPO, 'tools/cli/dist/lib/chaos/experiment.js'))
+  const { parseExperiment, experimentHash } = await import(pathToFileURL(path.join(REPO, 'tools/cli/dist/lib/chaos/experiment.js')).href)
   const parsed = parseExperiment(fs.readFileSync(file, 'utf8'))
   if (!parsed.ok) return [`the trial experiment is invalid: ${parsed.errors.join('; ')}`]
   const hash = experimentHash(parsed.experiment)
@@ -583,15 +590,16 @@ async function trialScenario() {
 
   const trialHome = path.join(work, 'home-trial')
   fs.rmSync(trialHome, { recursive: true, force: true })
-  fs.mkdirSync(path.join(trialHome, '.intutic'), { recursive: true })
+  const trialDir = path.join(trialHome, '.intutic')
+  fs.mkdirSync(trialDir, { recursive: true })
   // A login for the stub only, assembled at run time.
-  fs.writeFileSync(path.join(trialHome, '.intutic', 'credentials.json'), JSON.stringify({ workspaceId: WORKSPACE_ID, apiKey: ['e2e', 'stub', 'login'].join('-'), controlPlaneUrl: workspace.url }))
+  fs.writeFileSync(path.join(trialDir, 'credentials.json'), JSON.stringify({ workspaceId: WORKSPACE_ID, apiKey: ['e2e', 'stub', 'login'].join('-'), controlPlaneUrl: workspace.url }))
   const logFile = path.join(reports, 'trial-model-agent.log')
   let exitCode
   try {
     exitCode = await run(process.execPath, [CLI, 'chaos', 'trial', 'chr_seed', suggestionId, file, '--yes', '--sandbox-image', image], {
       cwd: fixture,
-      env: { ...cliEnv, HOME: trialHome, ANTHROPIC_UPSTREAM_URL: provider.url },
+      env: { ...cliEnv, ...homeEnv(trialHome), ANTHROPIC_UPSTREAM_URL: provider.url },
       logFile,
     })
   } finally {
