@@ -299,6 +299,17 @@ describe('runDoctor on an open-core install', () => {
     expect(lineFor(lines, 'Local Gates')).toContain('1 gate(s) installed: cursor')
   }, 30_000)
 
+  it('has a gate from an earlier Intutic installed again', async () => {
+    await fs.mkdir(join(dir, '.intutic', 'hooks'), { recursive: true })
+    const gate = join(dir, '.intutic', 'hooks', 'cursor-check.js')
+    await fs.writeFile(gate, '// ── Intutic gate body v26 — harness: cursor ──\n')
+    await fs.mkdir(join(dir, '.cursor'))
+    await fs.writeFile(join(dir, '.cursor', 'hooks.json'), JSON.stringify({ hooks: { beforeShellExecution: [{ command: `node ${gate}` }] } }))
+    const lines = await doctorLines()
+    expect(lineFor(lines, 'Local Gates')).toMatch(/✗.*earlier Intutic.*cursor/)
+    expect(lines.join('\n')).toContain('intutic gates install')
+  }, 30_000)
+
   it('says when Codex runs a call whose gate was ended: its hook was trusted before it could refuse that', async () => {
     vi.mocked(loadConfig).mockReturnValue({ workspaceRoot: dir, harnesses: ['codex'], configVersion: 0, devMode: false } as never)
     await fs.mkdir(join(dir, '.intutic', 'hooks'), { recursive: true })

@@ -4843,8 +4843,8 @@ does not start the agent.
 - **On macOS and Linux it covers what this command starts,** not a program that was already running, such as Docker or
   tmux. `gates install --system` covers those too.
 - **On Linux, a locked file that something outside the lock replaces,** such as your editor or `intutic gates install`,
-  is no longer locked for an agent that is already running. `exec` still puts back what the agent changes in it. Start
-  the agent again to lock the new file.
+  is locked again within about a second, and `exec` puts back what the agent changed in it until then. With a kernel
+  before 5.12 or without Perl it stays unlocked for an agent that is already running: start the agent again to lock it.
 - **On Windows, if an administrator ends the program that holds the files,** they stay locked until you sign in again.
 - What it does not reach is under [What keeps a gate in force](/reference/harness-security-matrix#kept-in-force).
 

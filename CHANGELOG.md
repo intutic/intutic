@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **With `intutic exec --lock-gates` on Linux, a locked file that your editor replaces is locked again within about a second.** Until now it stayed unlocked for the running agent. This needs Linux 5.12 or later and Perl.
+
+### Fixed
+
+- **`intutic doctor` says when an installed gate is from an earlier version of Intutic.** It used to show such a gate as in order, even one that does not work. `intutic exec` says it too. `intutic gates install` replaces the gate, and so does `intutic start`.
+
 ## [3.3.5] - 2026-12-27
 
 ### Added

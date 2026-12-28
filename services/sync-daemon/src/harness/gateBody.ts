@@ -111,7 +111,9 @@ import { SHELL_PARSE_PY_SOURCE } from '../lib/shellParsePy.js'
 import { REFUSAL_DETAIL_PY_SOURCE } from '../lib/refusalDetailPy.js'
 
 /**
- * Bumped when the emitted evaluator changes shape.
+ * Bumped when an emitted gate changes, once per release: `intutic doctor` tells
+ * a gate an earlier version wrote by this number (`gateUpgrade.test.ts` fails
+ * on a changed gate).
  *
  * Stamped into the header of every emitted gate and into the policy snapshot, so
  * the version a machine is actually running can be read off the artifact rather
@@ -121,9 +123,9 @@ import { REFUSAL_DETAIL_PY_SOURCE } from '../lib/refusalDetailPy.js'
  *
  * v4: the `.rules` projection grew an `argPatternB64` column and every emitted
  * evaluator learned to condition a matched rule on the serialized tool input
- * (` WHERE ` SOP rules). Nothing *triggers* on this number: the daemon
- * regenerates every gate unconditionally each sync cycle, the snapshot writer
- * stamps it into `policy-snapshot.json` for support conversations, and
+ * (` WHERE ` SOP rules). The daemon regenerates every gate each sync cycle
+ * whatever this number is, the snapshot writer stamps it into
+ * `policy-snapshot.json` for support conversations, and
  * `gateLivenessService` records it off events when a gate reports one. A v3
  * gate reading a v4 snapshot and a v4 gate reading a v3 snapshot both degrade
  * to v3 behaviour — see the encoding note on {@link RULES_COLUMNS}.

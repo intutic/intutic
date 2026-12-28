@@ -50,6 +50,7 @@ import { gooseConfigPath } from '../harness/mcpAutoWrite.js'
 import { writeN8nHooks } from '../harness/n8nHooks.js'
 import { writeOpenWebuiHooks } from '../harness/openWebuiHooks.js'
 import { GATE_ARTIFACTS } from '../harness/gateArtifacts.js'
+import { GATE_VERSION } from '../harness/gateBody.js'
 import { isImmutable } from '../harness/gooseHardener.js'
 import { gateFileState, sha256, writtenDigest } from '../disconnect/originals.js'
 import { DEFAULT_SNAPSHOT_DIR, SNAPSHOT_JSON, SNAPSHOT_RULES, restoreVerifiedSnapshot } from '../lib/policySnapshot.js'
@@ -692,6 +693,18 @@ export async function gateNotInForce(harness: string, workspaceRoot: string): Pr
     return 'it needs Node.js, and there is no `node` on your PATH'
   }
   return harness === 'codex' ? codexUntrusted(workspaceRoot) : null
+}
+
+/** Whether an earlier Intutic wrote `harness`'s gate: it lacks what this one's decides and refuses. */
+export async function gateOutdated(harness: string, workspaceRoot: string): Promise<boolean> {
+  const files = gateArtifactPaths(workspaceRoot).filter((g) => g.harness === harness)
+  const versions = await Promise.all(files.map(async ({ file }) => {
+    const text = await fs.readFile(file, 'utf-8').catch(() => '')
+    return Number(/Intutic gate body v(\d+)/.exec(text)?.[1] ?? 0)
+  }))
+  // The newest: an earlier version may have left one that nothing registers any more.
+  const newest = Math.max(0, ...versions)
+  return newest > 0 && newest < GATE_VERSION
 }
 
 /** Whether `file` holds the bytes Intutic last wrote to it, by the disconnect ledger. */
