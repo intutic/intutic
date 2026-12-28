@@ -21,6 +21,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as os from 'node:os'
@@ -88,6 +89,14 @@ const userClaudeSettings = () => ({
 /** Gate files as the previous version left them, with the mode each was installed with. */
 const before = new Map<string, { text: string; mode: number }>()
 
+/** The harnesses whose gate `intutic doctor` says to install again. */
+const outdated = async (): Promise<string[]> => {
+  const found: string[] = []
+  for (const [harness] of SURFACES) if (await guard.gateOutdated(harness, root)) found.push(harness)
+  return found
+}
+let outdatedBefore: string[] = []
+
 beforeAll(async () => {
   home = await fs.mkdtemp(path.join(os.tmpdir(), 'intutic-gate-upgrade-'))
   root = path.join(home, 'project')
@@ -120,6 +129,7 @@ beforeAll(async () => {
   await fs.writeFile(path.join(root, '.claude', 'settings.json'), JSON.stringify(userClaudeSettings(), null, 2) + '\n')
   await fs.rm(path.join(root, '.intutic', 'events'), { recursive: true, force: true })
 
+  outdatedBefore = await outdated()
   // The upgrade: the new version's normal write path.
   await runWriters()
 }, 120_000)
@@ -152,6 +162,23 @@ describe(`a v${OLD} → current gate upgrade`, () => {
       if (temps.length > 0) wrong.push(`${file}: left ${temps.join(', ')}`)
     }
     expect(wrong).toEqual([])
+  })
+
+  it('is asked for by doctor for every harness until it is done', async () => {
+    expect(outdatedBefore).toEqual(SURFACES.map(([harness]) => harness))
+    expect(await outdated()).toEqual([])
+  })
+
+  // Windows writes other gates for some harnesses.
+  it.skipIf(process.platform === 'win32')('has a version of its own for every gate text', async () => {
+    const digest = createHash('sha256')
+    for (const file of [...before.keys()].sort()) {
+      const text = await fs.readFile(file, 'utf8')
+      digest.update(text.replaceAll(home, '~').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'now'))
+    }
+    // The gates changed: doctor tells an older gate by its number alone. If the last release has this
+    // GATE_VERSION too, raise it; then put the new digest here.
+    expect(digest.digest('hex').slice(0, 16)).toBe('e9669e265e509628')
   })
 
   it('is not reported as tampering by the settings guard, for any gate or registration', async () => {

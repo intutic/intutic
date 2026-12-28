@@ -14,6 +14,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import { access, constants, mkdir, readlink, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -44,6 +45,8 @@ export interface GateLock {
   command(exe: string, args: string[]): [exe: string, args: string[]]
   /** Links on the way to a locked file that this system could not lock. */
   openLinks: string[]
+  /** Linux: to be called with the process id of what {@link command} says to run, once it runs. */
+  started?(pid: number): void
   /** Takes away what the lock put in the project. */
   release(): Promise<void>
 }
@@ -122,6 +125,45 @@ syscall($n{capset}, $head, $caps) and die "capset: $!\\n";
 exec { $ARGV[0] } @ARGV or die "$ARGV[0]: $!\\n";
 `
 
+/**
+ * Perl again, outside: enters the agent's own view of the files (`setns` 308 or
+ * 268) and mounts each name on itself there. `mount_setattr` 442 (Linux 5.12)
+ * makes it read-only first, so the agent never sees it writable.
+ */
+const MOUNT_AGAIN = `
+my $setns = \`uname -m\` =~ /x86_64/ ? 308 : 268;
+my ($none, $pid, $state, @names) = ("", @ARGV);
+for my $ns ("user", "mnt") {
+  open my $f, "<", "/proc/$pid/ns/$ns" or exit 1;
+  exit 1 if syscall($setns, fileno $f, 0);
+}
+for my $name (@names) {
+  my $fd = syscall(428, -100, $name, 0x80101);
+  my $attr = pack("Q4", $name eq $state ? 0 : 1, 0, 0, 0);
+  syscall(429, $fd, $none, -100, $name, 4) if $fd >= 0 and syscall(442, $fd, $none, 0x1000, $attr, 32) == 0;
+}
+`
+
+/**
+ * Linux takes a mount away when something outside the lock replaces what is
+ * mounted, as most editors do on saving. Looks for that in what bubblewrap,
+ * process `pid`, runs, and mounts it again, until the function it returns is called.
+ */
+function keepMounted(pid: number, names: string[], state: string): () => void {
+  const timer = setInterval(() => {
+    try {
+      const agent = readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').split(' ')[0]!
+      const mounted = new Set(readFileSync(`/proc/${agent}/mountinfo`, 'utf8').split('\n').map((line) => line.split(' ')[4]?.replace(/\\(\d{3})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8)))))
+      const open = names.filter((name) => !mounted.has(name) && existsSync(name))
+      // None of them there: bubblewrap is still at it.
+      if (open.length > 0 && open.length < names.length) spawnSync('perl', ['-e', MOUNT_AGAIN, agent, state, ...open], { stdio: 'ignore' })
+    } catch {
+      // The agent has ended.
+    }
+  }, 200)
+  return () => clearInterval(timer)
+}
+
 const writable = (dir: string) => access(dir, constants.W_OK).then(() => true, () => false)
 
 /** Locks the gates of the project at `root`. Throws, with nothing left behind, where that is not possible. */
@@ -172,17 +214,24 @@ export async function lockGates(root: string): Promise<GateLock> {
     }
 
     if (platform === 'linux') {
-      const mounts = await linuxMounts(found, await real(state))
+      const stateDir = await real(state)
+      const mounts = await linuxMounts(found, stateDir)
+      // The folder above `state` before it.
+      const files = [...found].flatMap(([name, kind]) => (kind === 'locked' ? [name] : [])).concat(stateDir).sort((a, b) => a.length - b.length)
+      const started = (names: string[]) => (pid: number) => {
+        const stop = keepMounted(pid, names, stateDir)
+        undo.unshift(async () => stop())
+      }
       const links: string[] = []
       for (const [name, kind] of found) if (kind === 'link' && (await writable(dirname(name)))) links.push(name)
       if (links.length > 0) {
         const command = as('bwrap', ...mounts, '--cap-add', 'CAP_SYS_ADMIN', '--cap-add', 'CAP_SETPCAP', '--', 'perl', '-e', HOLD_LINKS, ...links, '--')
-        if (trial(command) === null) return { env, command, openLinks: [], release }
+        if (trial(command) === null) return { env, command, openLinks: [], started: started([...files, ...links]), release }
       }
       const command = as('bwrap', ...mounts, '--')
       const failed = trial(command)
       if (failed) throw new Error(failed)
-      return { env, command, openLinks: links, release }
+      return { env, command, openLinks: links, started: started(files), release }
     }
     const command = as('/usr/bin/sandbox-exec', '-p', macProfile(found, await real(state)))
     const failed = trial(command)

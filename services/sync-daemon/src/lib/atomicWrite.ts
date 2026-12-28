@@ -166,7 +166,8 @@ async function renameOver(tmp: string, target: string, content: string | Uint8Ar
       // Each time: another writer may have put a read-only one there since.
       await fs.chmod(target, 0o666).catch(() => undefined)
       if (attempt >= WINDOWS_RENAME_ATTEMPTS) break
-      await new Promise((resolve) => setTimeout(resolve, 25 * 2 ** attempt))
+      // A read-only target, the usual case, needs no wait.
+      if (attempt > 1) await new Promise((resolve) => setTimeout(resolve, 25 * 2 ** attempt))
     }
   }
   await fs.writeFile(target, content)

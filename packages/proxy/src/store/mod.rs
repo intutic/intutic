@@ -69,8 +69,8 @@ pub fn local_snapshot_path() -> std::path::PathBuf {
     memory::default_snapshot_path()
 }
 pub use valkey::{
-    announce_credential_keys, spawn_credential_key_announcer, ValkeyControlPlaneCache, ValkeyStore,
-    CREDENTIAL_KEYS_ANNOUNCE_PREFIX,
+    announce_credential_keys, remove_captured_credentials, spawn_credential_key_announcer,
+    ValkeyControlPlaneCache, ValkeyStore, CREDENTIAL_KEYS_ANNOUNCE_PREFIX,
 };
 
 /// Who owns arm updates for a workspace. Mirrors `reward::RewardMode`; kept
@@ -663,7 +663,8 @@ pub trait LocalStore: Send + Sync + 'static {
     ///
     /// Holds OAuth tokens and API keys. `MemoryStore` keeps these in process
     /// memory and never writes them to disk — see its module docs before
-    /// making the local store durable.
+    /// making the local store durable. `ValkeyStore` writes one only encrypted,
+    /// and without `ENCRYPTION_KEY` keeps it in process memory too.
     async fn workspace_credential(&self, workspace_id: &str, fields: &[&str]) -> Option<String>;
 
     /// Capture a credential observed on an inbound request (developer OAuth /

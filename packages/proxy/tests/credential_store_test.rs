@@ -142,6 +142,98 @@ async fn a_captured_credential_is_stored_sealed() {
 }
 
 #[tokio::test]
+async fn without_an_encryption_key_a_captured_credential_stays_in_this_process() {
+    let Some(conn) = valkey_conn().await else {
+        eprintln!("note: VALKEY_URL not set or unreachable — skipped");
+        return;
+    };
+    let mut raw = conn.as_ref().clone();
+    let ws = unique_ws("unsealed");
+    let store = ValkeyStore::new(conn.clone());
+
+    store
+        .set_workspace_credential(&ws, "anthropic_api_key", "test-session-key-0002")
+        .await;
+
+    let stored: bool = raw.exists(hash_key(&ws)).await.unwrap();
+    assert!(!stored, "nothing of it in Valkey");
+    let fields = ["anthropic_api_key", "anthropic_oauth_token"];
+    assert_eq!(
+        store.workspace_credential(&ws, &fields).await,
+        Some("test-session-key-0002".to_string()),
+        "later requests of the workspace are still served on it"
+    );
+    assert_eq!(
+        store
+            .workspace_credential(&unique_ws("unsealed_other"), &fields)
+            .await,
+        None,
+        "and no other workspace's are"
+    );
+}
+
+/// Proxies up to 3.3.5 left captured credentials in Valkey in the clear. The
+/// control plane keeps the only copy of the keys it provisions in the same
+/// hash, always with a `_meta` field beside each.
+#[tokio::test]
+async fn credentials_an_earlier_version_captured_are_removed_and_provisioned_ones_kept() {
+    let Some(conn) = valkey_conn().await else {
+        eprintln!("note: VALKEY_URL not set or unreachable — skipped");
+        return;
+    };
+    let mut raw = conn.as_ref().clone();
+    let captured = unique_ws("left_behind");
+    let provisioned = unique_ws("provisioned");
+    let sealed = unique_ws("sealed");
+    let _: () = raw
+        .hset_multiple(
+            hash_key(&captured),
+            &[
+                ("anthropic_api_key", "test-captured-key"),
+                ("anthropic_oauth_token", "test-captured-token"),
+                ("openai_api_key", "test-set-by-hand"),
+            ],
+        )
+        .await
+        .unwrap();
+    let _: () = raw
+        .hset_multiple(
+            hash_key(&provisioned),
+            &[
+                ("anthropic_api_key", "test-provisioned-key"),
+                ("anthropic_api_key_meta", "{}"),
+            ],
+        )
+        .await
+        .unwrap();
+    let _: () = raw
+        .hset(hash_key(&sealed), "anthropic_api_key", "enc:v1:kid:a:b")
+        .await
+        .unwrap();
+
+    let removed = intutic_proxy::store::remove_captured_credentials(&conn)
+        .await
+        .unwrap();
+
+    assert!(removed >= 2, "{removed}");
+    let left: Vec<String> = raw.hkeys(hash_key(&captured)).await.unwrap();
+    assert_eq!(left, ["openai_api_key"]);
+    let left: usize = raw.hlen(hash_key(&provisioned)).await.unwrap();
+    assert_eq!(left, 2, "the control plane's only copy");
+    let left: usize = raw.hlen(hash_key(&sealed)).await.unwrap();
+    assert_eq!(left, 1, "an encrypted value");
+
+    let _: () = raw
+        .del(&[
+            hash_key(&captured),
+            hash_key(&provisioned),
+            hash_key(&sealed),
+        ])
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn a_proxy_announces_the_keys_it_holds_and_the_announcement_expires() {
     let Some(conn) = valkey_conn().await else {
         eprintln!("note: VALKEY_URL not set or unreachable — skipped");

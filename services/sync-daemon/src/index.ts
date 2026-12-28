@@ -57,7 +57,7 @@ export type { DisconnectOptions, PlannedChange, PlanNote } from './disconnect/in
 
 export { gitBash, NO_ANSWER } from './lib/gateBash.js'
 export { codexTrustedBefore } from './watcher/codexTrust.js'
-export { buildProtectedPaths, gateNotInForce, guardPolicySnapshot, guardSettingsFile, isGuardedPath, warnIfDshCoverageGap } from './watcher/settingsGuard.js'
+export { buildProtectedPaths, gateNotInForce, gateOutdated, guardPolicySnapshot, guardSettingsFile, isGuardedPath, warnIfDshCoverageGap } from './watcher/settingsGuard.js'
 export { hookSwitches } from './watcher/hookSwitches.js'
 
 export { readJsonObjectForMerge } from './harness/jsonMergeTarget.js'

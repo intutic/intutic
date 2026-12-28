@@ -635,6 +635,18 @@ async fn main() -> anyhow::Result<()> {
                 ),
                 None => {}
             }
+            // Not when managed: a workspace may still be served on such a key.
+            if !managed {
+                match store::remove_captured_credentials(conn).await {
+                    Ok(0) => {}
+                    Ok(n) => tracing::info!(
+                        "removed {n} provider key(s) that an earlier version had stored in Valkey without encryption"
+                    ),
+                    Err(e) => tracing::warn!(
+                        "could not look for provider keys that an earlier version stored in Valkey: {e}"
+                    ),
+                }
+            }
             let store: std::sync::Arc<dyn store::LocalStore> = std::sync::Arc::new(
                 store::ValkeyStore::new(conn.clone()).with_credential_keyring(credential_keys),
             );

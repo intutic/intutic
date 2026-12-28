@@ -35,7 +35,7 @@ import { execSync } from 'node:child_process'
 import pc from 'picocolors'
 
 import { CONTROL_PLANE_PRODUCT_RELEASED, NO_CONTROL_PLANE_MESSAGE, gateKindForHarness, HarnessType } from '@intutic/shared-types'
-import { codexTrustedBefore, findGateFile, gateNotInForce } from '@intutic/sync-daemon'
+import { codexTrustedBefore, findGateFile, gateNotInForce, gateOutdated } from '@intutic/sync-daemon'
 import { log } from '../lib/logger.js'
 import { loadCredentials, loadConfig, loadIntegrity } from '../config/store.js'
 import { isSyncDaemonRunning } from '../lib/process.js'
@@ -681,7 +681,8 @@ async function checkPolicySnapshot(): Promise<CheckResult> {
 /**
  * Check 8b (open core): a tool-call gate on disk for every recorded harness
  * that has one (`findGateFile`), which `intutic gates install` writes, and in
- * force: unchanged, registered, and not switched off (`gateNotInForce`).
+ * force: unchanged, registered, and not switched off (`gateNotInForce`), and
+ * from this version (`gateOutdated`).
  */
 export async function checkLocalGates(): Promise<CheckResult> {
   const name = 'Local Gates'
@@ -703,15 +704,22 @@ export async function checkLocalGates(): Promise<CheckResult> {
     const reason = missing.includes(h) ? null : await gateNotInForce(h, config.workspaceRoot)
     if (reason) idle.push(`${h}: ${reason}`)
   }
+  const outdated: string[] = []
+  for (const h of hooked) if (await gateOutdated(h, config.workspaceRoot)) outdated.push(h)
+  const none = missing.length > 0 ? `; none for ${missing.join(', ')}` : ''
+  const earlier = `written by an earlier Intutic, and may not decide every tool call: ${outdated.join(', ')}`
   if (idle.length > 0) {
     return {
       name,
       passed: false,
-      detail: `Installed but not deciding tool calls — ${idle.join('; ')}${missing.length > 0 ? `; none for ${missing.join(', ')}` : ''}`,
+      detail: `Installed but not deciding tool calls — ${idle.join('; ')}${outdated.length > 0 ? `; ${earlier}` : ''}${none}`,
       remediation:
         'Write a changed or unregistered gate again with `intutic gates install`; set a setting that switches one off back yourself. ' +
         '`intutic start` and `intutic gates watch` put both back while they run.',
     }
+  }
+  if (outdated.length > 0) {
+    return { name, passed: false, detail: `Installed, but ${earlier}${none}`, remediation: 'Write them again with `intutic gates install`.' }
   }
   if (missing.length === 0) {
     const note = hooked.includes(HarnessType.CODEX) && codexTrustedBefore(config.workspaceRoot)

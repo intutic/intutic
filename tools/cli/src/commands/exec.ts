@@ -21,7 +21,7 @@
  * @module
  */
 
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { loadConfig, loadCredentials } from '../config/store.js'
@@ -256,10 +256,11 @@ export async function runExec(
   console.log('')
 
   const [file, fileArgs] = lock?.command(exe, args) ?? [exe, args]
-  launch(file, fileArgs, childEnv, async () => {
+  const { pid } = launch(file, fileArgs, childEnv, async () => {
     await unguard()
     await lock?.release()
   })
+  if (pid) lock?.started?.(pid)
 }
 
 /** The lock asked for, or no agent: it is never started without one. */
@@ -315,14 +316,14 @@ function launch(
   env: NodeJS.ProcessEnv,
   release: () => Promise<void>,
   viaCmd = process.platform === 'win32' && /\.(cmd|bat)$/i.test(exe),
-): void {
+): ChildProcess {
   const child = viaCmd
     ? spawn(cmdLine(exe, args), { stdio: 'inherit', env, shell: true })
     : spawn(exe, args, { stdio: 'inherit', env })
 
   child.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'ENOENT') {
-      if (process.platform === 'win32' && !viaCmd) return launch(exe, args, env, release, true)
+      if (process.platform === 'win32' && !viaCmd) return void launch(exe, args, env, release, true)
       log.error(`Command not found: ${exe}`)
       log.dim('Make sure the command is installed and in your PATH.')
     } else {
@@ -342,6 +343,7 @@ function launch(
       }
     })
   })
+  return child
 }
 
 /**

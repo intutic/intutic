@@ -18,7 +18,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { watch } from 'chokidar'
 import { gateKindForHarness, HarnessType, type IntuticConfig } from '@intutic/shared-types'
-import { findGateFile, gateNotInForce, guardSettingsFile, hookSwitches, isGuardedPath, pruneDecideLogs, startWatcher } from '@intutic/sync-daemon'
+import { findGateFile, gateNotInForce, gateOutdated, guardSettingsFile, hookSwitches, isGuardedPath, pruneDecideLogs, startWatcher } from '@intutic/sync-daemon'
 import { log } from './logger.js'
 import { loadConfig, loadCredentials } from '../config/store.js'
 import { installLocalGates, localGatesInstalled } from './localGates.js'
@@ -39,12 +39,13 @@ export function governedHarnesses(config: IntuticConfig): HarnessType[] {
 const gateMissing = async (h: HarnessType, root: string): Promise<boolean> =>
   gateKindForHarness(h) === 'hook' && (await findGateFile(h, root, homedir())) === null
 
-/** One line per gate of `harnesses` that does not decide its tool calls. */
+/** One line per gate of `harnesses` that does not decide its tool calls, or perhaps not all of them. */
 export async function gatesNotInForce(harnesses: readonly HarnessType[], root: string): Promise<string[]> {
   const lines: string[] = []
   for (const h of harnesses) {
     const reason = (await gateMissing(h, root)) ? 'it is not installed' : await gateNotInForce(h, root)
     if (reason) lines.push(`The ${h} gate does not decide its tool calls: ${reason}.`)
+    if (await gateOutdated(h, root)) lines.push(`An earlier Intutic wrote the ${h} gate, and it may not decide every tool call: run \`intutic gates install\`.`)
   }
   return lines
 }

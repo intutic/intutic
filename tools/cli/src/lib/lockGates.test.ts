@@ -114,6 +114,30 @@ describe.runIf(canLock)('lockGates', () => {
     expect(await fs.readFile(settings, 'utf8')).toBe('{"hooks":{}}')
   }, 30_000)
 
+  it.runIf(process.platform === 'linux')('locks a file again that something else outside replaced', async () => {
+    const settings = join(ws(), '.claude', 'settings.json')
+    const lock = await lockGates(ws())
+    try {
+      const [exe, args] = lock.command('sh', ['-c', 'echo up; read go; (echo x > .claude/settings.json) 2>/dev/null && echo DONE || echo REFUSED; rm -f .claude/settings.json 2>/dev/null; echo x > .claude/other && echo WORKS'])
+      const agent = spawn(exe, args, { cwd: ws(), stdio: ['pipe', 'pipe', 'inherit'] })
+      lock.started?.(agent.pid!)
+      let out = ''
+      agent.stdout.on('data', (d) => { out += d })
+      await once(agent.stdout, 'data')
+      for (const text of ['{"a":1}', '{"a":2}']) {
+        await fs.writeFile(`${settings}.new`, text)
+        await fs.rename(`${settings}.new`, settings)
+        await new Promise((resolve) => setTimeout(resolve, 1500))
+      }
+      agent.stdin.end('go\n')
+      await once(agent, 'close')
+      expect(out).toBe('up\nREFUSED\nWORKS\n')
+    } finally {
+      await lock.release()
+    }
+    expect(await fs.readFile(settings, 'utf8')).toBe('{"a":2}')
+  }, 30_000)
+
   it('lets the agent work, and the gates record what they decided', async () => {
     const out = await locked(
       'echo new > src/index.ts && mkdir -p out .claude/commands && echo x > .claude/commands/a.md && mv out out2 && ' +
