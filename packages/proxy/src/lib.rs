@@ -39,6 +39,9 @@ pub mod protocol;
 pub mod proxy;
 /// In-band refusals: the codes, headers and stream marker that name them
 pub mod refusal;
+/// Hands a self-hosted gateway's traces, holds and incidents to the control plane
+#[cfg(feature = "control-plane")]
+pub mod reports;
 pub mod router;
 pub mod snip;
 pub mod snip_code;

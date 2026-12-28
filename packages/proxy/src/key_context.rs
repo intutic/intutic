@@ -138,6 +138,49 @@ pub async fn fetch(
     Err("this build has no control-plane client".to_string())
 }
 
+/// How long a request waits for a rule binary it has to load.
+#[cfg(feature = "control-plane")]
+const RULE_BINARY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// A rule binary by content hash, for a self-hosted gateway, whose Valkey the
+/// control plane does not put one in. `Ok(None)`: no rule of this workspace has
+/// that hash. The caller checks the bytes against it.
+#[cfg(feature = "control-plane")]
+pub async fn rule_binary(
+    client: &reqwest::Client,
+    control_plane_url: &str,
+    virtual_key: &crate::credential::VirtualKey,
+    sha256: &str,
+) -> anyhow::Result<Option<Vec<u8>>> {
+    // It comes from a rule descriptor and goes into a URL.
+    anyhow::ensure!(
+        sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()),
+        "a rule names a hash that is not a SHA-256"
+    );
+    let resp = virtual_key
+        .authorize(client.get(format!(
+            "{control_plane_url}/api/v1/wasm-rules/binaries/{sha256}"
+        )))
+        .timeout(RULE_BINARY_TIMEOUT)
+        .send()
+        .await?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    Ok(Some(resp.error_for_status()?.bytes().await?.to_vec()))
+}
+
+/// As [`fetch`] in a build without the feature: no caller reaches this.
+#[cfg(not(feature = "control-plane"))]
+pub async fn rule_binary(
+    _client: &reqwest::Client,
+    _control_plane_url: &str,
+    _virtual_key: &crate::credential::VirtualKey,
+    _sha256: &str,
+) -> anyhow::Result<Option<Vec<u8>>> {
+    anyhow::bail!("this build has no control-plane client")
+}
+
 /// The workspace's intervention mode from a key-context body
 /// (`interventionMode`). Absent — a control plane older than the field — or
 /// null (it could not be read) is TRANSPARENT, so such a control plane

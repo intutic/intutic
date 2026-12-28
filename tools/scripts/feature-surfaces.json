@@ -495,7 +495,8 @@
         "api": [
           { "ref": "PATCH /api/v1/gateways/:id/config", "auth": "OWNER/ADMIN" },
           { "ref": "GET /api/v1/gateways/:id/config", "badge": false, "auth": "Gateway token (`gwk_…`, its own gateway); Authenticated (a member of its org)" },
-          { "ref": "GET /api/v1/gateways/:id/status", "badge": false }
+          { "ref": "GET /api/v1/gateways/:id/status", "badge": false },
+          { "ref": "POST /api/v1/gateways/:id/reports", "badge": false, "auth": "Gateway token (`gwk_…`)" }
         ],
         "dashboard": [],
         "cli": [
@@ -520,7 +521,10 @@
         ],
         "website": [{ "file": "saas/pricing-section.html", "contains": "Self-hosted gateway" }],
         "events": ["gateway.stale.detected"],
-        "enforcement": [{ "file": "packages/proxy/src/heartbeat.rs", "contains": "appliedConfigVersion" }]
+        "enforcement": [
+          { "file": "packages/proxy/src/heartbeat.rs", "contains": "appliedConfigVersion" },
+          { "file": "packages/proxy/src/reports.rs", "contains": "/reports" }
+        ]
       }
     },
     {

@@ -22,6 +22,7 @@ const CONTROL_PLANE_ROUTES: &[&str] = &[
     "/api/v1/slash-command",
     "/api/v1/sessions/",
     "/api/v1/gateways/",
+    "/api/v1/wasm-rules/binaries/",
 ];
 
 /// The binary as text, for a substring search: non-UTF-8 bytes become U+FFFD
