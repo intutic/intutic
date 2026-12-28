@@ -21,8 +21,8 @@ use std::sync::Arc;
 
 use super::{
     BreakGlassGrant, CachedResponse, ClaimOutcome, ControlPlaneAuth, ControlPlaneCache,
-    FeatureFlags, HardCapStatus, JudgeScope, LocalStore, NotifyScope, Ownership, PinScope,
-    PinnedSopBlock, SessionRouting, TokenBaseline,
+    FeatureFlags, HardCapStatus, JudgeScope, LocalStore, MemoryStore, NotifyScope, Ownership,
+    PinScope, PinnedSopBlock, SessionRouting, TokenBaseline,
 };
 use crate::credential_crypto::{self, CredentialKeyring};
 use crate::metering::VirtualKeyRecord;
@@ -338,6 +338,52 @@ pub fn spawn_credential_key_announcer(conn: Arc<ConnectionManager>, key_ids: Vec
     });
 }
 
+/// Deletes a captured credential from one `workspace:credentials:{ws}` hash.
+///
+/// The control plane keeps the only copy of the keys it provisions in the same
+/// hash, so a field goes only when it is one the proxy captures into, is not
+/// encrypted, and has no `_meta` field beside it: the control plane has written
+/// that one with every key since its first version.
+const REMOVE_CAPTURED_SCRIPT: &str = r#"
+local removed = 0
+for _, field in ipairs({'anthropic_api_key', 'anthropic_oauth_token'}) do
+  local value = redis.call('HGET', KEYS[1], field)
+  if value and string.sub(value, 1, 7) ~= 'enc:v1:'
+    and redis.call('HEXISTS', KEYS[1], field .. '_meta') == 0 then
+    removed = removed + redis.call('HDEL', KEYS[1], field)
+  end
+end
+return removed
+"#;
+
+/// Removes the credentials that proxies up to 3.3.5 captured into Valkey in the
+/// clear, and says how many there were.
+pub async fn remove_captured_credentials(conn: &ConnectionManager) -> redis::RedisResult<u64> {
+    let mut conn = conn.clone();
+    let script = redis::Script::new(REMOVE_CAPTURED_SCRIPT);
+    let mut removed = 0;
+    let mut cursor = 0u64;
+    loop {
+        let (next, keys): (u64, Vec<String>) = redis::cmd("SCAN")
+            .arg(cursor)
+            .arg("MATCH")
+            .arg("workspace:credentials:*")
+            .arg("COUNT")
+            .arg(500)
+            .arg("TYPE")
+            .arg("hash")
+            .query_async(&mut conn)
+            .await?;
+        for key in keys {
+            removed += script.key(key).invoke_async::<_, u64>(&mut conn).await?;
+        }
+        if next == 0 {
+            return Ok(removed);
+        }
+        cursor = next;
+    }
+}
+
 pub struct ValkeyStore {
     conn: Arc<ConnectionManager>,
     update_script: redis::Script,
@@ -345,6 +391,9 @@ pub struct ValkeyStore {
     /// Opens the encrypted values in `workspace:credentials:{ws}`; `None` when
     /// this proxy has no `ENCRYPTION_KEY`.
     credential_keys: Option<Arc<CredentialKeyring>>,
+    /// Holds captured credentials when there is no key to encrypt them with:
+    /// in this process, so that Valkey never has one in the clear.
+    unsealed: MemoryStore,
 }
 
 /// Checks a key's tokens-per-minute counter, then checks and counts its
@@ -404,6 +453,7 @@ impl ValkeyStore {
             update_script: redis::Script::new(ARM_UPDATE_SCRIPT),
             rate_script: redis::Script::new(RATE_ADMIT_SCRIPT),
             credential_keys: None,
+            unsealed: MemoryStore::new(),
         }
     }
 
@@ -744,6 +794,10 @@ impl LocalStore for ValkeyStore {
         let mut conn = self.conn();
         let key = format!("workspace:credentials:{}", workspace_id);
         for field in fields {
+            let unsealed = &self.unsealed;
+            if let Some(val) = unsealed.workspace_credential(workspace_id, &[field]).await {
+                return Some(val);
+            }
             if let Ok(Some(val)) = conn.hget::<_, _, Option<String>>(&key, *field).await {
                 if val.is_empty() {
                     continue;
@@ -770,12 +824,15 @@ impl LocalStore for ValkeyStore {
     }
 
     async fn set_workspace_credential(&self, workspace_id: &str, field: &str, value: &str) {
+        let Some(keys) = &self.credential_keys else {
+            let unsealed = &self.unsealed;
+            return unsealed
+                .set_workspace_credential(workspace_id, field, value)
+                .await;
+        };
         let mut conn = self.conn();
         let key = format!("workspace:credentials:{}", workspace_id);
-        let stored = match &self.credential_keys {
-            Some(keys) => keys.encrypt(value, &credential_crypto::context(workspace_id, field)),
-            None => value.to_string(),
-        };
+        let stored = keys.encrypt(value, &credential_crypto::context(workspace_id, field));
         let _: Result<(), redis::RedisError> = redis::Cmd::hset(&key, field, stored)
             .query_async(&mut conn)
             .await;

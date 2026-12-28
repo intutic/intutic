@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`intutic doctor` says when an installed gate is from an earlier version of Intutic.** It used to show such a gate as in order, even one that does not work. `intutic exec` says it too. `intutic gates install` replaces the gate, and so does `intutic start`.
 
+### Security
+
+- **The proxy no longer keeps your provider key in Valkey without encryption.** With a workspace name (`INTUTIC_WORKSPACE_ID` or an `x-workspace-id` header) and no control plane, it stored the Anthropic API key or Claude token your agent sent there, where other programs and users of the same machine could read it. It now keeps the key in memory only, or encrypted in Valkey when `ENCRYPTION_KEY` is set. Without a control plane, it also removes a key that an earlier version stored, the next time it starts.
+
 ## [3.3.5] - 2026-12-27
 
 ### Added
