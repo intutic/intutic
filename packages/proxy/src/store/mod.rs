@@ -33,6 +33,7 @@
 
 use async_trait::async_trait;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::metering::VirtualKeyRecord;
 use crate::routing::bandit::BanditArmState;
@@ -59,9 +60,13 @@ pub struct RuleRefusalWire {
 }
 
 pub mod memory;
+pub mod outbox;
 pub mod valkey;
+pub mod workspace_state;
 
 pub use memory::{migrate_local_learning, MemoryStore, NullControlPlaneCache};
+pub use outbox::{Outbox, Report, OUTBOX_CAP};
+pub use workspace_state::{told_state, ToldWorkspace, WorkspaceState};
 
 /// Path to the standalone learning snapshot. Exposed so the Valkey path can
 /// carry it over on first connect.
@@ -238,6 +243,17 @@ pub enum HardCapStatus {
     Blocked,
     /// The control plane could not be reached, so spend is unverifiable → 503.
     Unverifiable,
+}
+
+/// A fact about a loop run that [`LocalStore`] reads beside its status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopFact {
+    /// Why it is held.
+    ReviewReason,
+    /// The hold a person already cleared.
+    ClearedReason,
+    /// Its ceiling in USD.
+    Budget,
 }
 
 /// Which governance notification queue to address.
@@ -1059,6 +1075,28 @@ pub trait LocalStore: Send + Sync + 'static {
 /// presence is load-bearing today and is currently only a convention.
 #[async_trait]
 pub trait ControlPlaneCache: Send + Sync + 'static {
+    // ── Self-hosted gateways ─────────────────────────────────────────
+
+    /// Whether this proxy has a Valkey the control plane does not write, and so
+    /// must ask for a workspace's state with each key check
+    /// ([`WorkspaceState`]). True on a self-hosted gateway only.
+    fn needs_workspace_state(&self) -> bool {
+        false
+    }
+
+    /// This cache with one request's [`WorkspaceState`] laid over it. `None`
+    /// where [`needs_workspace_state`](Self::needs_workspace_state) is false.
+    fn with_workspace_state(&self, _told: ToldWorkspace) -> Option<Arc<dyn ControlPlaneCache>> {
+        None
+    }
+
+    /// What the control plane sent about a run besides its status. `None`
+    /// everywhere else: the control plane then writes it where [`LocalStore`]
+    /// reads it.
+    fn told_loop_fact(&self, _loop_run_id: &str, _fact: LoopFact) -> Option<String> {
+        None
+    }
+
     // ── Routing inputs ───────────────────────────────────────────────
 
     /// Per-workspace task-classifier keyword overrides.

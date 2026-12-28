@@ -6,12 +6,12 @@
 //!
 //! Architecture: See docs/lld/02-proxy-gateway.lld.md
 
-#[cfg(feature = "control-plane")]
-use intutic_proxy::heartbeat;
 use intutic_proxy::{
     chaos, config, dlp, egress_policy, firewall, gateway, listen, proxy, router, routing, sops,
     store, telemetry, wasm,
 };
+#[cfg(feature = "control-plane")]
+use intutic_proxy::{heartbeat, reports};
 
 use std::net::SocketAddr;
 use tracing_subscriber::layer::SubscriberExt;
@@ -605,6 +605,25 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    // Self-hosted gateway registration — INTUTIC_GATEWAY_TOKEN and
+    // INTUTIC_GATEWAY_ID, both set together when the dashboard's gateway
+    // registration flow provisions this deployment. Absent (the default: SaaS
+    // gateway, single-tenant local proxy, or a self-hosted deployment that
+    // hasn't opted in), there is no background task and no outbound call.
+    #[cfg(feature = "control-plane")]
+    let gateway = heartbeat::HeartbeatConfig::from_env();
+    // Its Valkey is its own, which the control plane neither writes nor listens
+    // on. A managed cell is registered too, but its Valkey is one the control
+    // plane does.
+    #[cfg(feature = "control-plane")]
+    let outbox = gateway
+        .as_ref()
+        .filter(|_| intutic_proxy::gateway::cell_org_pin().is_none())
+        .zip(valkey.as_ref())
+        .map(|(gw, conn)| store::Outbox::new(conn.clone(), &gw.gateway_id));
+    #[cfg(not(feature = "control-plane"))]
+    let outbox: Option<store::Outbox> = None;
+
     let (store, control_plane): (
         std::sync::Arc<dyn store::LocalStore>,
         std::sync::Arc<dyn store::ControlPlaneCache>,
@@ -648,7 +667,9 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
             let store: std::sync::Arc<dyn store::LocalStore> = std::sync::Arc::new(
-                store::ValkeyStore::new(conn.clone()).with_credential_keyring(credential_keys),
+                store::ValkeyStore::new(conn.clone())
+                    .with_credential_keyring(credential_keys)
+                    .with_outbox(outbox.clone()),
             );
             // Upgrading from standalone must not reset the workspace to cold
             // start. Seeds only arms Valkey does not already have, so this is a
@@ -662,7 +683,9 @@ async fn main() -> anyhow::Result<()> {
             }
             (
                 store,
-                std::sync::Arc::new(store::ValkeyControlPlaneCache::new(conn.clone())),
+                std::sync::Arc::new(
+                    store::ValkeyControlPlaneCache::new(conn.clone()).with_outbox(outbox.clone()),
+                ),
             )
         }
         // Standalone learns across restarts; losing every arm on each boot
@@ -730,14 +753,8 @@ async fn main() -> anyhow::Result<()> {
         context_snapshot_rate,
     };
 
-    // Self-hosted gateway heartbeat — opt-in via
-    // INTUTIC_GATEWAY_TOKEN/INTUTIC_GATEWAY_ID, both set together when the
-    // dashboard's gateway registration flow provisions this deployment.
-    // Absent (the default: SaaS gateway, single-tenant local proxy, or a
-    // self-hosted deployment that hasn't opted in), this is a no-op — no
-    // background task, no outbound calls, unchanged from today.
     #[cfg(feature = "control-plane")]
-    match heartbeat::HeartbeatConfig::from_env() {
+    match gateway {
         Some(hb_cfg) => {
             tracing::info!(
                 gateway_id = %hb_cfg.gateway_id,
@@ -745,7 +762,14 @@ async fn main() -> anyhow::Result<()> {
                 "Self-hosted gateway heartbeat: ENABLED — reporting to {}",
                 hb_cfg.control_plane_url,
             );
-            heartbeat::spawn_heartbeat_loop(state.http_client.clone(), hb_cfg);
+            let (id, url) = (hb_cfg.gateway_id.clone(), hb_cfg.control_plane_url.clone());
+            let token = heartbeat::spawn_heartbeat_loop(state.http_client.clone(), hb_cfg);
+            if let Some(outbox) = outbox {
+                let client = state.http_client.clone();
+                reports::spawn_report_loop(reports::Reporter::new(
+                    client, &url, &id, token, outbox,
+                ));
+            }
         }
         None => {
             tracing::info!(

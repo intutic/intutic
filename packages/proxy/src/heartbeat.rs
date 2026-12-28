@@ -448,11 +448,15 @@ async fn write_token_state_file(path: &std::path::Path, token: &str) -> std::io:
     Ok(())
 }
 
-/// Spawns the background heartbeat loop. Fire-and-forget: the returned
-/// `JoinHandle` is intentionally dropped by callers (`main.rs` doesn't need
+/// Spawns the background heartbeat loop. Fire-and-forget: the
+/// `JoinHandle` is intentionally dropped (`main.rs` doesn't need
 /// to await or cancel it — it runs for the lifetime of the process, same as
-/// the guard-liveness probe loop it sits next to).
-pub fn spawn_heartbeat_loop(http_client: Arc<reqwest::Client>, cfg: HeartbeatConfig) {
+/// the guard-liveness probe loop it sits next to). Returns the token as the
+/// loop keeps it, for `reports.rs`, which authenticates the same way.
+pub fn spawn_heartbeat_loop(
+    http_client: Arc<reqwest::Client>,
+    cfg: HeartbeatConfig,
+) -> Arc<RwLock<String>> {
     let heartbeat_url = format!(
         "{}/api/v1/gateways/{}/heartbeat",
         cfg.control_plane_url.trim_end_matches('/'),
@@ -478,6 +482,7 @@ pub fn spawn_heartbeat_loop(http_client: Arc<reqwest::Client>, cfg: HeartbeatCon
     // every tick reads the latest value, and a successful self-rotate
     // writes the new one back before the next tick reads it.
     let current_token = Arc::new(RwLock::new(cfg.gateway_token));
+    let shared_token = Arc::clone(&current_token);
     let mut reconciler = ConfigReconciler::default();
 
     tokio::spawn(async move {
@@ -557,6 +562,7 @@ pub fn spawn_heartbeat_loop(http_client: Arc<reqwest::Client>, cfg: HeartbeatCon
             }
         }
     });
+    shared_token
 }
 
 /// Calls `POST .../self-rotate` and, on success, swaps the loop's in-memory

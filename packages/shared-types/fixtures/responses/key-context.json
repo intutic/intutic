@@ -21,5 +21,13 @@
   "decideLogUploadArgs": false,
   "budget": { "dailyUsd": 50, "monthlyUsd": 1000 },
   "interventionMode": "OPAQUE",
-  "llmJudgeEnabled": false
+  "llmJudgeEnabled": false,
+  "workspaceState": {
+    "values": {
+      "workspace:allowed_models:ws_fixture": "[\"gpt-4o\"]",
+      "v2:budget:hard_block:ws_fixture": null
+    },
+    "providerModels": { "openai": "{\"models\":[\"gpt-4o\"],\"checkedAt\":\"2026-12-28T00:00:00.000Z\"}" },
+    "cards": { "session": ["{\"notification_id\":\"gn_1\"}"], "workspace": [] }
+  }
 }

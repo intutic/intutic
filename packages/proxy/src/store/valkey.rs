@@ -21,8 +21,9 @@ use std::sync::Arc;
 
 use super::{
     BreakGlassGrant, CachedResponse, ClaimOutcome, ControlPlaneAuth, ControlPlaneCache,
-    FeatureFlags, HardCapStatus, JudgeScope, LocalStore, MemoryStore, NotifyScope, Ownership,
-    PinScope, PinnedSopBlock, SessionRouting, TokenBaseline,
+    FeatureFlags, HardCapStatus, JudgeScope, LocalStore, LoopFact, MemoryStore, NotifyScope,
+    Outbox, Ownership, PinScope, PinnedSopBlock, SessionRouting, TokenBaseline, ToldWorkspace,
+    WorkspaceState,
 };
 use crate::credential_crypto::{self, CredentialKeyring};
 use crate::metering::VirtualKeyRecord;
@@ -394,6 +395,8 @@ pub struct ValkeyStore {
     /// Holds captured credentials when there is no key to encrypt them with:
     /// in this process, so that Valkey never has one in the clear.
     unsealed: MemoryStore,
+    /// On a self-hosted gateway, where messages nobody received wait.
+    outbox: Option<Outbox>,
 }
 
 /// Checks a key's tokens-per-minute counter, then checks and counts its
@@ -454,12 +457,20 @@ impl ValkeyStore {
             rate_script: redis::Script::new(RATE_ADMIT_SCRIPT),
             credential_keys: None,
             unsealed: MemoryStore::new(),
+            outbox: None,
         }
     }
 
     /// The keys provider credentials are sealed under (`credential_crypto`).
     pub fn with_credential_keyring(mut self, keyring: Option<CredentialKeyring>) -> Self {
         self.credential_keys = keyring.map(Arc::new);
+        self
+    }
+
+    /// Set on a self-hosted gateway, whose Valkey the control plane does not
+    /// listen on.
+    pub fn with_outbox(mut self, outbox: Option<Outbox>) -> Self {
+        self.outbox = outbox;
         self
     }
 
@@ -873,7 +884,7 @@ impl LocalStore for ValkeyStore {
         let mut conn = self.conn();
         let channel = format!("intutic:traces:{}", trace.workspace_id);
         let payload = serde_json::to_string(trace)?;
-        let _: () = conn.publish(&channel, &payload).await?;
+        publish_or_queue(&mut conn, self.outbox.as_ref(), &channel, "trace", &payload).await?;
 
         if !trace.session_id.is_empty() && trace.session_id != "unknown" {
             let live_channel = format!("trace:live:{}", trace.session_id);
@@ -926,7 +937,14 @@ impl LocalStore for ValkeyStore {
     }
 
     async fn publish_system_anomaly(&self, workspace_id: &str, description: &str) {
-        publish_anomaly(self.conn(), workspace_id, description, None).await;
+        publish_anomaly(
+            self.conn(),
+            self.outbox.as_ref(),
+            workspace_id,
+            description,
+            None,
+        )
+        .await;
     }
 
     async fn publish_notification(&self, scope: NotifyScope, id: &str, payload: &str) {
@@ -1085,12 +1103,18 @@ impl LocalStore for ValkeyStore {
         // SET NX: the first reason wins. Concurrent replicas tripping the same
         // hold must not overwrite each other's message, and re-tripping must not
         // reset anything. No TTL — a hold that expires releases itself.
-        let _: Result<bool, redis::RedisError> = redis::cmd("SET")
+        let placed: Result<bool, redis::RedisError> = redis::cmd("SET")
             .arg(loop_review_key(loop_run_id))
             .arg(reason)
             .arg("NX")
             .query_async(&mut conn)
             .await;
+        // The control plane finds a hold in the Valkey it shares with its own
+        // proxy. It has to be told of one placed here.
+        if let (Some(outbox), Ok(true)) = (&self.outbox, placed) {
+            let hold = serde_json::json!({ "loop_run_id": loop_run_id, "reason": reason });
+            outbox.add_or_warn("loop_review", &hold).await;
+        }
     }
 
     async fn incr_reask_attempt(&self, scope: &str, detector_id: &str) -> u32 {
@@ -1430,14 +1454,35 @@ impl LocalStore for ValkeyStore {
 /// subscriber records as an incident. Both halves of the store publish it.
 async fn publish_anomaly(
     mut conn: ConnectionManager,
+    outbox: Option<&Outbox>,
     workspace_id: &str,
     description: &str,
     rule: Option<&super::RuleRefusalWire>,
 ) {
-    let payload = anomaly_payload(workspace_id, description, rule);
-    let _: Result<(), redis::RedisError> = conn
-        .publish("intutic:system_anomalies", payload.to_string())
-        .await;
+    let payload = anomaly_payload(workspace_id, description, rule).to_string();
+    let _ = publish_or_queue(
+        &mut conn,
+        outbox,
+        "intutic:system_anomalies",
+        "anomaly",
+        &payload,
+    )
+    .await;
+}
+
+/// `PUBLISH`, and queue the message for the control plane when nobody got it.
+async fn publish_or_queue(
+    conn: &mut ConnectionManager,
+    outbox: Option<&Outbox>,
+    channel: &str,
+    kind: &str,
+    payload: &str,
+) -> redis::RedisResult<()> {
+    let receivers: i64 = conn.publish(channel, payload).await?;
+    match outbox {
+        Some(outbox) if receivers == 0 => outbox.add(kind, payload).await,
+        _ => Ok(()),
+    }
 }
 
 /// The message itself: the fields every anomaly has, plus `wasm_rule` for a
@@ -1460,24 +1505,71 @@ fn anomaly_payload(
     payload
 }
 
+/// How long a shown card is remembered: until its report has taken it off the
+/// control plane's queue, with room for an outage.
+const SHOWN_CARD_TTL_SECS: u64 = 24 * 3600;
+
 pub struct ValkeyControlPlaneCache {
     conn: Arc<ConnectionManager>,
+    /// Set on a self-hosted gateway, whose Valkey the control plane neither
+    /// writes nor listens on.
+    outbox: Option<Outbox>,
+    /// What the control plane said about this request's workspace. Every read
+    /// below looks here first.
+    told: Option<Arc<ToldWorkspace>>,
 }
 
 impl ValkeyControlPlaneCache {
     pub fn new(conn: Arc<ConnectionManager>) -> Self {
-        Self { conn }
+        Self {
+            conn,
+            outbox: None,
+            told: None,
+        }
+    }
+
+    /// Set on a self-hosted gateway: its requests ask the control plane for the
+    /// workspace's state, and what it has to report waits in `outbox`.
+    pub fn with_outbox(mut self, outbox: Option<Outbox>) -> Self {
+        self.outbox = outbox;
+        self
     }
 
     fn conn(&self) -> ConnectionManager {
         self.conn.as_ref().clone()
     }
 
+    /// The state this request was sent: `None` when none was, `Some(Err)` when
+    /// the control plane could not read it.
+    fn state(&self) -> Option<redis::RedisResult<&WorkspaceState>> {
+        let told = self.told.as_ref()?;
+        Some(told.state.as_ref().ok_or_else(|| {
+            redis::RedisError::from((
+                redis::ErrorKind::IoError,
+                "the control plane could not read the workspace state",
+            ))
+        }))
+    }
+
+    /// Every single-key read goes through here: the value the control plane
+    /// sent, else this proxy's Valkey.
+    async fn get(&self, key: &str) -> redis::RedisResult<Option<String>> {
+        match self.state() {
+            Some(Err(e)) => return Err(e),
+            Some(Ok(state)) => {
+                if let Some(value) = state.values.get(key) {
+                    return Ok(value.clone());
+                }
+            }
+            None => {}
+        }
+        self.conn().get(key).await
+    }
+
     /// Read a key under [`GATE_TIMEOUT`], collapsing error and timeout into
     /// `None` — every caller of this fails open.
     async fn get_gated(&self, key: String) -> Option<String> {
-        let mut conn = self.conn();
-        match tokio::time::timeout(GATE_TIMEOUT, conn.get::<_, Option<String>>(&key)).await {
+        match tokio::time::timeout(GATE_TIMEOUT, self.get(&key)).await {
             Ok(Ok(v)) => v,
             _ => None,
         }
@@ -1499,6 +1591,48 @@ impl ValkeyControlPlaneCache {
             _ => None,
         }
     }
+
+    /// The cards the control plane sent for this queue, each at most once
+    /// however many requests carried it before it left the queue there.
+    async fn take_told_cards(&self, scope: NotifyScope, id: &str) -> Vec<String> {
+        let (Some(told), Some(Ok(state)), Some(outbox)) = (&self.told, self.state(), &self.outbox)
+        else {
+            return Vec::new();
+        };
+        let (cards, session_id) = match scope {
+            NotifyScope::Session => (&state.cards.session, Some(id)),
+            NotifyScope::Workspace => (&state.cards.workspace, None),
+            NotifyScope::Graph => return Vec::new(),
+        };
+        let mut conn = self.conn();
+        let mut taken = Vec::new();
+        for card in cards {
+            let first: Result<bool, redis::RedisError> = redis::cmd("SET")
+                .arg(format!(
+                    "gov:shown:{}:{}",
+                    told.workspace_id,
+                    sha256_hex(card)
+                ))
+                .arg(1)
+                .arg("NX")
+                .arg("EX")
+                .arg(SHOWN_CARD_TTL_SECS)
+                .query_async(&mut conn)
+                .await;
+            if first.unwrap_or(false) {
+                taken.push(card.clone());
+            }
+        }
+        if !taken.is_empty() {
+            let report = serde_json::json!({
+                "workspace_id": told.workspace_id,
+                "session_id": session_id,
+                "cards": taken,
+            });
+            outbox.add_or_warn("cards_taken", &report).await;
+        }
+        taken
+    }
 }
 
 /// A model list read from the control plane, trimmed, without blanks; `None`
@@ -1515,19 +1649,39 @@ fn non_empty_model_list(models: Vec<String>) -> Option<Vec<String>> {
 
 #[async_trait]
 impl ControlPlaneCache for ValkeyControlPlaneCache {
+    fn needs_workspace_state(&self) -> bool {
+        self.outbox.is_some()
+    }
+
+    fn with_workspace_state(&self, told: ToldWorkspace) -> Option<Arc<dyn ControlPlaneCache>> {
+        self.outbox.as_ref()?;
+        Some(Arc::new(Self {
+            conn: Arc::clone(&self.conn),
+            outbox: self.outbox.clone(),
+            told: Some(Arc::new(told)),
+        }))
+    }
+
+    fn told_loop_fact(&self, loop_run_id: &str, fact: LoopFact) -> Option<String> {
+        let key = match fact {
+            LoopFact::ReviewReason => loop_review_key(loop_run_id),
+            LoopFact::ClearedReason => loop_reviewed_key(loop_run_id),
+            LoopFact::Budget => loop_budget_key(loop_run_id),
+        };
+        self.state()?.ok()?.values.get(&key)?.clone()
+    }
+
     async fn bandit_keywords(&self, workspace_id: &str) -> Option<serde_json::Value> {
-        let mut conn = self.conn();
         let key = format!("workspace:bandit_keywords:{}", workspace_id);
-        match tokio::time::timeout(KEYWORDS_TIMEOUT, conn.get::<_, Option<String>>(&key)).await {
+        match tokio::time::timeout(KEYWORDS_TIMEOUT, self.get(&key)).await {
             Ok(Ok(Some(s))) => serde_json::from_str(&s).ok(),
             _ => None,
         }
     }
 
     async fn routing_candidates(&self, workspace_id: &str) -> Option<Vec<String>> {
-        let mut conn = self.conn();
         let key = format!("workspace:routing_candidates:{}", workspace_id);
-        match tokio::time::timeout(KEYWORDS_TIMEOUT, conn.get::<_, Option<String>>(&key)).await {
+        match tokio::time::timeout(KEYWORDS_TIMEOUT, self.get(&key)).await {
             Ok(Ok(Some(s))) => serde_json::from_str::<Vec<String>>(&s)
                 .ok()
                 .and_then(non_empty_model_list),
@@ -1538,12 +1692,13 @@ impl ControlPlaneCache for ValkeyControlPlaneCache {
     async fn provider_models(&self, workspace_id: &str, provider: &str) -> Option<Vec<String>> {
         let mut conn = self.conn();
         let key = format!("workspace:provider_models:{}", workspace_id);
-        match tokio::time::timeout(
-            KEYWORDS_TIMEOUT,
-            conn.hget::<_, _, Option<String>>(&key, provider),
-        )
-        .await
-        {
+        let read = async {
+            match self.state() {
+                Some(state) => state.map(|s| s.provider_models.get(provider).cloned()),
+                None => conn.hget::<_, _, Option<String>>(&key, provider).await,
+            }
+        };
+        match tokio::time::timeout(KEYWORDS_TIMEOUT, read).await {
             Ok(Ok(Some(s))) => {
                 #[derive(serde::Deserialize)]
                 struct Discovered {
@@ -1558,9 +1713,8 @@ impl ControlPlaneCache for ValkeyControlPlaneCache {
     }
 
     async fn active_sop_tier(&self, workspace_id: &str) -> Option<String> {
-        let mut conn = self.conn();
         let key = format!("workspace:active_sop_tier:{}", workspace_id);
-        conn.get::<_, Option<String>>(&key)
+        self.get(&key)
             .await
             .ok()
             .flatten()
@@ -1568,19 +1722,17 @@ impl ControlPlaneCache for ValkeyControlPlaneCache {
     }
 
     async fn policy_version(&self, workspace_id: &str) -> Option<u64> {
-        let mut conn = self.conn();
         // Same key `packages/db`'s `configVersionKey` builds.
         let key = format!("v2:sync:config_version:{}", workspace_id);
-        match tokio::time::timeout(KEYWORDS_TIMEOUT, conn.get::<_, Option<String>>(&key)).await {
+        match tokio::time::timeout(KEYWORDS_TIMEOUT, self.get(&key)).await {
             Ok(Ok(Some(s))) => s.trim().parse::<u64>().ok(),
             _ => None,
         }
     }
 
     async fn allowed_models(&self, workspace_id: &str) -> Option<Vec<String>> {
-        let mut conn = self.conn();
         let key = format!("workspace:allowed_models:{}", workspace_id);
-        match tokio::time::timeout(KEYWORDS_TIMEOUT, conn.get::<_, Option<String>>(&key)).await {
+        match tokio::time::timeout(KEYWORDS_TIMEOUT, self.get(&key)).await {
             Ok(Ok(Some(s))) => serde_json::from_str::<Vec<String>>(&s).ok(),
             _ => None,
         }
@@ -1754,13 +1906,12 @@ impl ControlPlaneCache for ValkeyControlPlaneCache {
     }
 
     async fn daily_budget(&self, workspace_id: &str) -> Option<(f64, Option<f64>)> {
-        let mut conn = self.conn();
-        let spend_val: Option<String> = conn
-            .get(budget_daily_key(workspace_id))
+        let spend_val = self
+            .get(&budget_daily_key(workspace_id))
             .await
             .unwrap_or(None);
-        let limit_val: Option<String> = conn
-            .get(budget_daily_limit_key(workspace_id))
+        let limit_val = self
+            .get(&budget_daily_limit_key(workspace_id))
             .await
             .unwrap_or(None);
         Some((
@@ -1772,6 +1923,26 @@ impl ControlPlaneCache for ValkeyControlPlaneCache {
     async fn spend_counters(&self, keys: &[String]) -> Option<Vec<f64>> {
         if keys.is_empty() {
             return Some(Vec::new());
+        }
+        if let Some(state) = self.state() {
+            // A counter that was not sent (this machine's clock names another
+            // day or month than the control plane's) is unknown, not zero.
+            let spent = state.ok().and_then(|s| {
+                keys.iter()
+                    .map(|k| {
+                        Some(
+                            s.values
+                                .get(k)?
+                                .as_ref()
+                                .map_or(0.0, |v| v.parse().unwrap_or(0.0)),
+                        )
+                    })
+                    .collect::<Option<Vec<f64>>>()
+            });
+            if spent.is_none() {
+                tracing::warn!("The control plane did not send the spend a hard budget is checked against; is this machine's clock right?");
+            }
+            return spent;
         }
         let mut conn = self.conn();
         let mut cmd = redis::cmd("MGET");
@@ -1794,9 +1965,8 @@ impl ControlPlaneCache for ValkeyControlPlaneCache {
     }
 
     async fn hard_block(&self, workspace_id: &str) -> HardCapStatus {
-        let mut conn = self.conn();
-        match conn
-            .get::<_, Option<String>>(format!("v2:budget:hard_block:{}", workspace_id))
+        match self
+            .get(&format!("v2:budget:hard_block:{}", workspace_id))
             .await
         {
             Ok(Some(v)) if v == "1" => HardCapStatus::Blocked,
@@ -1824,10 +1994,18 @@ impl ControlPlaneCache for ValkeyControlPlaneCache {
         // status write is still travelling through the trace pipeline. One MGET,
         // same latency as the single GET it replaced — this must not become two
         // sequential reads on the request path.
-        let pair: Option<(Option<String>, Option<String>)> = self
-            .mget_gated(loop_state_key(loop_run_id), loop_review_key(loop_run_id))
-            .await;
-        let (raw, held) = pair?;
+        let (state, review) = (loop_state_key(loop_run_id), loop_review_key(loop_run_id));
+        let here = self.mget_gated(state.clone(), review.clone()).await;
+        let (raw, held) = match self.state() {
+            None => here?,
+            // What the control plane says, and a hold placed on this gateway
+            // that it has not taken over yet.
+            Some(told) => {
+                let told = |key: &str| told.as_ref().ok()?.values.get(key)?.clone();
+                let hold = here.and_then(|(_, hold)| hold);
+                (told(&state), told(&review).or(hold))
+            }
+        };
 
         if held.is_some() {
             // A terminal status still wins: a rejected run is KILLED, and saying
@@ -1911,8 +2089,7 @@ impl ControlPlaneCache for ValkeyControlPlaneCache {
         // which is exactly what None already means here — there is no third outcome
         // to report, and a Result would invite a caller to fail the request over a
         // cache miss on an advisory heuristic.
-        let mut conn = self.conn();
-        conn.get(format!("v2:transition:{}", workspace_id))
+        self.get(&format!("v2:transition:{}", workspace_id))
             .await
             .ok()
             .flatten()
@@ -1925,11 +2102,19 @@ impl ControlPlaneCache for ValkeyControlPlaneCache {
     }
 
     async fn wasm_plugins(&self, workspace_id: &str) -> anyhow::Result<Option<String>> {
-        let mut conn = self.conn();
-        Ok(conn.get(format!("wasm:plugins:{}", workspace_id)).await?)
+        Ok(self.get(&format!("wasm:plugins:{}", workspace_id)).await?)
     }
 
     async fn wasm_binary(&self, sha256: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        if let Some(told) = &self.told {
+            return crate::key_context::rule_binary(
+                &told.client,
+                &told.control_plane_url,
+                &told.virtual_key,
+                sha256,
+            )
+            .await;
+        }
         let mut conn = self.conn();
         Ok(conn.get(format!("wasm:binary:{}", sha256)).await?)
     }
@@ -1985,6 +2170,7 @@ impl ControlPlaneCache for ValkeyControlPlaneCache {
     }
 
     async fn drain_notifications(&self, scope: NotifyScope, id: &str) -> Vec<String> {
+        let mut told = self.take_told_cards(scope, id).await;
         let mut conn = self.conn();
         // For graph scope the caller passes "{graph_id}:{node_id}", because
         // fan-out gives each sibling its own queue — draining a shared one
@@ -1994,7 +2180,7 @@ impl ControlPlaneCache for ValkeyControlPlaneCache {
         // Fast path — most requests have nothing queued.
         let len: usize = conn.llen(&key).await.unwrap_or(0);
         if len == 0 {
-            return Vec::new();
+            return told;
         }
 
         // Read and delete in one atomic step, so a crash in between cannot
@@ -2011,16 +2197,19 @@ impl ControlPlaneCache for ValkeyControlPlaneCache {
         let drained: Result<(Vec<String>, i64), redis::RedisError> =
             pipe.query_async(&mut conn).await;
         match drained {
-            Ok((items, _)) => items,
-            Err(e) => {
-                tracing::debug!(error = %e, "failed to drain notifications");
-                Vec::new()
-            }
+            Ok((items, _)) => told.extend(items),
+            Err(e) => tracing::debug!(error = %e, "failed to drain notifications"),
         }
+        told
     }
 
     async fn record_card_deliveries(&self, workspace_id: &str, payloads: &[String]) {
         if payloads.is_empty() {
+            return;
+        }
+        if let Some(outbox) = &self.outbox {
+            let report = serde_json::json!({ "workspace_id": workspace_id, "markers": payloads });
+            outbox.add_or_warn("card_delivery", &report).await;
             return;
         }
         let mut conn = self.conn();
@@ -2039,7 +2228,14 @@ impl ControlPlaneCache for ValkeyControlPlaneCache {
         description: &str,
         rule: &super::RuleRefusalWire,
     ) {
-        publish_anomaly(self.conn(), workspace_id, description, Some(rule)).await;
+        publish_anomaly(
+            self.conn(),
+            self.outbox.as_ref(),
+            workspace_id,
+            description,
+            Some(rule),
+        )
+        .await;
     }
 }
 

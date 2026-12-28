@@ -95,6 +95,31 @@ export const GatewayConfigResponse = z.object({
 })
 export type GatewayConfigResponse = z.infer<typeof GatewayConfigResponse>
 
+/**
+ * One thing a self-hosted gateway has to tell the control plane, which does not
+ * listen on the gateway's own Valkey (`packages/proxy/src/store/outbox.rs`).
+ * Never a prompt or an answer: mirror comparisons, which hold both, stay there.
+ */
+export const GatewayReport = z.object({
+  id: z.string().min(1).max(64).describe("The gateway's own id for this report, echoed in the answer."),
+  kind: z.enum(['trace', 'anomaly', 'loop_review', 'cards_taken', 'card_delivery']),
+  payload: z.record(z.string(), z.unknown()),
+})
+export type GatewayReport = z.infer<typeof GatewayReport>
+
+/** `POST /api/v1/gateways/:id/reports`: the request. */
+export const GatewayReportsRequest = z.object({ reports: z.array(GatewayReport).max(200) })
+export type GatewayReportsRequest = z.infer<typeof GatewayReportsRequest>
+
+/** `POST /api/v1/gateways/:id/reports`. */
+export const GatewayReportsResponse = z.object({
+  settled: z.array(z.string()).describe('Reports taken, now or on an earlier send.'),
+  rejected: z
+    .array(z.object({ id: z.string(), reason: z.string() }))
+    .describe('Reports that will never be taken. A report in neither list could not be stored: send it again.'),
+})
+export type GatewayReportsResponse = z.infer<typeof GatewayReportsResponse>
+
 /** The gateway's last heartbeat, while it is inside its time-to-live. Fields the gateway did not report are absent. */
 const GatewayLiveStatus = z.object({
   status: z.enum(['online', 'degraded']),
@@ -380,6 +405,22 @@ export const DecisionsDigestResponse = z.object({
 export type DecisionsDigestResponse = z.infer<typeof DecisionsDigestResponse>
 
 /**
+ * What the control plane writes to Valkey for the deployment's own proxy, for a
+ * self-hosted gateway, whose Valkey it does not write (read by
+ * `packages/proxy/src/store/workspace_state.rs`).
+ */
+export const KeyContextWorkspaceState = z.object({
+  values: z
+    .record(z.string(), z.string().nullable())
+    .describe('The raw value of each Valkey key the deployment\'s own proxy reads; null when the key is not set.'),
+  providerModels: z.record(z.string(), z.string()).describe('`workspace:provider_models:{workspace}`: a JSON object per provider id.'),
+  cards: z
+    .object({ session: z.array(z.string()), workspace: z.array(z.string()) })
+    .describe('Notifications queued for the session and the workspace. They stay queued until the gateway reports `cards_taken`.'),
+})
+export type KeyContextWorkspaceState = z.infer<typeof KeyContextWorkspaceState>
+
+/**
  * `GET /api/v1/auth/key-context`: what the proxy reads about a virtual key and
  * its workspace (`packages/proxy/src/key_context.rs` and the readers it
  * feeds). A field that could not be read is null, never absent; each reader
@@ -415,6 +456,9 @@ export const KeyContextResponse = z.object({
   budget: z.object({ dailyUsd: z.number(), monthlyUsd: z.number() }).nullable().describe('Null when the caps could not be read: the proxy refuses as BUDGET_UNVERIFIABLE.'),
   interventionMode: z.enum(['TRANSPARENT', 'OPAQUE', 'SILENT_LOG']).nullable(),
   llmJudgeEnabled: z.boolean().nullable(),
+  workspaceState: KeyContextWorkspaceState.nullable()
+    .optional()
+    .describe('Only with the request header `x-intutic-workspace-state: 1`. Null when it could not be read: the proxy then refuses what it cannot verify.'),
 })
 export type KeyContextResponse = z.infer<typeof KeyContextResponse>
 

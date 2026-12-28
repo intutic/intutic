@@ -39,7 +39,9 @@ use crate::pricing;
 use crate::protocol::Protocol;
 use crate::routing::reward::{RewardEngine, RewardMode, RewardSignals};
 use crate::snip;
-use crate::store::{ControlPlaneAuth, ControlPlaneCache, JudgeScope, LocalStore, PinScope};
+use crate::store::{
+    ControlPlaneAuth, ControlPlaneCache, JudgeScope, LocalStore, LoopFact, PinScope,
+};
 use crate::telemetry::ExecutionTrace;
 use crate::usage::TokenUsage;
 use crate::wasm::registry::PluginRegistry;
@@ -786,16 +788,21 @@ async fn validate_key_via_control_plane(
     client: &Client,
     control_plane_url: &str,
     key: &VirtualKey,
-) -> Result<Option<VirtualKeyRecord>, ()> {
+    state_of: Option<&StateSubject>,
+) -> Result<Option<KeyContext>, ()> {
     let url = format!("{}/api/v1/auth/key-context", control_plane_url);
-    let resp = key
-        .authorize(client.get(&url))
-        .timeout(std::time::Duration::from_millis(1500))
-        .send()
-        .await
-        .map_err(|e| {
-            tracing::warn!(error = %e, "Control-plane key validation request failed");
-        })?;
+    let request = || {
+        let request = key
+            .authorize(client.get(&url))
+            .timeout(std::time::Duration::from_millis(1500));
+        match state_of {
+            Some(subject) => request.headers(subject.headers()),
+            None => request,
+        }
+    };
+    let resp = request().send().await.map_err(|e| {
+        tracing::warn!(error = %e, "Control-plane key validation request failed");
+    })?;
 
     let status = resp.status();
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
@@ -818,14 +825,9 @@ async fn validate_key_via_control_plane(
             "Control-plane key validation rate-limited; retrying once"
         );
         tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
-        let retry = key
-            .authorize(client.get(&url))
-            .timeout(std::time::Duration::from_millis(1500))
-            .send()
-            .await
-            .map_err(|e| {
-                tracing::warn!(error = %e, "Control-plane key validation retry failed");
-            })?;
+        let retry = request().send().await.map_err(|e| {
+            tracing::warn!(error = %e, "Control-plane key validation retry failed");
+        })?;
         let retry_status = retry.status();
         if retry_status == StatusCode::UNAUTHORIZED || retry_status == StatusCode::FORBIDDEN {
             return Ok(None);
@@ -852,8 +854,69 @@ async fn validate_key_via_control_plane(
     _client: &Client,
     _control_plane_url: &str,
     _key: &VirtualKey,
-) -> Result<Option<VirtualKeyRecord>, ()> {
+    _state_of: Option<&StateSubject>,
+) -> Result<Option<KeyContext>, ()> {
     Err(())
+}
+
+/// The control plane's answer about a key.
+struct KeyContext {
+    record: VirtualKeyRecord,
+    /// The workspace's state, when it was asked for (`store::told_state`).
+    state: Option<Option<crate::store::WorkspaceState>>,
+}
+
+/// What a self-hosted gateway names when it asks for a workspace's state
+/// (`ControlPlaneCache::needs_workspace_state`): this request's session, its
+/// loop run, and the hash of its break-glass token. The control plane answers
+/// for each only when it belongs to the key's workspace.
+#[cfg_attr(not(feature = "control-plane"), allow(dead_code))]
+struct StateSubject {
+    session_id: String,
+    loop_run_id: Option<String>,
+    break_glass_sha256: Option<String>,
+}
+
+impl StateSubject {
+    fn of(headers: &HeaderMap, session_id: &str) -> Self {
+        Self {
+            session_id: session_id.to_string(),
+            loop_run_id: loop_run_header(headers),
+            break_glass_sha256: headers
+                .get("x-intutic-break-glass")
+                .and_then(|v| v.to_str().ok())
+                .map(crate::store::valkey::sha256_hex),
+        }
+    }
+
+    #[cfg(feature = "control-plane")]
+    fn headers(&self) -> HeaderMap {
+        let named = [
+            ("x-intutic-workspace-state", Some("1")),
+            ("x-intutic-session-id", Some(self.session_id.as_str())),
+            ("x-intutic-loop-run-id", self.loop_run_id.as_deref()),
+            (
+                "x-intutic-break-glass-sha256",
+                self.break_glass_sha256.as_deref(),
+            ),
+        ];
+        named
+            .into_iter()
+            .filter_map(|(name, value)| {
+                let value = axum::http::HeaderValue::from_str(value?).ok()?;
+                Some((axum::http::HeaderName::from_static(name), value))
+            })
+            .collect()
+    }
+}
+
+/// The loop run a request names, by either spelling of the header.
+fn loop_run_header(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("x-loop-run-id")
+        .or_else(|| headers.get("http-x-loop-run-id"))
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
 }
 
 /// What authenticating a virtual key outside the LLM request path found.
@@ -888,7 +951,7 @@ pub(crate) async fn authenticate_virtual_key(state: &AppState, key: &VirtualKey)
             else {
                 return KeyCheck::Invalid;
             };
-            match validate_key_via_control_plane(&state.http_client, url, key).await {
+            match validate_key_via_control_plane(&state.http_client, url, key, None).await {
                 Ok(Some(_)) => KeyCheck::Valid,
                 Ok(None) => KeyCheck::Invalid,
                 Err(()) => KeyCheck::Unverifiable,
@@ -897,17 +960,18 @@ pub(crate) async fn authenticate_virtual_key(state: &AppState, key: &VirtualKey)
     }
 }
 
-/// Turn a 200 from `/auth/key-context` into an identity-only key record.
+/// Turn a 200 from `/auth/key-context` into an identity-only key record, and
+/// the workspace's state when the answer carries it.
 #[cfg(feature = "control-plane")]
-async fn parse_key_context(
-    resp: reqwest::Response,
-    token: &str,
-) -> Result<Option<VirtualKeyRecord>, ()> {
+async fn parse_key_context(resp: reqwest::Response, token: &str) -> Result<Option<KeyContext>, ()> {
     let body: serde_json::Value = resp.json().await.map_err(|e| {
         tracing::warn!(error = %e, "Control-plane key validation returned unparseable JSON");
     })?;
     match key_record_from_context(&body, token) {
-        Some(record) => Ok(Some(record)),
+        Some(record) => Ok(Some(KeyContext {
+            record,
+            state: crate::store::told_state(&body),
+        })),
         None => {
             tracing::warn!("Control-plane key validation response had no workspaceId");
             Err(())
@@ -1873,6 +1937,39 @@ fn client_user_fingerprint(body: &serde_json::Value) -> Option<String> {
 /// the feature silently stops working.
 fn judge_session_scope(workspace_id: &str, session_id: &str) -> String {
     format!("{}:{}", workspace_id, session_id)
+}
+
+/// Log, once, that this gateway is registered with a control plane older than
+/// itself, which does not send a workspace's state.
+fn warn_state_not_sent() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        tracing::warn!("The control plane is older than this gateway and does not send the workspace's rules, caps and spend with the key check: they do not apply here until it is upgraded");
+    });
+}
+
+/// Whether auto-judging is on for this request's session or loop run.
+async fn auto_judge_on(
+    control_plane: &dyn crate::store::ControlPlaneCache,
+    workspace_id: &str,
+    session_id: &str,
+    headers: &HeaderMap,
+) -> bool {
+    let session = judge_session_scope(workspace_id, session_id);
+    if control_plane
+        .auto_judge_active(JudgeScope::Session, &session)
+        .await
+    {
+        return true;
+    }
+    match loop_run_header(headers) {
+        Some(run) => {
+            control_plane
+                .auto_judge_active(JudgeScope::Loop, &run)
+                .await
+        }
+        None => false,
+    }
 }
 
 /// Rendered into the response when the judge could not deliver a verdict.
@@ -3795,7 +3892,7 @@ pub async fn handle_proxy(state: State<AppState>, request: Request<Body>) -> Res
 }
 
 async fn handle_proxy_call(
-    State(state): State<AppState>,
+    State(mut state): State<AppState>,
     request: Request<Body>,
     unrecorded: &mut Option<UnrecordedCall>,
 ) -> Response {
@@ -3998,43 +4095,19 @@ async fn handle_proxy_call(
         None
     };
 
-    let mut judge_active = false;
-
-    // Check if auto-judging is active for this session in Valkey (fail-open)
+    // Whether auto-judging is active for this session or loop run (fail-open)
     let session_id_hdr = headers
         .get("x-session-id")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("unknown")
         .to_string();
-
-    if state
-        .control_plane
-        .auto_judge_active(
-            JudgeScope::Session,
-            &judge_session_scope(&workspace_id, &session_id_hdr),
-        )
-        .await
-    {
-        judge_active = true;
-    }
-
-    if !judge_active {
-        let loop_run_id_header = headers
-            .get("x-loop-run-id")
-            .or_else(|| headers.get("http-x-loop-run-id"))
-            .and_then(|v| v.to_str().ok())
-            .map(|v| v.to_string());
-
-        if let Some(ref lr_id) = loop_run_id_header {
-            if state
-                .control_plane
-                .auto_judge_active(JudgeScope::Loop, lr_id)
-                .await
-            {
-                judge_active = true;
-            }
-        }
-    }
+    let mut judge_active = auto_judge_on(
+        state.control_plane.as_ref(),
+        &workspace_id,
+        &session_id_hdr,
+        &headers,
+    )
+    .await;
 
     if let Some(text) = last_user_content.as_ref() {
         let trimmed = text.trim();
@@ -4114,7 +4187,7 @@ async fn handle_proxy_call(
         judge_active = false;
     }
 
-    let personal_sops = if judge_active {
+    let mut personal_sops = if judge_active {
         load_personal_sops()
     } else {
         serde_json::Value::Null
@@ -4427,6 +4500,7 @@ async fn handle_proxy_call(
     }
 
     // ── Step 2.5: Validate virtual key and check budget (Valkey) ─────
+    let mut state_told = false;
     let key_record = match state.control_plane.auth_context(raw_token).await {
         ControlPlaneAuth::Known(k) => Some(*k),
         // A cache miss is not a rejection. The cache is written only by the control
@@ -4451,9 +4525,48 @@ async fn handle_proxy_call(
                 .as_deref();
             match cp_url.zip(credential.virtual_key()) {
                 Some((url, virtual_key)) => {
-                    match validate_key_via_control_plane(&state.http_client, url, virtual_key).await
+                    let subject = state
+                        .control_plane
+                        .needs_workspace_state()
+                        .then(|| StateSubject::of(&headers, &session_id_hdr));
+                    match validate_key_via_control_plane(
+                        &state.http_client,
+                        url,
+                        virtual_key,
+                        subject.as_ref(),
+                    )
+                    .await
                     {
-                        Ok(Some(mut record)) => {
+                        Ok(Some(KeyContext {
+                            mut record,
+                            state: told,
+                        })) => {
+                            // From here on, this request reads the workspace's
+                            // rules, caps and spend from what the control plane
+                            // just said, not from this gateway's own Valkey.
+                            if subject.is_some() {
+                                match told {
+                                    Some(told) => {
+                                        let told = crate::store::ToldWorkspace {
+                                            workspace_id: record
+                                                .team_id
+                                                .clone()
+                                                .unwrap_or_default(),
+                                            state: told,
+                                            client: state.http_client.as_ref().clone(),
+                                            control_plane_url: url.to_string(),
+                                            virtual_key: virtual_key.clone(),
+                                        };
+                                        if let Some(cache) =
+                                            state.control_plane.with_workspace_state(told)
+                                        {
+                                            state.control_plane = cache;
+                                            state_told = true;
+                                        }
+                                    }
+                                    None => warn_state_not_sent(),
+                                }
+                            }
                             // A control plane that predates `hardBudgets` sent
                             // identity only: fill the legacy workspace-cap pair
                             // from the cache, so this path enforces the same
@@ -4630,6 +4743,23 @@ async fn handle_proxy_call(
         }
     }
 
+    // Auto-judging was looked up above, before the key check that tells a
+    // self-hosted gateway whether it is on.
+    if state_told
+        && !judge_active
+        && auto_judge_on(
+            state.control_plane.as_ref(),
+            &workspace_id,
+            &session_id_hdr,
+            &headers,
+        )
+        .await
+        && llm_judge_allowed(&state, credential.virtual_key(), &workspace_id).await
+    {
+        judge_active = true;
+        personal_sops = load_personal_sops();
+    }
+
     // ── Step 2.7: cell org pinning ───────────────────────────────────
     //
     // A dedicated managed cell serves exactly one org. The pin evaluates the
@@ -4661,10 +4791,13 @@ async fn handle_proxy_call(
                                 &state.http_client,
                                 url,
                                 virtual_key,
+                                None,
                             )
                             .await
                             {
-                                Ok(Some(fresh)) => fresh.org_id.as_deref() == Some(pinned_org),
+                                Ok(Some(fresh)) => {
+                                    fresh.record.org_id.as_deref() == Some(pinned_org)
+                                }
                                 Ok(None) => false,
                                 Err(()) => {
                                     return json_error(
@@ -4879,12 +5012,7 @@ async fn handle_proxy_call(
     // spend accrual, and `loop_run_id` on published traces. So fall back to the
     // active-loop pointer the control plane publishes for this workspace and
     // member, which is the same identity pair already resolved from the API key.
-    let loop_run_id_header = match headers
-        .get("x-loop-run-id")
-        .or_else(|| headers.get("http-x-loop-run-id"))
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.to_string())
-    {
+    let loop_run_id_header = match loop_run_header(&headers) {
         Some(from_header) => Some(from_header),
         None => {
             state
@@ -4910,11 +5038,15 @@ async fn handle_proxy_call(
                 // trying. This body is the only channel that reaches the model,
                 // which is the only party positioned to tell the human what to
                 // do — so it carries the reason and the way out.
-                let reason = state
-                    .store
-                    .loop_review_reason(lr_id)
-                    .await
-                    .unwrap_or_else(|| "a declared review_before: action".to_string());
+                let told = state
+                    .control_plane
+                    .told_loop_fact(lr_id, LoopFact::ReviewReason);
+                let reason = match told {
+                    Some(reason) => Some(reason),
+                    None => state.store.loop_review_reason(lr_id).await,
+                };
+                let reason =
+                    reason.unwrap_or_else(|| "a declared review_before: action".to_string());
                 tracing::warn!(workspace_id = %workspace_id, loop_run_id = %lr_id, reason = %reason, "Loop run held for human review — rejecting request");
                 // Resolved here, before the request-wide read further down: the
                 // reason names the rule that held the run, and an OPAQUE
@@ -5384,7 +5516,11 @@ async fn handle_proxy_call(
         }
     }
     let (workflow_spend, workflow_budget) = match workflow_run_id.as_deref() {
-        Some(id) => state.store.workflow_budget(id).await,
+        Some(id) => {
+            let (spend, budget) = state.store.workflow_budget(id).await;
+            let told = state.control_plane.told_loop_fact(id, LoopFact::Budget);
+            (spend, told.and_then(|b| b.parse().ok()).or(budget))
+        }
         None => (None, None),
     };
 
@@ -6218,11 +6354,14 @@ async fn handle_proxy_call(
             ) {
                 // A human already cleared this exact hold. Re-holding on it would
                 // make approval look broken — see `loop_review_cleared`.
-                let already_cleared = state
-                    .store
-                    .loop_review_cleared(lr_id)
-                    .await
-                    .is_some_and(|c| c == hold.reason);
+                let told = state
+                    .control_plane
+                    .told_loop_fact(lr_id, LoopFact::ClearedReason);
+                let cleared = match told {
+                    Some(reason) => Some(reason),
+                    None => state.store.loop_review_cleared(lr_id).await,
+                };
+                let already_cleared = cleared.is_some_and(|c| c == hold.reason);
                 if !already_cleared {
                     state.store.request_loop_review(lr_id, &hold.reason).await;
                 }
@@ -12766,6 +12905,7 @@ mod tests {
                 .await
                 .expect("parses")
                 .expect("known key")
+                .record
                 .byok_required
         }
 
