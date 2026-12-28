@@ -54,6 +54,7 @@ The isolation envelope:
 | `--cap-drop=ALL` + a narrow `--cap-add` | Starts from zero Linux capabilities; only what the entrypoint needs to install the firewall and drop privilege is added back — the agent itself runs with an empty capability set |
 | `--security-opt=no-new-privileges` | No setuid-root escalation inside the container |
 | `--read-only` rootfs + `tmpfs` scratch | The container's filesystem can't be modified; `/tmp`, `/run`, and the sandbox home are writable scratch space only, emptied when the container exits |
+| The project's gates, mounted read-only | The project is writable, except `.intutic/hooks` and the settings files that register a gate or can turn hooks off (such as `.claude/settings.json` and `.codex/config.toml`), as far as they are not links. They cannot be written, replaced or moved in the sandbox, whatever program tries. One that something outside the sandbox replaces while it runs, such as your editor, is writable in it from then on. One of a harness with an installed gate that does not exist yet is there as an empty file while the sandbox runs, so `git status` can show it, and is removed afterwards. A harness in the sandbox cannot save its own settings to them, such as an answer to "always allow" |
 | `--pids-limit` / `--memory` / `--cpus` | Bounds on fork-bombs and resource exhaustion |
 | A default-deny egress firewall inside the container | Installed by the image's entrypoint before the agent starts; permits only the proxy (reached via `host.docker.internal`), DNS, and any CIDRs passed with `--sandbox-allow` |
 

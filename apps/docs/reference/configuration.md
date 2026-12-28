@@ -154,6 +154,7 @@ The engine the proxy asks its SOPs' [decide rules](/guide/decide#at-the-gateway)
 | `INTUTIC_DEV` | unset | `1`: talk to a local control plane at `http://localhost:3001` instead of the saved or hosted one. `INTUTIC_CONTROL_PLANE_URL` takes precedence |
 | `VALKEY_URL` | `redis://127.0.0.1:6379` | Passed to the proxy the CLI starts |
 | `INTUTIC_PROXY_URL` | `http://localhost:4000` | The proxy `intutic exec` points agents at. Its port is the one `intutic start` (without `--port`) runs the proxy on, the one `intutic budget` and `intutic doctor` probe, and the one Windsurf's proxy setting points at. `PORT` is not read for this |
+| `LOG_LEVEL` | `info`; `warn` for `intutic gates install` and `gates watch`, `silent` for `intutic exec` | The least serious of the CLI's own log lines (JSON) to print: `trace`, `debug`, `info`, `warn`, `error`, `fatal` or `silent`. The messages a command prints for you do not depend on it. `intutic exec` hands the agent the value you set, and none when you set none |
 | `INTUTIC_SNAPSHOT_RULES` | `~/.intutic/hooks/policy-snapshot.rules` | Where the CLI writes the policy snapshot the hook gate reads |
 | `INTUTIC_APPROVED_BYPASSES` | `~/.intutic/hooks/approved-bypasses.jsonl` | The approved-bypass list the hook gates read, which `intutic chaos run` copies into each repetition with the snapshot |
 | `INTUTIC_CHAOS_UPLOAD` | unset | `1`: `intutic chaos run` uploads each run's summary to the workspace, the same as `--upload`. Any other value is ignored |

@@ -123,7 +123,30 @@ merging non-destructively so your own hooks are preserved.
 
 Codex loads hooks by default (`[features] hooks = false` turns them off). It loads the project-level file only once you have trusted the project's `.codex/` folder; the user-level registration applies everywhere.
 
-An agent cannot remove the registration or turn hooks off: the Intutic gate refuses a tool call that names `.codex/hooks.json` or `.codex/config.toml`, reading them included, under Codex and under every other harness with a hook gate. If a `hooks.json` loses the gate anyway, run `intutic gates install` to put the entry back<!-- ENTERPRISE_ONLY_START -->; under `intutic connect` the sync daemon puts it back on its own<!-- ENTERPRISE_ONLY_END -->. Change the Codex config yourself.
+### Trust the hook {#trust-the-hook}
+
+Codex skips a hook until you trust it. After `intutic gates install`, type `/hooks` in Codex and trust the
+Intutic hook; do so again when Codex lists it as changed, for example after the project moved. Until then `intutic gates install`, `intutic start` and
+[`intutic doctor`](/reference/cli-doctor) say that the Codex gate does not decide its tool calls. Intutic never
+trusts the hook for you. Codex keeps your answer in its `config.toml`; once it is there, the commands that
+[keep the gates in force](/reference/harness-security-matrix#kept-in-force) put it back when anything else removes
+it or turns the hook off.
+
+### Trusted before 3.3.5 {#trusted-before-3-3-5}
+
+Since Intutic 3.3.5 the hook has Codex refuse a call when the gate gives no answer, for example because another
+program ended it. Codex 0.173.0 or later also refuses it when the whole hook was ended. A hook you trusted before keeps
+its old form, so that it goes on working without a new question from Codex, and `intutic doctor` says so. On Windows the
+old form needs Codex 0.174.0 or later; the new form works in earlier versions too. To change to the new form:
+
+1. Stop `intutic start`, `intutic gates watch`<!-- ENTERPRISE_ONLY_START --> and `intutic connect`<!-- ENTERPRISE_ONLY_END -->, which would put the old answer back.
+2. In `~/.codex/config.toml`, delete the `[hooks.state."…"]` table whose name has the path of the `hooks.json` with the Intutic hook.
+3. Run `intutic gates install`.
+4. Type `/hooks` in Codex and trust the Intutic hook.
+
+An agent cannot remove the registration or turn hooks off: the Intutic gate refuses a tool call that names `.codex/hooks.json` or `.codex/config.toml`, reading them included, under Codex and under every other harness with a hook gate. If a `hooks.json` loses the gate anyway, `intutic start`, `intutic exec` and `intutic gates watch` put the entry back while they run, and `intutic gates install` does at any time<!-- ENTERPRISE_ONLY_START -->; under `intutic connect` the sync daemon puts it back on its own<!-- ENTERPRISE_ONLY_END -->. Change the Codex config yourself.
+
+Codex has a sandbox of its own, which cannot start under [`intutic exec --lock-gates`](/reference/cli#lock-gates). Turn it off there: `intutic exec --lock-gates -- codex --sandbox danger-full-access`. To keep it, install the gates as an administrator instead: [`intutic gates install --system`](/reference/cli#system-gates) registers the gate in Codex's `requirements.toml`, where it needs no trust and nothing in your own Codex settings turns it off.
 
 Codex invokes the hook before each tool call with JSON on stdin
 (`{tool_name, tool_use_id, tool_input}`); the gate evaluates the compiled

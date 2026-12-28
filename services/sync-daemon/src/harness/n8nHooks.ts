@@ -31,6 +31,7 @@ import * as os from 'node:os'
 import { createLogger } from '@intutic/logger'
 import { newIso } from '@intutic/id'
 import { emitN8nWorkflowGate } from './gateBody.js'
+import { writeGateFile } from '../disconnect/originals.js'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
 import { hookHostFallback } from '../lib/hookHost.js'
 
@@ -394,7 +395,7 @@ export async function writeN8nHooks(
   // ── 1b. Write the blocking external-hook gate (atomic) ────────────────────
 
   const hookPath = path.join(hooksDir, 'n8n-governance-hook.js')
-  await writeFileAtomic(hookPath, buildN8nGovernanceHook(proxyUrl, workspaceId))
+  await writeGateFile(hookPath, workspaceRoot, buildN8nGovernanceHook(proxyUrl, workspaceId))
 
   log.info(
     { action: 'n8n_governance_hook_written', path: hookPath },

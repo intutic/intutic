@@ -34,7 +34,8 @@ describe('hardenGoosePlugin', () => {
     writeFileSync(node_path.join(dir, 'plugin.json'), '{}')
     writeFileSync(node_path.join(dir, 'hooks', 'hooks.json'), '{}')
     const script = node_path.join(dir, 'scripts', 'intutic-check.sh')
-    writeFileSync(script, '#!/bin/sh\necho ok\n', { mode: 0o755 })
+    // On Windows the gate allows a call with 77 (gateBash.ts).
+    writeFileSync(script, `#!/bin/sh\necho ok\nexit ${process.platform === 'win32' ? 77 : 0}\n`, { mode: 0o755 })
 
     await hardenGoosePlugin(dir)
 

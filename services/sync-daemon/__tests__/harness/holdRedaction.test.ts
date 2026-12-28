@@ -18,7 +18,7 @@ import { describe, it, expect } from 'vitest'
 import {
   redactSecrets,
   buildContextSnapshot,
-  emitRedactor,
+  REDACTOR_JS_SOURCE,
   MAX_STRING,
   MAX_ARRAY,
   MAX_DEPTH,
@@ -217,7 +217,7 @@ describe('the snapshot stays bounded', () => {
 })
 
 describe('the emitted form is what runs', () => {
-  const emitted = emitRedactor()
+  const emitted = REDACTOR_JS_SOURCE
 
   it('binds both functions to fixed names', () => {
     expect(emitted).toContain('const __intuticRedact =')

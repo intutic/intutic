@@ -213,6 +213,7 @@ const CASES: Case[] = [
     harness: 'windsurf',
     seed: async () => {
       await put(join(ws, '.windsurfrules'), 'Explain before editing.\n')
+      await put(join(ws, '.devin', 'hooks.v1.json'), { PreToolUse: [{ matcher: 'exec', hooks: [{ type: 'command', command: './audit.sh' }] }] })
       await put(appSupport('Windsurf', 'User', 'settings.json'), { 'editor.fontSize': 13, 'http.proxy': 'http://corp-proxy:3128' })
       await put(join(home, '.codeium', 'windsurf', 'mcp_config.json'), { mcpServers: { fs: { command: 'npx', args: ['fs-mcp'] } } })
       await put(
@@ -896,6 +897,39 @@ describe('intutic disconnect, the command', () => {
     expect(process.exitCode).toBe(1)
     expect(await snapshot()).toEqual(before)
     expect(output.join('\n')).toContain(String(running))
+  })
+
+  // With no login, these put the gates back as connect would.
+  it.skipIf(win32)('refuses while a command keeps the local gates, and not while start leaves them alone', async () => {
+    await seedUser()
+    await connectAs(['cursor'])
+    await fs.rm(credentials)
+    const before = await snapshot()
+    for (const [command, args] of [['start', '--port 4100'], ['exec', '-- claude'], ['gates watch', '']]) {
+      process.exitCode = undefined
+      await put(psOut, `4242 /usr/local/bin/node /usr/local/bin/intutic ${command} ${args}\n`)
+      await runDisconnect({})
+      expect(process.exitCode, command).toBe(1)
+      expect(await snapshot(), command).toEqual(before)
+      expect(output.join('\n')).toContain(`intutic ${command} is still running (pid 4242)`)
+    }
+
+    process.exitCode = undefined
+    await put(psOut, '4242 /usr/local/bin/node /usr/local/bin/intutic start --no-gates\n4243 node cli.js daemon start\n')
+    await runDisconnect({})
+    expect(process.exitCode).toBeUndefined()
+    expect(await snapshot()).not.toEqual(before)
+  })
+
+  it.skipIf(win32)('says so when it cannot tell whether one is running, and goes on', async () => {
+    await seedUser()
+    await connectAs(['cursor'])
+    const before = await snapshot()
+    await put(psOut, '')
+    await runDisconnect({ keepLogin: true })
+    expect(process.exitCode).toBeUndefined()
+    expect(await snapshot()).not.toEqual(before)
+    expect(output.join('\n')).toContain('Could not list the running programs')
   })
 
   it('rejects a harness it does not know', async () => {

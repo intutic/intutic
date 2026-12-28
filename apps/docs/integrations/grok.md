@@ -57,7 +57,7 @@ To undo what `intutic gates install` writes here, run `intutic disconnect --harn
 
 ## Pre-tool hooks (blocking)
 
-Grok Build's `PreToolUse` hook contract is **confirmed**, not assumed: the hook process writes `{"decision":"deny","reason":"..."}` as JSON on **stdout** and exits 0 to signal a block — a different shape from Cline's `{"cancel":true}`, so Intutic's gate for this harness carries its own dedicated block contract rather than reusing theirs. An allow prints nothing and exits 0. Grok Build's default hook `timeout` is 5 s; Intutic sets 10 s on the hook entry, and the gate refuses with `GATE_DEADLINE` at 9 s (see [Hook timeouts](/reference/harness-security-matrix#hook-timeouts)).
+Grok Build's `PreToolUse` hook contract is **confirmed**, not assumed: the hook process writes `{"decision":"deny","reason":"..."}` as JSON on **stdout** and exits 0 to signal a block — a different shape from Cline's `{"cancel":true}`, so Intutic's gate for this harness carries its own dedicated block contract rather than reusing theirs. An allow prints nothing and exits 0. Grok Build's default hook `timeout` is 5 s; Intutic sets 10 s on the hook entry, with `failClosed: true` so that Grok Build refuses the call when the gate gives no answer, and the gate refuses with `GATE_DEADLINE` at 9 s (see [Hook timeouts](/reference/harness-security-matrix#hook-timeouts)).
 
 Every decision is appended to `.intutic/events/hook-events.jsonl`<!-- ENTERPRISE_ONLY_START --> and, under `intutic connect`, drained to the control plane<!-- ENTERPRISE_ONLY_END -->, same as every other harness.
 

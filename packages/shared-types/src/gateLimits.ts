@@ -40,6 +40,22 @@ export const ARGUMENTS_SIZE_LIMIT = 1024 * 1024
 export const HOOK_TIMEOUT_SECONDS = 10
 
 /**
+ * The same for the bash gates, whose deadline stays that of a 10 s timeout. A
+ * bash gate starts programs to refuse and to exit, which took 1.2 s on a slow
+ * Windows machine: past the one second a 10 s timeout leaves it.
+ */
+export const SHELL_HOOK_TIMEOUT_SECONDS = 20
+
+/**
+ * The same for the harnesses that run a call whose hook timed out, or whose
+ * older versions do: a day. The gate refuses at its deadline, so only one that
+ * was paused, or that the machine is too busy to start, gets this far, and the
+ * call waits for it. In milliseconds it has to fit in 32 bits: Node's timers
+ * fire at once for more.
+ */
+export const OPEN_HOOK_TIMEOUT_SECONDS = 86_400
+
+/**
  * How far below its harness's hook timeout a gate refuses.
  *
  * The harness starts its clock when it spawns the hook; the gate starts its
@@ -74,6 +90,8 @@ export interface HookGateTimeout {
 }
 
 const CONNECT_MS = HOOK_TIMEOUT_SECONDS * 1000
+const CONNECT_SHELL_MS = SHELL_HOOK_TIMEOUT_SECONDS * 1000
+const CONNECT_OPEN_MS = OPEN_HOOK_TIMEOUT_SECONDS * 1000
 /** Grok Build's default hook timeout, the shortest any documented harness uses; assumed where a harness documents none. */
 const UNDOCUMENTED_ASSUMED_MS = 5000
 
@@ -84,19 +102,19 @@ const UNDOCUMENTED_ASSUMED_MS = 5000
  * reads each written hook entry back against it.
  */
 export const HOOK_GATE_TIMEOUTS = {
-  'claude-code': { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (seconds) on the hook entry in .claude/settings.json; default 600 s, a call whose hook times out runs (code.claude.com/docs/en/hooks)' },
+  'claude-code': { timeoutMs: CONNECT_OPEN_MS, setBy: 'connect', source: '`timeout` (seconds) on the hook entry in .claude/settings.json; default 600 s, a call whose hook times out runs before 2.1.295, and after it unless `onFailure` is "block" (code.claude.com/docs/en/hooks)' },
   cursor: { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (seconds) on the hooks.json entry, beside `failClosed: true`; default not stated (cursor.com/docs/agent/hooks)' },
   windsurf: { timeoutMs: UNDOCUMENTED_ASSUMED_MS, setBy: 'undocumented', source: 'hooks.json entries have no timeout key and Windsurf documents no timeout; any exit but 2 runs the call (docs.devin.ai/desktop/cascade/hooks)' },
-  codex: { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (seconds) on the hooks.json entry; default 600 s (Codex hooks documentation)' },
+  codex: { timeoutMs: CONNECT_OPEN_MS, setBy: 'connect', source: '`timeout` (seconds) on the hooks.json entry; default 600 s, a call whose hook times out runs before 0.173, and after it unless `onFailure` is "block" (Codex hooks documentation)' },
   'muse-code': { timeoutMs: UNDOCUMENTED_ASSUMED_MS, setBy: 'undocumented', source: 'Muse Code documents no hook timeout and no key for one (dev.meta.ai/docs/muse-code)' },
-  'github-copilot': { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (seconds) on the hook entry, the Copilot CLI\'s alias for `timeoutSec` and VS Code\'s key; default 30 s, a call whose hook times out runs (docs.github.com/en/copilot/reference/hooks-configuration)' },
+  'github-copilot': { timeoutMs: CONNECT_OPEN_MS, setBy: 'connect', source: '`timeout` (seconds) on the hook entry, the Copilot CLI\'s alias for `timeoutSec` and VS Code\'s key; default 30 s, a call whose hook times out runs (docs.github.com/en/copilot/reference/hooks-configuration)' },
   cline: { timeoutMs: 30_000, setBy: 'harness', source: 'HOOK_EXECUTION_TIMEOUT_MS = 30000 in Cline\'s hook-factory.ts, not configurable; a call whose hook times out runs' },
-  grok: { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (seconds) on the hook entry; default 5 s, no stated maximum, a call whose hook times out runs (docs.x.ai/build/features/hooks)' },
-  antigravity: { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (seconds) on the PreToolUse handler in ~/.gemini/config/hooks.json; default 30 s (antigravity.google/docs/hooks)' },
-  'gemini-cli': { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (milliseconds) on the BeforeTool hook in ~/.gemini/settings.json; default 60 000 (geminicli.com/docs/hooks/reference)' },
-  goose: { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (seconds) beside `on_failure: "block"` in the plugin\'s hooks.json; default 30 s (goose hooks guide)' },
-  openhands: { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (seconds) in .openhands/hooks.json; default 60 s, a call whose hook times out runs (openhands-sdk hooks/config.py)' },
-  hermes: { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (seconds) beside `fail_closed: true` in ~/.hermes/config.yaml; default 60 s, at most 300 s (hermes-agent shell_hooks.py)' },
+  grok: { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeout` (seconds) on the hook entry; default 5 s, no stated maximum, a call whose hook times out runs unless `failClosed` is true (docs.x.ai/build/features/hooks)' },
+  antigravity: { timeoutMs: CONNECT_OPEN_MS, setBy: 'connect', source: '`timeout` (seconds) on the PreToolUse handler in ~/.gemini/config/hooks.json; default 30 s, a call whose hook times out runs (antigravity.google/docs/hooks)' },
+  'gemini-cli': { timeoutMs: CONNECT_OPEN_MS, setBy: 'connect', source: '`timeout` (milliseconds) on the BeforeTool hook in ~/.gemini/settings.json; default 60 000, a call whose hook times out runs (geminicli.com/docs/hooks/reference)' },
+  goose: { timeoutMs: CONNECT_SHELL_MS, setBy: 'connect', source: '`timeout` (seconds) beside `on_failure: "block"` in the plugin\'s hooks.json; default 30 s (goose hooks guide)' },
+  openhands: { timeoutMs: CONNECT_OPEN_MS, setBy: 'connect', source: '`timeout` (seconds) in .openhands/hooks.json; default 60 s, a call whose hook times out runs (openhands-sdk hooks/config.py)' },
+  hermes: { timeoutMs: CONNECT_SHELL_MS, setBy: 'connect', source: '`timeout` (seconds) beside `fail_closed: true` in ~/.hermes/config.yaml; default 60 s, at most 300 s (hermes-agent shell_hooks.py)' },
   openclaw: { timeoutMs: CONNECT_MS, setBy: 'connect', source: '`timeoutMs` on the before_tool_call registration; default 15 s, a timeout blocks the call but cannot interrupt the handler (OpenClaw docs/plugins/hooks/reference.md)' },
   pi: { timeoutMs: null, setBy: 'none', source: 'Pi awaits an extension\'s tool_call handler without a limit (core/extensions/runner.ts)' },
   opencode: { timeoutMs: null, setBy: 'none', source: 'OpenCode awaits a plugin\'s tool.execute.before without a limit (packages/opencode/src/plugin/index.ts)' },

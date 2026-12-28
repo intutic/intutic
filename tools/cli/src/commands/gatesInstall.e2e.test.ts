@@ -111,7 +111,7 @@ describe('gates install, offline', () => {
     expect(settings.permissions.allow).toEqual(['Bash(npm test)'])
     const commands = settings.hooks.PreToolUse.flatMap((e: { hooks: Array<{ command: string }> }) => e.hooks.map((h) => h.command))
     expect(commands[0]).toBe('echo mine')
-    expect(commands).toContain(`node ${JSON.stringify(claudeGate)}`)
+    expect(commands).toContain(`node ${JSON.stringify(claudeGate)}${process.platform === 'win32' ? ' ; exit $((2*!!(${intutic-1}-!$?)))' : ' || exit 2'}`)
   })
 
   it('writes the Kitkat skill, so an agent here can read what a refusal means', async () => {

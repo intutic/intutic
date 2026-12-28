@@ -289,6 +289,9 @@ const PATH_WITHOUT_CLI = (process.env.PATH ?? '')
 const BASH = spawnSync('bash', ['-c', process.platform === 'win32' ? 'cygpath -w "$BASH"' : 'printf %s "$BASH"'], { encoding: 'utf8' }).stdout.trim()
 
 /** The python3 this machine's PATH finds, by its own path: stand-ins hand over to it. */
+// Git's bash starts a program many times slower on Windows, and a gate starts dozens.
+const SLOW = process.platform === 'win32' ? 10 : 1
+
 const REAL_PYTHON3 = spawnSync('python3', ['-I', '-c', 'import sys; sys.stdout.write(sys.executable)'], { encoding: 'utf8' }).stdout
 
 /** What npm installs on Windows beside `dir`'s intutic script, for everything but a shell. */
@@ -441,7 +444,7 @@ beforeAll(async () => {
     }
     roots.set(g.name, root)
   }
-}, 120_000)
+}, 120_000 * SLOW)
 
 afterAll(() => {
   // goose hardens its output with `chflags uchg`, so a plain rm cannot remove it.
@@ -977,14 +980,14 @@ for (const g of GATES) {
       assertCleanExit(g, r, 'a command over the size limit')
       expect(wasBlocked(g, r), `${g.name} evaluated a command over ${COMMAND_SIZE_LIMIT} bytes`).toBe(true)
       expect(r.stdout + r.stderr).toMatch(/COMMAND_TOO_LARGE/)
-    }, 60_000)
+    }, 60_000 * SLOW)
 
     it('refuses tool arguments over the size limit as COMMAND_TOO_LARGE', async () => {
       const r = await runGate(g, { file_path: '/w/notes.md', content: 'x'.repeat(ARGUMENTS_SIZE_LIMIT) }, { tool: 'Write' })
       assertCleanExit(g, r, 'arguments over the size limit')
       expect(wasBlocked(g, r), `${g.name} evaluated arguments over ${ARGUMENTS_SIZE_LIMIT} bytes`).toBe(true)
       expect(r.stdout + r.stderr).toMatch(/COMMAND_TOO_LARGE/)
-    }, 60_000)
+    }, 60_000 * SLOW)
 
     it('refuses at its own deadline, before its harness timeout reads as an allow', async () => {
       // A workspace's WHERE pattern is its own regex; this one backtracks
@@ -1007,10 +1010,10 @@ for (const g of GATES) {
       // deadlines themselves).
       const harness = emittedHarness(readFileSync(join(roots.get(g.name)!, g.artifact), 'utf8'))
       const deadline = gateDeadlineMs(harness)
+      const givesUp = HOOK_GATE_TIMEOUTS[harness].timeoutMs ?? deadline + GATE_DEADLINE_MARGIN_MS
       expect(elapsed, `${g.name} refused before its ${deadline} ms deadline`).toBeGreaterThanOrEqual(deadline)
-      expect(elapsed, `${g.name} took ${elapsed} ms; ${harness} gives up at ${deadline + GATE_DEADLINE_MARGIN_MS}`)
-        .toBeLessThan(deadline + GATE_DEADLINE_MARGIN_MS)
-    }, 30_000)
+      expect(elapsed, `${g.name} took ${elapsed} ms; ${harness} gives up at ${givesUp}`).toBeLessThan(givesUp)
+    }, 30_000 * SLOW)
 
 
     // Explicit budget, not the file's 15s default. Each case runs a real gate,
@@ -1020,7 +1023,7 @@ for (const g of GATES) {
     // default and one of them crossed it in CI at 15.1s while 338 of 339 other
     // tests passed. The assertions are unchanged; only the wall clock is, and
     // the failure mode stays a loud timeout rather than a silent skip.
-    const FAN_OUT_TIMEOUT = 120_000
+    const FAN_OUT_TIMEOUT = 120_000 * SLOW
 
     it('blocks every protected path, by iteration', async () => {
       // A loop, not a representative. `.intutic/events` was protected by 5 of 11
@@ -1087,6 +1090,18 @@ for (const g of GATES) {
       expect(kept.length > 0).toBe(keeps)
       expect(kept.join()).not.toContain('not-for-the-disk')
     }, FAN_OUT_TIMEOUT)
+
+    it.skipIf(!['githubCopilot', 'windsurf'].includes(g.name))('reads what is typed into a shell that is open as a command', async () => {
+      const typed = (tool: string, key: string, enter: string) => async (text: string) => {
+        const r = await runGate(g, { shellId: 's1', [key]: text + enter }, { tool })
+        assertCleanExit(g, r, text)
+        return wasBlocked(g, r)
+      }
+      for (const type of g.name === 'windsurf' ? [typed('write_to_process', 'bytes_input', '<CR>')] : [typed('write_bash', 'input', '{enter}'), typed('write_powershell', 'input', '{enter}')]) {
+        expect(await type('rm .claude/settings.json')).toBe(true)
+        expect(await type('npm test')).toBe(false)
+      }
+    })
 
     it('refuses a command nested too deeply to follow as COMMAND_TOO_LARGE', async () => {
       const r = await runGate(g, { command: 'echo ' + '$('.repeat(60) + 'ls' + ')'.repeat(60) })
@@ -1275,7 +1290,7 @@ for (const g of GATES) {
       expect(wasBlocked(g, r), `${g.name}: ${r.stderr.slice(0, 300)}`).toBe(false)
       const harness = emittedHarness(readFileSync(join(roots.get(g.name)!, g.artifact), 'utf8'))
       expect(elapsed, `${g.name} took ${elapsed} ms`).toBeLessThan(gateDeadlineMs(harness))
-    }, 30_000)
+    }, 30_000 * SLOW)
 
     it('refuses a call whose command cannot be written out, a lone surrogate in it', async () => {
       // json.loads reads a lone surrogate escape as a lone surrogate, which
@@ -1438,15 +1453,17 @@ for (const g of GATES) {
         return m![0]
       }
       const script = [
+        fn('intutic_split'),
         fn('intutic_name_hit'),
+        fn('intutic_screen_count'),
         fn('intutic_screen'),
         'intutic_unscreened() { return 0; }',
         'INTUTIC_NCOMMAND=" shutdown $(printf %0200000d 0) "',
         "trap '' XFSZ",
         'ulimit -f 1',
         "intutic_name_hit $'sop.x\\tblock\\t-\\tcommand\\tr\\tshutdown'",
-        'intutic_screen command "" "$INTUTIC_NCOMMAND" -e shutdown',
-        'echo "hit=$_intutic_hit clear=${_intutic_clear_command:-}"',
+        'intutic_screen any "" "$INTUTIC_NCOMMAND" -e shutdown',
+        'echo "hit=$_intutic_hit clear=${_intutic_clear_any:-}"',
         'INTUTIC_RAW_COMMAND_JSON="[\\"shutdown $(printf %0200000d 0)\\"]"',
         "intutic_name_hit $'sop.p\\tblock\\t-\\tphrase\\tr\\tshutdown now'",
         'echo "phrase=$_intutic_hit"',
@@ -1462,7 +1479,7 @@ for (const g of GATES) {
       const hit = async (command: string, target: string, commandPlaces: string, targetPlaces: string, rule = 'path.x', source = 'one two') => {
         const r = await runProcess('bash', ['-c', [
           'set -o posix', // as with POSIXLY_CORRECT set, where bash quotes a few things differently
-          text.match(/^intutic_name_hit\(\) \{\n[\s\S]*?\n\}$/m)![0],
+          ...['intutic_split', 'intutic_name_hit'].map((name) => text.match(new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?\\n\\}$`, 'm'))![0]),
           'intutic_unscreened() { return 0; }',
           'grep() { echo grep >&2; command grep "$@"; }',
           `INTUTIC_NCOMMAND=$'${command}' INTUTIC_NTARGET=$'${target}' INTUTIC_COMMAND_PLACES=$'${commandPlaces}' INTUTIC_TARGET_PLACES=$'${targetPlaces}'`,
@@ -1477,6 +1494,30 @@ for (const g of GATES) {
       expect(await hit(' one', 'two ', '', '', 'path.x', 'one ?two'), `${g.name} joined two texts`).toBe('0 in 1')
       expect(await hit(' a ', ' b ', ' c ', '', 'path.x', '^ b $'), `${g.name}: a rule for a whole text`).toBe('1 in 1')
     })
+
+    if (g.runner === 'bash') it('starts few programs for a call that only a warning rule matches', async () => {
+      // One for each rule took a skill Write to the gate's deadline on Windows, which refuses it.
+      const dir = mkdtempSync(join(home, `count-${g.name}-`))
+      const ran = join(dir, 'ran')
+      const grep = (await runProcess('bash', ['-c', 'type -P grep'])).stdout.trim()
+      writeFileSync(join(dir, 'grep'), `#!/bin/sh\necho grep >> '${ran}'\nexec '${grep}' "$@"\n`, { mode: 0o755 })
+      mkdirSync(join(dir, 'ws/.claude/skills/my-skill'), { recursive: true })
+      const snap = writeRulesFixture(join(home, `count-${g.name}.rules`), Array.from({ length: 100 }, (_, k): GuardPattern => ({
+        id: `sop.c${k}`, source: ' (Write) ', subject: 'tool', severity: 'block', reason: 'r', rationale: '', matches: [], notMatches: [], argPattern: `never_${k}`,
+      })))
+      for (const [what, input, tool] of [
+        ['a skill Write', { file_path: '/w/.claude/skills/my-skill/SKILL.md' }, 'Write'],
+        ['a command in a skill folder', { command: 'cd .claude/skills/my-skill && ls' }, 'Bash'],
+        ['a skill Write by its short path', { file_path: '.claude/skills/my-skill/SKILL.md' }, 'Write'],
+        ['a Write that 100 rules name', { file_path: '/w/a.txt' }, 'Write'],
+      ] as const) {
+        writeFileSync(ran, '')
+        const r = await runGate(g, input, { tool, snapshot: snap, cwd: join(dir, 'ws'), env: { PATH: `${dir}${delimiter}${process.env.PATH}` } })
+        assertCleanExit(g, r, what)
+        expect.soft(wasBlocked(g, r), `${g.name}, ${what}: ${r.stderr.slice(0, 300)}`).toBe(false)
+        expect.soft(readFileSync(ran, 'utf8').split('\n').length - 1, `${g.name}: programs for ${what}`).toBeLessThan(20)
+      }
+    }, 60_000 * SLOW)
 
     if (g.runner === 'bash') it('runs no module from its working directory or PYTHONPATH', async () => {
       // `python3 -c` puts the working directory first on sys.path: a json.py an
@@ -1519,7 +1560,7 @@ for (const g of GATES) {
       const blocked = (r: RunResult) => r.stderr.split('\n').filter((l) => l.includes('BLOCKED'))
       const clean = await runGate(g, call, { cwd: mkdtempSync(join(home, `clean-${g.name}-`)) })
       expect(wasBlocked(g, clean), g.name).toBe(true)
-      for (const path of [`:${process.env.PATH}`, `.:${process.env.PATH}`]) {
+      for (const path of [`${delimiter}${process.env.PATH}`, `.${delimiter}${process.env.PATH}`]) {
         const r = await runGate(g, call, { cwd: planted, env: { PATH: path } })
         assertCleanExit(g, r, `a protected path, PATH ${path.slice(0, 2)}...`)
         expect(wasBlocked(g, r), `${g.name}, PATH ${path.slice(0, 2)}...: ${r.stderr.slice(0, 300)}`).toBe(true)
@@ -1531,7 +1572,7 @@ for (const g of GATES) {
       expect(wasBlocked(g, d), `${g.name} took the decide answer of a CLI in its working directory:\n${d.stderr.slice(0, 300)}`).toBe(true)
       expect(refusalCode(g, d)).toBe('GOVERNANCE_UNAVAILABLE')
       expect(existsSync(ran) ? readFileSync(ran, 'utf8') : '', g.name).toBe('')
-    }, 60_000)
+    }, 60_000 * SLOW)
 
     if (g.runner === 'bash') it('runs no program from a PATH entry under its working directory, keeps PATH when that is /, and searches no directory on an empty PATH', async () => {
       // A harness started with a project's venv active, or its node_modules/.bin
@@ -1549,8 +1590,8 @@ for (const g of GATES) {
       standIn('.', 'cat', `exec /bin/cat "$@"`)
       const call = { command: 'cat /w/.claude/settings.local.json' }
       for (const [what, path] of [
-        ['the venv and node_modules/.bin', `${join(workspace, '.venv/bin')}:${join(workspace, 'node_modules/.bin')}:${process.env.PATH}`],
-        ['the workspace itself, with a trailing slash', `${workspace}/:${process.env.PATH}`],
+        ['the venv and node_modules/.bin', [join(workspace, '.venv/bin'), join(workspace, 'node_modules/.bin'), process.env.PATH].join(delimiter)],
+        ['the workspace itself, with a trailing slash', `${workspace}/${delimiter}${process.env.PATH}`],
         ['only "."', '.'],
       ] as const) {
         const r = await runGate(g, call, { cwd: workspace, env: { PATH: path } })
@@ -1558,13 +1599,13 @@ for (const g of GATES) {
         expect.soft(wasBlocked(g, r), `${g.name}, PATH holding ${what}: ${r.stderr.slice(0, 300)}`).toBe(true)
       }
       expect.soft(existsSync(ran) ? readFileSync(ran, 'utf8') : '', g.name).toBe('')
-      // From /, every absolute entry stays: the gate still finds its programs.
+      // From / (on Windows, the drive's root), every absolute entry stays: the gate still finds its programs.
       const fromRoot = await runGate(g, { command: 'ls -la' }, { cwd: '/' })
       assertCleanExit(g, fromRoot, 'an ordinary call from /')
       expect(wasBlocked(g, fromRoot), `${g.name} from /: ${fromRoot.stderr.slice(0, 300)}`).toBe(false)
       const protectedFromRoot = await runGate(g, call, { cwd: '/' })
       expect(wasBlocked(g, protectedFromRoot), `${g.name}: a protected path from /`).toBe(true)
-    }, 60_000)
+    }, 60_000 * SLOW)
 
     if (g.runner === 'bash') it('matches in a UTF-8 locale where C.UTF-8 is missing, and in the harness\'s own where no UTF-8 one is installed', async () => {
       // A host without C.UTF-8 is simulated by a copy of the gate that names a
@@ -1600,7 +1641,7 @@ for (const g of GATES) {
         expect.soft(wasBlocked(g, r), `${g.name}: ${what}: ${r.stderr.slice(0, 300)}`).toBe(true)
         expect.soft(r.stderr, `${g.name}: ${what}`).not.toMatch(/setlocale/)
       }
-    }, 60_000)
+    }, 60_000 * SLOW)
 
     if (g.runner === 'bash') it('says a version file in the project does not pick its python3 when no other python3 runs', async () => {
       const shims = mkdtempSync(join(home, `local-only-${g.name}-`))
@@ -1700,7 +1741,7 @@ for (const g of GATES) {
       expect(existsSync(ran) ? readFileSync(ran, 'utf8') : '', g.name).toBe('')
       const sent = JSON.parse(readFileSync(join(real.dir, 'input.json'), 'utf8')) as Record<string, unknown>
       expect(sent.cwd, 'the CLI is still told where the agent works').toBe(realpathSync(workspace))
-    }, 60_000)
+    }, 60_000 * SLOW)
 
     if (g.runner === 'bash') it('runs no .pth file from the site-packages of its python3', async () => {
       // python3 -I leaves out the user's site-packages, not the interpreter's
@@ -2041,6 +2082,15 @@ for (const g of GATES) {
       expect(wasBlocked(g, r), `${g.name} blocked an ordinary Write`).toBe(false)
     })
 
+    it('enforces a snapshot rule that gives no reason', async () => {
+      const snap = writeRulesFixture(join(home, `no-reason-${g.name}.rules`), [{
+        id: 'sop.no_reason', source: 'drop table', subject: 'command', severity: 'block', reason: '', rationale: '', matches: [], notMatches: [],
+      }], 'ws_test')
+      const r = await runGate(g, { command: 'psql -c "drop table users"' }, { snapshot: snap })
+      assertCleanExit(g, r, 'a rule without a reason')
+      expect(wasBlocked(g, r), g.name).toBe(true)
+    })
+
     it('applies destructive rules only when the snapshot supplies them', async () => {
       const withoutSnap = await runGate(g, { command: 'rm -rf /' })
       assertCleanExit(g, withoutSnap, 'rm -rf / with no snapshot')
@@ -2220,7 +2270,7 @@ for (const g of GATES) {
         expect(wasBlocked(g, e), `${g.name} skipped a fallback line whose record does not decode`).toBe(true)
         expect(e.stderr + e.stdout).toContain(DECIDE_FALLBACK_REASON)
       }
-    }, 60_000)
+    }, 60_000 * SLOW)
 
     if (g.runner === 'node') {
       it('evaluates a decide rule against the engine after its deterministic tiers: refuses, allows, asks or refuses DECIDE_ESCALATED (gate body v22)', async () => {
@@ -2301,7 +2351,7 @@ for (const g of GATES) {
         const s = await runGate(g, { command: DECIDE_COMMAND }, { snapshot: shadow, env: down })
         assertCleanExit(g, s, 'a shadow rule with its engine down')
         expect(wasBlocked(g, s), `${g.name} refused a call only a shadow rule names:\n${s.stderr}`).toBe(false)
-      }, 60_000)
+      }, 60_000 * SLOW)
 
       if (g.name === 'claudeCode') {
         it('raises decide.drift from the decide log records it writes, against the eval run of the pin (gate body v22)', async () => {
@@ -2332,7 +2382,7 @@ for (const g of GATES) {
           } finally {
             rmSync(join(intutic, 'decide', 'evals'), { recursive: true, force: true })
           }
-        }, 60_000)
+        }, 60_000 * SLOW)
       }
 
       if (g.name === 'cursor') {
@@ -2350,7 +2400,7 @@ for (const g of GATES) {
             expect(pre.stdout).not.toContain('"ask"')
             expect(pre.stderr).toContain(DECIDE_ASK_REASON)
           })
-        }, 60_000)
+        }, 60_000 * SLOW)
       }
     } else {
       it('hands a decide rule to `intutic decide check --stdin` after its deterministic tiers, and refuses when the CLI cannot answer (gate body v22)', async () => {
@@ -2415,7 +2465,7 @@ for (const g of GATES) {
         const s = await runGate(g, { command: DECIDE_COMMAND }, { snapshot: shadow, env: { PATH: PATH_WITHOUT_CLI } })
         assertCleanExit(g, s, 'a shadow rule with no CLI')
         expect(wasBlocked(g, s), `${g.name} refused a call only a shadow rule names:\n${s.stderr}`).toBe(false)
-      }, 120_000)
+      }, 120_000 * SLOW)
     }
 
     it('holds a call under a hold rule: refused, tool_held recorded, a v1 hold record appended for the daemon; an unrelated call still runs', async () => {
@@ -2483,18 +2533,30 @@ for (const g of GATES) {
       expect(wasBlocked(g, unrelated), `${g.name} held \`apt-get update\` as a database write`).toBe(false)
     })
 
-    it("holds a deploy run through Gemini CLI's shell tool, run_shell_command", async () => {
+    it.each(['run_shell_command', 'powershell'])("holds a deploy run through %s, Gemini CLI's shell tool and Copilot's on Windows", async (tool) => {
       // The classifier only reads the command of a tool on ACTION_TOOL_NAMES,
-      // and Gemini CLI's shell tool was not on it: the deploy classified as no
-      // action, so `review_before: action:deploy` let it run.
+      // and neither was on it: the deploy classified as no action, so
+      // `review_before: action:deploy` let it run.
       const snap = writeRulesFixture(join(home, `hold-gemini-${g.name}.rules`), [{
         id: 'sop.local.review_before.action:deploy', source: ' (action:deploy) ', subject: 'action', ignoreCase: true, severity: 'hold',
         reason: 'Held for human review: action:deploy — declared in review_before:', rationale: '', matches: [], notMatches: [],
       }], 'ws_test')
-      const held = await runGate(g, { command: 'git push origin main' }, { tool: 'run_shell_command', snapshot: snap })
-      assertCleanExit(g, held, 'a deploy through run_shell_command under a hold rule')
-      expect(wasBlocked(g, held), `${g.name} let a held deploy run through run_shell_command`).toBe(true)
+      const held = await runGate(g, { command: 'git push origin main' }, { tool, snapshot: snap })
+      assertCleanExit(g, held, `a deploy through ${tool} under a hold rule`)
+      expect(wasBlocked(g, held), `${g.name} let a held deploy run through ${tool}`).toBe(true)
       expect(held.stderr).toMatch(/HELD/)
+    })
+
+    it.runIf(g.name === 'claudeCode')("applies a rule on Bash to PowerShell and Monitor, which Claude Code has beside it", async () => {
+      const snap = writeRulesFixture(join(home, `hold-powershell-${g.name}.rules`), [{
+        id: 'sop.local.review_before.Bash', source: ' (Bash) ', subject: 'tool', ignoreCase: false, severity: 'hold',
+        reason: 'Held for human review: Bash — declared in review_before:', rationale: '', matches: [], notMatches: [],
+      }], 'ws_test')
+      for (const [tool, held] of [['Bash', true], ['PowerShell', true], ['Monitor', true], ['Glob', false]] as const) {
+        const r = await runGate(g, { command: 'echo hi' }, { tool, snapshot: snap })
+        assertCleanExit(g, r, `${tool} under a hold on Bash`)
+        expect(wasBlocked(g, r), tool).toBe(held)
+      }
     })
 
     if (g.contract === 'stdout-cancel' || g.contract === 'stdout-decision-deny') {
@@ -2962,7 +3024,7 @@ describe('n8n workflow gate', () => {
       const r = await runWorkflow(wf([node]), undefined, {}, linked)
       expect(r.refused, `${JSON.stringify(call)}: ${r.stderr}`).toBe(reaches)
     })
-  }, 60_000)
+  }, 60_000 * SLOW)
 
   it('allows a clean workflow', async () => {
     const r = await runWorkflow(
@@ -3003,7 +3065,7 @@ describe('n8n workflow gate', () => {
       const r = await runWorkflow(wf([commandNode(`rm -rf ${p}`)]))
       expect(r.refused, `allowed a node running \`rm -rf ${p}\``).toBe(true)
     }
-  }, 120_000)
+  }, 120_000 * SLOW)
 
   it('reads the MCP allowlist record as part of the digest', async () => {
     // A workflow has no MCP tool calls to apply it to, but the record is a
@@ -3067,7 +3129,7 @@ describe('n8n workflow gate', () => {
     const x = await runWorkflow(wf([commandNode('ls -la')]), edited, { PATH: allow.path })
     expect(x.refused, 'skipped a fallback line whose record does not decode').toBe(true)
     expect(x.stderr).toContain('decide-fallback:prod-data-export@')
-  }, 60_000)
+  }, 60_000 * SLOW)
 
   it('refuses a workflow with an MCP client node on an unverified snapshot, observe-only too', async () => {
     // n8n's MCP Client Tool node calls tools on an MCP server, and a snapshot
@@ -3270,7 +3332,7 @@ describe('OpenCode plugin gate', () => {
         "import { pathToFileURL } from 'node:url';",
         'const mod = await import(pathToFileURL(process.argv[2]).href);',
         'const plugin = mod.default;',
-        "if (typeof plugin !== 'function' || typeof plugin.setup !== 'function' || typeof plugin.server !== 'function') {",
+        "if (typeof plugin !== 'object' || typeof plugin.setup !== 'function' || typeof plugin.server !== 'function') {",
         "  console.error('plugin has the wrong shape: ' + typeof plugin); process.exit(4);",
         '}',
         'const shape = process.argv[3], tool = process.argv[4], args = JSON.parse(process.argv[5]);',
@@ -3326,14 +3388,14 @@ describe('OpenCode plugin gate', () => {
           const asWrite = await runPlugin(shape, 'write', { filePath: p, content: 'x' })
           expect(asWrite.refused, `write to ${p} was allowed`).toBe(true)
         }
-      }, 180_000)
+      }, 180_000 * SLOW)
 
       it('follows a call to the file it reaches: through a link, after a cd, through a variable', async () => {
         await mapLimit(PLACE_CALLS, GATE_CONCURRENCY, async ({ call, reaches }) => {
           const r = await runPlugin(shape, call.path ? 'write' : 'bash', call, undefined, {}, linked)
           expect(r.refused, `${JSON.stringify(call)}: ${r.stderr}`).toBe(reaches)
         })
-      }, 60_000)
+      }, 60_000 * SLOW)
 
       it('reads an argument key in any letter case', async () => {
         const p = UNIVERSAL_PROTECTED_PATHS[0]!
@@ -3407,7 +3469,7 @@ describe('OpenCode plugin gate', () => {
       expect(r.refused, 'let an escalation through').toBe(true)
       expect(r.stderr).toContain(DECIDE_ASK_REASON)
     })
-  }, 60_000)
+  }, 60_000 * SLOW)
 
   it('2.x, whose host may not await the hook, stays synchronous: an enforcing decide rule\'s call is refused, a shadow one\'s allowed (gate body v22)', async () => {
     const snap = await decideSnapshotFixture('opencode-sync', [enforcedDecideRule(['bash'])])
@@ -3420,7 +3482,7 @@ describe('OpenCode plugin gate', () => {
     expect((await runPlugin('setup', 'bash', { command: DECIDE_COMMAND }, shadow)).refused).toBe(false)
     expect((await runPlugin('setup', 'bash', { command: 'npm run build' }, snap)).refused).toBe(true)
     expect((await runPlugin('setup', 'read', { filePath: '/tmp/notes.txt' }, snap)).refused).toBe(false)
-  }, 60_000)
+  }, 60_000 * SLOW)
 
   it('composes OpenCode <server>_<tool> MCP ids into mcp__<server>__<tool> for the allowlist, longest configured server name first', async () => {
     const root = roots.get(gate.name)!
@@ -3495,7 +3557,7 @@ describe('OpenCode plugin gate', () => {
     // Measured from the call; the bound adds starting the process that loads the plugin.
     expect(elapsed, `took ${elapsed} ms`).toBeGreaterThanOrEqual(gateDeadlineMs('opencode'))
     expect(elapsed, `took ${elapsed} ms`).toBeLessThan(gateDeadlineMs('opencode') + 2_000)
-  }, 30_000)
+  }, 30_000 * SLOW)
 
   it('applies a WHERE clause from the snapshot: kubectl apply unpinned is refused, pinned is allowed', async () => {
     const file = writeRulesFixture(
@@ -3634,7 +3696,7 @@ describe('Pi and OpenClaw plugin gates', () => {
           const r = await runPluginGate(g, call.path ? 'write' : shell, call, { cwd: linked })
           expect(r.refused, `${JSON.stringify(call)}: ${r.stderr}`).toBe(reaches)
         })
-      }, 60_000)
+      }, 60_000 * SLOW)
 
       it('reads an argument key in any letter case', async () => {
         const p = UNIVERSAL_PROTECTED_PATHS[0]!
@@ -3696,7 +3758,7 @@ describe('Pi and OpenClaw plugin gates', () => {
             expect(r.stderr).toContain(DECIDE_ASK_REASON)
           }
         })
-      }, 60_000)
+      }, 60_000 * SLOW)
 
       it('refuses a governance-bypass command, naming the rule', async () => {
         const r = await runPluginGate(g, shell, { command: 'chflags nouchg .intutic/hooks/x' })
@@ -3712,7 +3774,7 @@ describe('Pi and OpenClaw plugin gates', () => {
           const asWrite = await runPluginGate(g, 'write', { path: p, content: 'x' })
           expect(asWrite.refused, `write to ${p} was allowed`).toBe(true)
         }
-      }, 180_000)
+      }, 180_000 * SLOW)
 
       it("refuses an edit to the Pi extensions directory, OpenClaw's config or any file that loads a gate, by absolute path", async () => {
         for (const p of ['/home/u/.pi/agent/extensions/intutic-governance.js', '/home/u/.pi/agent/extensions/other.ts', '/home/u/.openclaw/openclaw.json', ...GATE_LOADER_FILES]) {
@@ -3723,7 +3785,7 @@ describe('Pi and OpenClaw plugin gates', () => {
         }
         // Two plugin runs per path, a process each: the same budget as the
         // protected-paths case above, which a loaded machine needs.
-      }, 180_000)
+      }, 180_000 * SLOW)
 
       it('refuses a destructive command only when the snapshot supplies the rule', async () => {
         const without = await runPluginGate(g, shell, { command: 'rm -rf /' })
@@ -3765,7 +3827,7 @@ describe('Pi and OpenClaw plugin gates', () => {
         const deadline = gateDeadlineMs(g.name as 'pi' | 'openclaw')
         expect(elapsed, `took ${elapsed} ms`).toBeGreaterThanOrEqual(deadline)
         expect(elapsed, `took ${elapsed} ms`).toBeLessThan(deadline + 2_000)
-      }, 30_000)
+      }, 30_000 * SLOW)
 
       it('records each verdict with its harnessType and session, under an eventId of its own', async () => {
         await expectEventIds(g, async () => { await runPluginGate(g, shell, { command: 'chflags nouchg .intutic/hooks/x' }) }, 1)
@@ -4017,7 +4079,7 @@ describe('pattern portability', () => {
       if (js !== grep) wrong.push(`${JSON.stringify(src)} JavaScript [${js}] grep [${grep}]`)
     }
     expect(wrong).toEqual([])
-  }, 60_000)
+  }, 60_000 * SLOW)
 
   it('requires a false-positive contract on every pattern', () => {
     for (const pat of all) {

@@ -16,19 +16,20 @@ import * as node_os from 'node:os'
 import { z } from 'zod'
 import type { SyncSopEntry } from '@intutic/shared-types'
 import { createLogger } from '@intutic/logger'
-import { HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
+import { HOOK_TIMEOUT_SECONDS, OPEN_HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { emitJsGate, emitJsFailClosedPrelude,
   emitPreImageCapture,
   REVIEW_REQUESTS_BASENAME as GATE_REVIEW_REQUESTS_BASENAME,
   REVIEW_REQUESTS_LOG as GATE_REVIEW_REQUESTS_LOG,
   REVIEW_REQUEST_VERSION as GATE_REVIEW_REQUEST_VERSION,
 } from './gateBody.js'
-import { emitRedactor } from './holdRedaction.js'
+import { REDACTOR_JS_SOURCE } from './holdRedaction.js'
 import { readJsonObjectForMerge } from './jsonMergeTarget.js'
-import { keepOriginal, noteWritten, readOriginal } from '../disconnect/originals.js'
+import { keepOriginal, noteWritten, readOriginal, writeGateFile } from '../disconnect/originals.js'
 import { runsGate } from '../disconnect/recognise.js'
 import { recordGateSightings } from './gateSightings.js'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
+import { orRefuse } from '../lib/gateBash.js'
 import { hookHostFallback } from '../lib/hookHost.js'
 
 const log = createLogger('sync-claude-hooks')
@@ -246,110 +247,16 @@ export function parseSopConstraints(
   }
 }
 
-/**
- * Compiles constraints into Claude Code settings.json format and writes it.
- *
- * @param workspaceRoot    - Workspace root path.
- * @param sops             - The sync SOP list.
- * @param settings         - Passthrough settings.
- * @param controlPlaneUrl  - Control plane base URL embedded into the hook events log path comment.
- * @param workspaceId      - Workspace ID embedded into hook event payloads.
- * @param harnessType      - Harness type tag written into each hook event.
- */
-export async function updatePreToolUseHooks(
+/** The gate script Claude Code's hooks run. `patterns` are the SOPs' command patterns ({@link parseSopConstraints}). */
+export function buildClaudeGate(
   workspaceRoot: string,
-  sops: SyncSopEntry[],
-  settings?: Record<string, unknown> | import('@intutic/shared-types').WorkspaceSettings,
+  patterns: readonly string[],
   controlPlaneUrl?: string,
-  workspaceId?: string,
+  workspaceId = '',
   harnessType = 'claude-code',
-): Promise<void> {
-  const constraints = parseSopConstraints(sops, settings)
-
-  log.info(
-    { action: 'update_hooks', toolCount: constraints.highRiskTools.length, patternCount: constraints.patterns.length },
-    'Compiling PreToolUse hook configurations for Claude Code'
-  )
-
-  // Build the permissions.deny rules and hooks structure
-  const denyRules: string[] = []
-
-  // High risk tools deny rules
-  for (const tool of constraints.highRiskTools) {
-    denyRules.push(tool)
-  }
-
-  // Pattern-based deny rules (e.g. Bash(rm -rf *))
-  for (const pattern of constraints.patterns) {
-    denyRules.push(`Bash(*${pattern}*)`)
-  }
-
-  // Build settings object matching Claude Code schema.
-  // We hook Bash, Edit, Write, and MultiEdit so that the policy gate
-  // covers file-modification tools in addition to shell execution.
-  const hookEntry = (matcher: string) => ({
-    matcher,
-    hooks: [
-      {
-        type: 'command',
-        // Quoted: a workspace path with a space in it split the command, and
-        // a hook that cannot start is an error, not a block.
-        command: `node ${JSON.stringify(node_path.join(workspaceRoot, '.intutic', 'hooks', 'claude-code-check.js'))}`,
-        timeout: HOOK_TIMEOUT_SECONDS,
-        statusMessage: 'Verifying tool execution against Intutic SOP policy...',
-      },
-    ],
-  })
-  // The post-tool registration (gate body v23): the same script with
-  // `--event post` records a Bash test run's outcome for the session, so a
-  // `requires_before: action:run_tests[ok] -> …` rule can be met. Bash only:
-  // the outcome is a shell result. Claude Code fires PostToolUse when the
-  // command exited 0 and PostToolUseFailure, with `error` starting
-  // `Exit code N`, when it did not (captured from Claude Code 2.1.233,
-  // __tests__/fixtures/post-tool/claude-code.json). The handler always exits 0:
-  // an exit 2 from a post-tool hook would be fed back to the model.
-  const postEntry = () => ({
-    matcher: 'Bash',
-    hooks: [
-      {
-        type: 'command',
-        command: `node ${JSON.stringify(node_path.join(workspaceRoot, '.intutic', 'hooks', 'claude-code-check.js'))} --event post`,
-        timeout: HOOK_TIMEOUT_SECONDS,
-      },
-    ],
-  })
-
-  const newSettings = {
-    permissions: {
-      deny: denyRules,
-    },
-    hooks: {
-      PreToolUse: [
-        hookEntry('Bash'),
-        hookEntry('Edit'),
-        hookEntry('Write'),
-        hookEntry('MultiEdit'),
-        // M3: Claude Code names an MCP tool call `mcp__<server>__<tool>` —
-        // this matcher is what routes those calls into the same gate script
-        // at all. The gate body itself (gateBody.ts) is what actually
-        // understands the shape once it arrives — the MCP registry and
-        // allowlist checks and any `mcp__github__.*`-shaped SOP rule all need
-        // this matcher present to ever see the call.
-        hookEntry('mcp__.*'),
-      ],
-      PostToolUse: [postEntry()],
-      PostToolUseFailure: [postEntry()],
-    },
-  }
-
-  // Create hook script locally in workspace root (.intutic/hooks/pre-tool-check.js)
-  const hookScriptDir = node_path.join(workspaceRoot, '.intutic', 'hooks')
-  await node_fs.mkdir(hookScriptDir, { recursive: true })
-
-  // Ensure hook events log directory exists
-  const hookEventsDir = node_path.join(workspaceRoot, '.intutic', 'events')
-  await node_fs.mkdir(hookEventsDir, { recursive: true })
-  const hookEventsLog = node_path.join(hookEventsDir, 'hook-events.jsonl')
+): string {
+  const eventsDir = node_path.join(workspaceRoot, '.intutic', 'events')
+  const hookEventsLog = node_path.join(eventsDir, 'hook-events.jsonl')
   // Where the hook records a review hold. The daemon watches this directory
   // already, so no new watcher is needed to notice one.
   //
@@ -357,9 +264,9 @@ export async function updatePreToolUseHooks(
   // `writeFileSync`, so a second hold in the same drain window silently
   // destroyed the first — and holds cluster, because an agent that trips one
   // review rule usually trips it again on the next step.
-  const reviewRequestFile = node_path.join(hookEventsDir, REVIEW_REQUESTS_BASENAME)
+  const reviewRequestFile = node_path.join(eventsDir, REVIEW_REQUESTS_BASENAME)
 
-  const hookScriptContent = `
+  return `
 /**
  * Intutic PreToolUse execution gate.
  * Auto-generated by intutic sync-daemon. DO NOT EDIT.
@@ -377,7 +284,7 @@ const https = require('https');
 
 // ── Runtime credentials (sourced from ~/.intutic/env/runtime.env at invocation time) ──
 const _runtimeEnvPath = path.join(os.homedir(), '.intutic', 'env', 'runtime.env');
-let _intuticHost = ${JSON.stringify(hookHostFallback(controlPlaneUrl))}, _intuticKey = '', _intuticWsId = ${JSON.stringify(workspaceId ?? '')};
+let _intuticHost = ${JSON.stringify(hookHostFallback(controlPlaneUrl))}, _intuticKey = '', _intuticWsId = ${JSON.stringify(workspaceId)};
 try {
   fs.readFileSync(_runtimeEnvPath, 'utf-8').split('\\n').forEach(line => {
     const eq = line.indexOf('='); if (eq < 0) return;
@@ -402,7 +309,7 @@ try {
 // easier; it makes there be one of it, with one set of tests.
 ${emitPreImageCapture()}
 ${emitJsGate({ harness: 'claude-code', contract: 'exit2', reviewRequestFile, ask: 'claude-pretooluse' })}
-${emitRedactor()}
+${REDACTOR_JS_SOURCE}
 
 /**
  * Appends a governance event to the local hook-events log.
@@ -494,8 +401,9 @@ process.stdin.on('end', async () => {
       (v, t, r) => logEvent(v, t, r, String(ctx.session_id || ctx.sessionId || '')));
     const toolName = (ctx.tool_name || ctx.toolName || '').toLowerCase();
     // Case preserved for review matching: an operator writes \`review_before: Write\`,
-    // and the harness calls the tool \`Write\`.
-    const rawToolName = ctx.tool_name || ctx.toolName || '';
+    // and the harness calls the tool \`Write\`. PowerShell and Monitor are Bash to the
+    // rules: Claude Code runs a shell command with any of the three.
+    const rawToolName = ['powershell', 'monitor'].includes(toolName) ? 'Bash' : ctx.tool_name || ctx.toolName || '';
     const sessionId = ctx.session_id || ctx.sessionId || '';
     const toolInput = ctx.tool_input || ctx.toolInput || {};
     const toolInputStr = JSON.stringify(toolInput);
@@ -520,7 +428,7 @@ process.stdin.on('end', async () => {
 
     // 3. SOP-compiled pattern blacklist: deterministic, so it runs after the
     //    shared gate's own tiers and before any decide rule asks the engine.
-    const patterns = ${JSON.stringify(constraints.patterns)};
+    const patterns = ${JSON.stringify(patterns)};
     const patternBlacklist = () => {
       for (const pattern of patterns) {
         if (toolInputStr.includes(pattern) || intuticRuleLib.readings(intuticRuleLib.keySpellings(Array.from(pattern)),
@@ -547,6 +455,125 @@ process.stdin.on('end', async () => {
   }
 });
 `.trim()
+}
+
+/**
+ * The gate as Claude Code starts it to decide a call. Quoted: a workspace path
+ * with a space in it split the command, and a hook that cannot start is an
+ * error, not a block.
+ */
+export const claudeGateCommand = (script: string): string => orRefuse(`node ${JSON.stringify(script)}`)
+
+/**
+ * Compiles constraints into Claude Code settings.json format and writes it.
+ *
+ * @param workspaceRoot    - Workspace root path.
+ * @param sops             - The sync SOP list.
+ * @param settings         - Passthrough settings.
+ * @param controlPlaneUrl  - Control plane base URL embedded into the hook events log path comment.
+ * @param workspaceId      - Workspace ID embedded into hook event payloads.
+ * @param harnessType      - Harness type tag written into each hook event.
+ */
+export async function updatePreToolUseHooks(
+  workspaceRoot: string,
+  sops: SyncSopEntry[],
+  settings?: Record<string, unknown> | import('@intutic/shared-types').WorkspaceSettings,
+  controlPlaneUrl?: string,
+  workspaceId?: string,
+  harnessType = 'claude-code',
+): Promise<void> {
+  const constraints = parseSopConstraints(sops, settings)
+
+  log.info(
+    { action: 'update_hooks', toolCount: constraints.highRiskTools.length, patternCount: constraints.patterns.length },
+    'Compiling PreToolUse hook configurations for Claude Code'
+  )
+
+  // Build the permissions.deny rules and hooks structure
+  const denyRules: string[] = []
+
+  // High risk tools deny rules
+  for (const tool of constraints.highRiskTools) {
+    denyRules.push(tool)
+    if (tool === 'Bash') denyRules.push('PowerShell', 'Monitor')
+  }
+
+  // Pattern-based deny rules (e.g. Bash(rm -rf *))
+  for (const pattern of constraints.patterns) {
+    denyRules.push(`Bash(*${pattern}*)`)
+  }
+
+  // Build settings object matching Claude Code schema.
+  // We hook the shell and the file-modification tools. A `Bash` entry
+  // covers neither PowerShell, a tool beside it on Windows and on by default,
+  // nor, before Claude Code 2.1.314, Monitor, which runs a command in the background.
+  const hookEntry = (matcher: string) => ({
+    matcher,
+    hooks: [
+      {
+        type: 'command',
+        command: claudeGateCommand(node_path.join(workspaceRoot, '.intutic', 'hooks', 'claude-code-check.js')),
+        timeout: OPEN_HOOK_TIMEOUT_SECONDS,
+        // Claude Code 2.1.295 and later refuse the call when the hook is ended, crashes, times out or cannot start.
+        // An earlier one ignores the key: the command says no then, and the timeout is long.
+        onFailure: 'block',
+        statusMessage: 'Verifying tool execution against Intutic SOP policy...',
+      },
+    ],
+  })
+  // The post-tool registration (gate body v23): the same script with
+  // `--event post` records a Bash test run's outcome for the session, so a
+  // `requires_before: action:run_tests[ok] -> …` rule can be met. The shells
+  // only: the outcome is a shell result. Claude Code fires PostToolUse when the
+  // command exited 0 and PostToolUseFailure, with `error` starting
+  // `Exit code N`, when it did not (captured from Claude Code 2.1.233,
+  // __tests__/fixtures/post-tool/claude-code.json). The handler always exits 0:
+  // an exit 2 from a post-tool hook would be fed back to the model.
+  const postEntry = () => ({
+    matcher: 'Bash|PowerShell',
+    hooks: [
+      {
+        type: 'command',
+        command: `node ${JSON.stringify(node_path.join(workspaceRoot, '.intutic', 'hooks', 'claude-code-check.js'))} --event post`,
+        timeout: HOOK_TIMEOUT_SECONDS,
+      },
+    ],
+  })
+
+  const newSettings = {
+    permissions: {
+      deny: denyRules,
+    },
+    hooks: {
+      PreToolUse: [
+        hookEntry('Bash'),
+        hookEntry('PowerShell'),
+        hookEntry('Monitor'),
+        hookEntry('Edit'),
+        hookEntry('Write'),
+        hookEntry('MultiEdit'),
+        hookEntry('NotebookEdit'),
+        // M3: Claude Code names an MCP tool call `mcp__<server>__<tool>` —
+        // this matcher is what routes those calls into the same gate script
+        // at all. The gate body itself (gateBody.ts) is what actually
+        // understands the shape once it arrives — the MCP registry and
+        // allowlist checks and any `mcp__github__.*`-shaped SOP rule all need
+        // this matcher present to ever see the call.
+        hookEntry('mcp__.*'),
+      ],
+      PostToolUse: [postEntry()],
+      PostToolUseFailure: [postEntry()],
+    },
+  }
+
+  // Create hook script locally in workspace root (.intutic/hooks/pre-tool-check.js)
+  const hookScriptDir = node_path.join(workspaceRoot, '.intutic', 'hooks')
+  await node_fs.mkdir(hookScriptDir, { recursive: true })
+
+  // Ensure hook events log directory exists
+  const hookEventsDir = node_path.join(workspaceRoot, '.intutic', 'events')
+  await node_fs.mkdir(hookEventsDir, { recursive: true })
+  const hookScriptContent = buildClaudeGate(workspaceRoot, constraints.patterns, controlPlaneUrl, workspaceId, harnessType)
 
   // Named after its writer. This and cursorHooks both emitted
   // `pre-tool-check.js` into `<root>/.intutic/hooks/`, so on any machine running
@@ -555,7 +582,7 @@ process.stdin.on('end', async () => {
   // artifact set is a partition, so the collision cannot come back unnoticed.
   // Atomic: Claude Code blocks only on exit 2, so a hook that ran a
   // half-written gate and crashed would let the call through.
-  await writeFileAtomic(node_path.join(hookScriptDir, 'claude-code-check.js'), hookScriptContent)
+  await writeGateFile(node_path.join(hookScriptDir, 'claude-code-check.js'), workspaceRoot, hookScriptContent)
 
   // Write local settings config
   const localClaudeDir = node_path.join(workspaceRoot, '.claude')

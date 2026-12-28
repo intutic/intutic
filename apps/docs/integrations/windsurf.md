@@ -1,13 +1,13 @@
 # Windsurf
 
-Integrate Intutic governance with [Windsurf](https://codeium.com/windsurf) — the AI-native code editor by Codeium.
+Integrate Intutic governance with [Windsurf](https://codeium.com/windsurf) — the AI-native code editor by Codeium. Its newer versions are called **Devin Desktop**; everything here holds for both.
 
 ## How it works
 
 Intutic governs Windsurf in these layers:
 
 - **Rules** — your SOPs in `.windsurf/rules/intutic-governance.md`, a workspace rule with `trigger: always_on`, which Cascade includes in every message. Your own rules stay in other files in `.windsurf/rules/`.
-- **A blocking gate** — a Cascade hook (`.intutic/hooks/windsurf-check.js`) registered for `pre_run_command`, `pre_write_code` and `pre_mcp_tool_use`. Cascade runs it before each shell command, file write and MCP tool call, and refuses the action when it exits with code 2.
+- **A blocking gate** — a Cascade hook (`.intutic/hooks/windsurf-check.js`) registered for `pre_run_command`, `pre_write_code` and `pre_mcp_tool_use`. Cascade runs it before each shell command, file write and MCP tool call, and refuses the action when it exits with code 2. For the Devin agent the same gate is registered in `.devin/hooks.v1.json`, for every tool.
 - **Proxy routing** (with `intutic gates install --route`) — Windsurf has no base-URL setting for Cascade's own models, so Intutic routes its HTTPS traffic through the proxy, which decrypts it with a local certificate authority (see below).
 <!-- ENTERPRISE_ONLY_START -->
 - **MCP servers** — under `intutic connect`, every server in `~/.codeium/windsurf/mcp_config.json` is wrapped with the Intutic MCP governance proxy.
@@ -77,6 +77,8 @@ Windsurf reads at most 12,000 characters of a rule file. The file is Intutic's o
 
 The gate is registered in `~/.codeium/windsurf/hooks.json` (Windsurf), `~/.codeium/hooks.json` (the Windsurf plugin for JetBrains IDEs) and the workspace's `.windsurf/hooks.json`. Cascade runs the hooks from every level, so editing the workspace file does not remove the user-level gate. Your own hooks in these files are kept.
 
+Devin Desktop and the Devin CLI read these files too, and `.devin/hooks.v1.json` in the workspace, their own. Only there does the agent say which folder a command runs in and what it types into a shell it keeps open, so the gate is registered in that file as well. A call can therefore appear more than once in the events. A line the agent types in several pieces is checked piece by piece.
+
 ### Proxy and certificate
 
 `intutic gates install --route` merges three keys into Windsurf's user `settings.json`, keeping everything else in the file. Windsurf keeps it where VS Code keeps its own, under the Windsurf name:
@@ -118,7 +120,7 @@ To undo what `intutic gates install` writes here, run `intutic disconnect --harn
 |----------|-------|
 | Harness type | `windsurf` |
 | Rules file | `.windsurf/rules/intutic-governance.md` |
-| Hook files | `~/.codeium/windsurf/hooks.json`, `~/.codeium/hooks.json`, `.windsurf/hooks.json`, `.intutic/hooks/windsurf-check.js` |
+| Hook files | `~/.codeium/windsurf/hooks.json`, `~/.codeium/hooks.json`, `.windsurf/hooks.json`, `.devin/hooks.v1.json`, `.intutic/hooks/windsurf-check.js` |
 | Proxy settings | Windsurf's user `settings.json` (see [Proxy and certificate](#proxy-and-certificate)); JetBrains IDE proxy where the Windsurf plugin is set up |
 | Detection | `.windsurf/` or `.windsurfrules` in the workspace root, or `~/.codeium/windsurf` |
 | Format | Markdown with `trigger: always_on` front matter (header + SOP sections) |

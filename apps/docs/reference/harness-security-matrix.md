@@ -12,7 +12,7 @@ This document is the canonical reference for what Intutic enforces, how, and the
 |---|---|---|---|
 | **A — Client Hook** | Pre-tool-use gate script; blocking contract varies by harness (exit code 2, `{"cancel":true}` on stdout, `{"decision":"deny"}` on stdout, a JS throw, a returned `{block: true}` from an in-process hook (Pi, OpenClaw), a Python raise, or a Cordis waterfall `{kind:'deny'}` return) | Blocks before tool executes | The harnesses that write a **generated** on-disk hook file (as opposed to an SDK-side gate living in the developer's own process) — see the Hook (A) column of the [Coverage Matrix](#coverage-matrix) below for the current, authoritative list rather than a count repeated here: currently Claude Code, Cursor, Windsurf, Cline, OpenClaw, OpenHands, Goose, Antigravity (Google Antigravity and Gemini CLI), Hermes, Pi, Codex CLI, Muse Code, Grok Build, GitHub Copilot (agent hooks, Preview), OpenCode (in-process plugin), n8n (workflow-level, manual install), and Open-WebUI (prompt-level filter). All of these enforce ` WHERE ` (argPattern) rules against the serialized tool input. Everything else with a Hook (A) ✅/⚠️ mark — LangGraph, dsh, the other SDK-gated frameworks (LangChain, CrewAI, AutoGen, AG2, Google ADK, OpenAI Agents SDK, Pydantic AI, smolagents, Strands Agents, Microsoft Agent Framework, Mastra, Vercel AI SDK, eve, AI SDK Harness, AI SDK Workflow), Anthropic Managed Agents, and TrueForge (embedded-library mode only) — gates in-process via `intutic-clawde` (Python) or `@intutic/gate` (TypeScript), not a generated file; dsh's plugin enforces the same argPattern rules via `@intutic/gate`'s own Tier A1/A3. TrueForge's own veto surface is an async batch-approval responder rather than a synchronous per-call callback — see row 41. TrueForge Server (row 42) carries a DIFFERENT, weaker Hook (A) mark again — its gate runs in a wholly SEPARATE process (the TrueForge bridge) reacting to a pull-only event stream, not co-resident with or embedded in the harness's own process the way every other Hook (A) mark on this page is; see row 42's own note. Xirp and Agentic Orchestrator carry no gate of their own — they delegate entirely to whichever harness they wrap (`GateKind: 'delegated'`); for Agentic Orchestrator specifically, that delegation is only complete for its Claude Code/Codex backends — its third backend, OpenCode, is gated by its own plugin (row 43) |
 | **B — Proxy Gate** | LLM request inspection at the API boundary | Blocks / audits before LLM sees the prompt | The 21 harnesses marked ✅ in the Proxy (B) column (Windsurf through TLS interception); see matrix. Cline, Roo Code, Cursor, Hermes, OpenClaw and OpenCode are routed by a setting you make in the harness yourself; Antigravity's Gemini traffic is not served by the proxy. Muse Code is env-var/launcher-only (no persistent base-URL setting confirmed), dsh redirects its default route (`llm-deepseek`), Xirp/Agentic Orchestrator have no LLM egress of their own, and eve/AI SDK Workflow/Strands Agents (default Bedrock provider)/Microsoft Agent Framework (Azure OpenAI/Foundry clients)/Vercel AI SDK/TrueForge/TrueForge Server are each proxy-routable only in-code or only for a subset of providers — none of these is among the 21 |
-| **C — Drift Guard** | File watcher + 30s poll cycle | Detects and restores tampered governance configs | With a control plane: the governance files of every recorded harness, in the checkout the sync daemon runs in — see [Worktree Coverage](#worktree-coverage) for other worktrees |
+| **C — Drift Guard** | File watcher (with a control plane, also a 30s poll cycle) | Detects and restores tampered governance configs | While `intutic start`, `intutic exec` or `intutic gates watch` runs: the gates of every recorded harness and [what they depend on](#kept-in-force). With a control plane, while the sync daemon runs: those, and the other governance files. In the checkout the command runs in — see [Worktree Coverage](#worktree-coverage) for other worktrees |
 | **D — Response Gate** | Proxy-side inspection of the LLM *response* before it is forwarded to the client | Withholds a model-emitted `tool_calls[]` naming a denied tool, or matching an enforcing hook-rule [policy guardrail](/guide/policy-guardrails), before the client's tool runner sees it | Every harness whose LLM traffic traverses the proxy (Vector B scope); harness-agnostic, no client hook required |
 
 ### Vector A — review holds
@@ -40,6 +40,40 @@ Since gate body v26 the rules on protected paths judge the files a call reaches,
 the text of the call: a link, a `cd` before the command, a variable set in it and the
 working folder the harness sends are followed. OpenHands, Hermes and Copilot keep one
 terminal open between calls, so there a `cd` or a variable of an earlier call counts too.
+
+### What keeps a gate in force {#kept-in-force}
+
+A gate decides a call before it runs, from what the call says. It cannot follow what a
+program does once it has started, so three other layers cover the files the gates depend on: the
+gate scripts, the entries that register them, the policy snapshot and the settings below.
+
+| Layer | What it does | Where |
+|---|---|---|
+| **Put back** | Restores them within about a second when anything other than Intutic changes or deletes them. The change happens first and is undone after | While `intutic start`, [`intutic exec`](/reference/cli#intutic-exec) or [`intutic gates watch`](/reference/cli#intutic-gates-watch) runs (with a control plane, the sync daemon). [`intutic daemon install --gates`](/reference/cli#intutic-daemon-install) runs `gates watch` as a service, from login on |
+| **Lock** | [`intutic exec --lock-gates`](/reference/cli#lock-gates): the operating system refuses the change, to the agent and to every program it starts | macOS, Linux with bubblewrap, and Windows |
+| **Administrator** | [`intutic gates install --system`](/reference/cli#system-gates): a second copy of the gates, registered in the agent's administrator settings, that no program of yours can change, and a service none of them can stop, which puts your own gates back | Claude Code, Codex, Gemini CLI, Cursor, Windsurf, OpenCode and GitHub Copilot; the service for every harness. macOS, Linux and Windows |
+| **Sandbox** | [`intutic exec --sandbox`](/guide/sandboxed-execution): the agent sees only the project, with these files read-only | Docker |
+
+With none of them running, [`intutic doctor`](/reference/cli-doctor) names what it finds changed.
+
+| Harness | Setting that turns its hooks off |
+|---|---|
+| Claude Code | `disableAllHooks` in a user, project or local `settings.json` |
+| Codex CLI | `hooks` (or `codex_hooks`) under `[features]` in `config.toml`, user or project; and the hook's own entry under `[hooks.state]` in the user's `config.toml`, once you have [trusted it](/integrations/codex#trust-the-hook) |
+| Gemini CLI | `hooksConfig.enabled`, and the gate's name in `hooksConfig.disabled` |
+| OpenClaw | `plugins.enabled`, the plugin's own `enabled`, and its id in `plugins.deny` |
+| GitHub Copilot in VS Code | `chat.useHooks`, and the gate's folder in `chat.hookFilesLocations` |
+
+Only the value that turns the gate off is changed back.
+
+The first layer is for programs that change these files on the way to something else: every
+program an agent starts has your own permissions, and could stop the command that puts them back.
+The lock takes that away for these files while one agent runs, and leaves the agent everything
+else you can do. On macOS and Linux it does not reach a program that was already running and does
+something when the agent asks, such as Docker or tmux, or what an agent leaves behind for you to
+run later. The administrator's copy has none of these gaps, since no program of yours has the
+rights to change it. An agent that has an administrator's rights itself, such as `sudo` without a
+password, is held by none of the three. Run an agent you do not trust in the sandbox.
 
 ### Refusal codes in a JSON decision {#hook-refusal-codes}
 
@@ -83,7 +117,7 @@ OPAQUE workspace gets neither, as it gets no rule id.
 | `SERVER_NOT_ALLOWED` | The MCP server is not on the workspace's `mcpAllowedServers` list |
 | `POLICY_SNAPSHOT_UNVERIFIED` | The policy snapshot on this machine failed its integrity check, so it admits no MCP server; the sync daemon restores the last verified snapshot |
 | `COMMAND_TOO_LARGE` | The command is over 256 KiB, or the tool arguments over 1 MiB, the most a gate evaluates; split the work into smaller calls |
-| `GATE_DEADLINE` | The gate did not finish deciding within its deadline, a second under its harness's hook timeout and at most 9 seconds, and refuses rather than let the hook timeout allow the call |
+| `GATE_DEADLINE` | The gate did not finish deciding within its deadline, at least a second under its harness's hook timeout and at most 9 seconds, and refuses rather than let the hook timeout allow the call |
 | `UNREADABLE_CALL` | The hook received no tool call it could read, and refuses rather than allow a call it cannot evaluate |
 | `GATE_CRASHED` | The gate failed while deciding, and refuses rather than allow an unevaluated call; also a chaos run's `INTUTIC_CHAOS_PLAN` that is set but unreadable |
 | `DECIDE_REFUSED` | The rule asked its questions of the self-hosted decide engine and the answers made its `when` true |
@@ -109,7 +143,7 @@ results Intutic can read".
 
 | Harness | Post-tool event registered | What the gate reads | Session id |
 |---|---|---|---|
-| Claude Code | `PostToolUse` and `PostToolUseFailure`, matcher `Bash` | the success event's `tool_response.stdout` and `stderr` (no exit code: a run passes on a runner summary with passes and no failures); the failure event's `error`, whose first line is `Exit code N` (captured from Claude Code 2.1.233) | `session_id` |
+| Claude Code | `PostToolUse` and `PostToolUseFailure`, for `Bash` and `PowerShell` | the success event's `tool_response.stdout` and `stderr` (no exit code: a run passes on a runner summary with passes and no failures); the failure event's `error`, whose first line is `Exit code N` (captured from Claude Code 2.1.233) | `session_id` |
 | Gemini CLI (Antigravity's bash gate) | `AfterTool`, matcher `run_shell_command` | `tool_response.llmContent`, which carries `Exit Code: N` when the command failed (captured from Gemini CLI 0.36.0) | `session_id` |
 | Goose | `PostToolUse` (registered before v23; it no longer re-runs the pre-tool gate) | nothing: not captured | — |
 | Cursor, Windsurf, Codex CLI, Muse Code, GitHub Copilot, Cline, Grok Build, Google Antigravity, OpenHands, Hermes, OpenCode, Pi, OpenClaw | none | not observable: no payload captured | Cursor `conversation_id`, Cline `taskId`, Codex and Muse `session_id`, the in-process gates their host's session |
@@ -243,16 +277,26 @@ copy its generated files into the worktree.
 
 ## Hook timeouts {#hook-timeouts}
 
-Most harnesses run a tool call whose `PreToolUse` hook outlives its timeout, or
-fails, as if the hook had allowed it. So a gate that is slow on a crafted call
-is no gate, and every gate bounds itself:
+Unless they are told not to, most harnesses run a tool call whose `PreToolUse`
+hook outlives its timeout, or fails, as if the hook had allowed it. So a gate that
+is slow on a crafted call, or that another program ends, is no gate. Every gate
+bounds itself, and its hook refuses the call when the gate gives no answer:
 
+- **No answer refuses.** When the gate is ended, stops with an error or cannot
+  start, the call is refused. Claude Code, Codex, Cursor, Grok Build, Devin,
+  Goose, Hermes and OpenClaw have a setting for that, and connect sets it; it
+  also covers a hook that outlives its timeout. In Windsurf, Gemini CLI,
+  Antigravity, Cline, GitHub Copilot and OpenHands the hook's own command refuses,
+  and so it does in the versions of Claude Code, Codex and Devin that do not know
+  the setting yet.
 - **A deadline.** A hook gate still deciding at its deadline refuses the call
-  with `GATE_DEADLINE` in its reason. Each gate's deadline is one second under
-  the hook timeout its harness applies, and at most 9 seconds, the table below.
-  The second covers starting the interpreter and getting the refusal read: on a
+  with `GATE_DEADLINE` in its reason. Each gate's deadline is at least one second
+  under the hook timeout its harness applies, and at most 9 seconds, the table below.
+  The rest covers starting the interpreter and getting the refusal read: on a
   14-core machine running every package's test suite beside 100 busy threads,
-  a refusal reached the harness at most 260 ms after the deadline. The bash gates run a detached watchdog that
+  a refusal reached the harness at most 260 ms after the deadline. On a slow
+  Windows machine a bash gate's took up to 1.3 seconds, so the harnesses that run
+  one wait at least 20 seconds. The bash gates run a detached watchdog that
   stops the gate's `grep` or `python3` and signals it; the JavaScript gates
   run their rules under a `vm` timeout that interrupts even a regular
   expression mid-match. The in-process gates (the OpenCode plugin, the Pi
@@ -275,22 +319,26 @@ same loaded machine, a call at the size limits took the bash gates (which start
 1.2 seconds; the 4-second deadlines are all JavaScript gates'.
 
 Where a harness has a setting to refuse on a failed or timed-out hook, connect
-sets it; where it has a key for the hook's timeout, connect sets 10 seconds.
+sets it. Where it has a key for the hook's timeout, connect sets 10 seconds, or
+20 where the gate is a bash script. Where the harness, or an earlier version of it,
+runs a timed-out call, connect sets a day: the gate answers within its deadline all
+the same, and one that is paused holds the call until it goes on.
 
 | Harness | Default timeout | On timeout | What connect sets | Gate deadline |
 |---|---|---|---|---|
-| Claude Code | 600 s | runs the call | `timeout: 10` | 9 s |
+| Claude Code | 600 s | runs the call; refuses with `onFailure: "block"` (2.1.295 or later) | `onFailure: "block"`, `timeout: 86400` | 9 s |
 | Cursor | not documented | refuses (`failClosed`) | `timeout: 10`, `failClosed: true` | 9 s |
-| Windsurf | not documented | not documented; any exit but 2 runs the call | nothing to set | 4 s |
-| Codex CLI | 600 s | runs the call | `timeout: 10` | 9 s |
-| Gemini CLI | 60 s (`timeout` in ms) | runs the call | `timeout: 10000` | 9 s |
-| Antigravity | 30 s | not documented | `timeout: 10` | 9 s |
-| Cline | 30 s, fixed | runs the call | nothing to set | 9 s |
-| GitHub Copilot (VS Code agent hooks, CLI, cloud agent) | 30 s | runs the call, admin policy hooks included | `timeout: 10` (the CLI's alias for `timeoutSec`) | 9 s |
-| Goose | 30 s | runs the call; refuses with `on_failure: "block"` | `on_failure: "block"`, `timeout: 10` | 9 s |
-| OpenHands | 60 s | runs the call | `timeout: 10` | 9 s |
-| Hermes (shell hooks) | 60 s | runs the call; refuses with `fail_closed: true` | `fail_closed: true`, `timeout: 10` | 9 s |
-| Grok Build | 5 s | runs the call | `timeout: 10` | 9 s |
+| Windsurf (Cascade) | not documented | not documented; any exit but 2 runs the call | nothing to set | 4 s |
+| Devin Desktop, Devin CLI | not documented | runs the call; refuses with `fail_closed: true` (Devin CLI 3000.11.205 or later) | `fail_closed: true`, `timeout: 86400` | 4 s |
+| Codex CLI | 600 s | runs the call; refuses with `onFailure: "block"` (0.173.0 or later) | `onFailure: "block"`, `timeout: 86400` ([if you trusted the hook before 3.3.5](/integrations/codex#trusted-before-3-3-5)) | 9 s |
+| Gemini CLI | 60 s (`timeout` in ms) | runs the call | `timeout: 86400000` | 9 s |
+| Antigravity | 30 s | runs the call | `timeout: 86400` | 9 s |
+| Cline | 30 s (CLI: 120 s), fixed | runs the call | nothing to set | 9 s |
+| GitHub Copilot (VS Code agent hooks, CLI, cloud agent) | 30 s | runs the call, admin policy hooks included | `timeout: 86400` (the CLI's alias for `timeoutSec`) | 9 s |
+| Goose | 30 s | runs the call; refuses with `on_failure: "block"` | `on_failure: "block"`, `timeout: 20` | 9 s |
+| OpenHands | 60 s | runs the call | `timeout: 86400` | 9 s |
+| Hermes (shell hooks) | 60 s | runs the call; refuses with `fail_closed: true` | `fail_closed: true`, `timeout: 20` | 9 s |
+| Grok Build | 5 s | runs the call; refuses with `failClosed: true` | `failClosed: true`, `timeout: 10` | 9 s |
 | Muse Code | not documented | not documented | nothing to set | 4 s |
 | OpenClaw (plugin hook) | 15 s | refuses (the hook runner fails closed) | `timeoutMs: 10000` on the hook registration | 9 s |
 | Pi (extension) | none (in process) | waits | nothing to set | 9 s |
@@ -300,6 +348,16 @@ sets it; where it has a key for the hook's timeout, connect sets 10 seconds.
 Windsurf and Muse Code document no hook timeout, so their gates assume the
 shortest default of any harness that runs a timed-out call, Grok Build's 5
 seconds.
+
+### What a hook cannot cover {#what-a-hook-cannot-cover}
+
+A few harnesses run the call when the whole hook was ended, not only the gate in it:
+GitHub Copilot in VS Code, Antigravity, Windsurf's Cascade, and Claude Code, Codex and
+Devin from before the versions in the table. Update those three to get their setting.
+Cline and Cascade also run it when they stop waiting for a hook, and have no setting for
+how long they wait. A program that can end or pause your agent's hook runs with your
+rights, so it could make the same change without the agent. The
+[sandbox](/guide/sandboxed-execution) does not depend on a hook.
 
 ## Per-Harness Onboarding Guide
 
@@ -315,7 +373,7 @@ reported. Where a row says MCP servers are wrapped, see [How a server gets here 
 |---|---|
 | Claude Code (`claude-code`) | `.claude/rules/intutic-governance.md` (not `CLAUDE.md`); `permissions.deny` and PreToolUse hooks merged into `.claude/settings.json` and `~/.claude/settings.json`; gate `.intutic/hooks/claude-code-check.js`; MCP servers in `~/.claude.json` wrapped. |
 | Cursor (`cursor`) | `.cursor/rules/intutic-governance.mdc` (`alwaysApply: true`); hooks merged into `.cursor/hooks.json` and `~/.cursor/hooks.json`; gate `.intutic/hooks/cursor-check.js`; MCP servers in `.cursor/mcp.json` and Cursor's global settings wrapped. |
-| Windsurf (`windsurf`) | `.windsurf/rules/intutic-governance.md` (`trigger: always_on`); hooks merged into `~/.codeium/windsurf/hooks.json`, `~/.codeium/hooks.json` and `.windsurf/hooks.json`; `http.proxy`/`codeium.proxy` merged into Windsurf's user `settings.json`, pointing at the proxy's port (the port of `INTUTIC_PROXY_URL`, 4000 by default), which serves TLS interception on the same listener; the proxy's CA added to the trusted roots on macOS and Windows, and on Linux when connect runs as root (otherwise it prints the `sudo` commands); the IDE proxy of JetBrains IDEs where the Windsurf plugin is set up. See the [Windsurf page](/integrations/windsurf#proxy-and-certificate). |
+| Windsurf (`windsurf`) | `.windsurf/rules/intutic-governance.md` (`trigger: always_on`); hooks merged into `~/.codeium/windsurf/hooks.json`, `~/.codeium/hooks.json`, `.windsurf/hooks.json` and `.devin/hooks.v1.json`; `http.proxy`/`codeium.proxy` merged into Windsurf's user `settings.json`, pointing at the proxy's port (the port of `INTUTIC_PROXY_URL`, 4000 by default), which serves TLS interception on the same listener; the proxy's CA added to the trusted roots on macOS and Windows, and on Linux when connect runs as root (otherwise it prints the `sudo` commands); the IDE proxy of JetBrains IDEs where the Windsurf plugin is set up. See the [Windsurf page](/integrations/windsurf#proxy-and-certificate). |
 | Cline (`cline`) | `.clinerules/intutic-governance.md`; the file hook `.clinerules/hooks/PreToolUse`, and `PreToolUse.ps1` on Windows. Route the LLM through the proxy in Cline's own settings. |
 | Roo Code (`roo-code`) | A marked section of the workspace's `AGENTS.md`, shared with the other `AGENTS.md` readers (not `.roorules`). No hook system; route the LLM in Roo Code's own settings. |
 | Aider (`aider`) | Merged into `.aider.conf.yml`: `openai-api-base`, an `ANTHROPIC_BASE_URL` `set-env` entry and a `read` entry for `.intutic/aider-sops.md` by absolute path; `test-cmd`, `lint-cmd`, `auto-test` and `auto-lint` removed (Aider runs them unprompted). |

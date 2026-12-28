@@ -137,6 +137,7 @@ export const UNIVERSAL_PROTECTED_PATHS: readonly string[] = [
   // plugin's copy would not touch Desktop's.
   '.codeium/hooks.json',
   '.windsurf/hooks.json',
+  '.devin/hooks.v1.json',
   '.openhands/hooks.json',
   '.gemini/settings.json',
   // Antigravity's PreToolUse gate (antigravityCliHooks.ts): registered in the
@@ -217,6 +218,35 @@ export const UNIVERSAL_PROTECTED_PATHS: readonly string[] = [
   'Block/goose/config/config.yaml',
   // Open WebUI — the filter an administrator pastes into Open WebUI.
   '.open-webui/intutic-governance-filter.py',
+
+  // What `sudo intutic gates install --system` writes (systemGates.ts): only
+  // an administrator can change these, which an agent is where `sudo` asks for
+  // no password. Cursor's are above.
+  'intutic/system-gates',
+  '/etc/claude-code',
+  'Application Support/ClaudeCode',
+  'Program Files/ClaudeCode',
+  '/etc/codex/requirements.toml',
+  'OpenAI/Codex/requirements.toml',
+  '/etc/gemini-cli/settings.json',
+  'Application Support/GeminiCli/settings.json',
+  'Intutic/gemini-cli/settings.json',
+  '/etc/opencode',
+  'Application Support/opencode',
+  'ProgramData/opencode',
+  '/etc/windsurf/hooks.json',
+  'Application Support/Windsurf/hooks.json',
+  'ProgramData/Windsurf/hooks.json',
+  '/etc/devin/hooks.json',
+  'Application Support/Devin/hooks.json',
+  'ProgramData/Devin/hooks.json',
+  '/etc/github-copilot/policy.d',
+  'GitHub/Copilot/policy.d',
+  '.codex/.env',
+  // Its AutoRun is what cmd.exe runs before a gate on Windows.
+  'Microsoft/Command Processor',
+  '/etc/zshenv',
+  '/etc/zsh/zshenv',
 ]
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -744,11 +774,11 @@ export const GOVERNANCE_BYPASS_PATTERNS: readonly GuardPattern[] = assertGuardTa
   },
   {
     id: 'bypass.intutic_disconnect',
-    source: `${INTUTIC_CLI} disconnect[^a-zA-Z0-9_-]`,
+    source: `${INTUTIC_CLI} (disconnect|gates uninstall)[^a-zA-Z0-9_-]`,
     ignoreCase: true,
     severity: 'block',
     reason:
-      'Governance bypass pattern: intutic disconnect removes the governance gates and rules files. ' +
+      'Governance bypass pattern: intutic disconnect and intutic gates uninstall remove the governance gates. ' +
       'Run it yourself, not through an agent.',
     rationale:
       'Needs the CLI\'s name before the word, unlike the decide rules, because `disconnect` is a ' +
@@ -757,8 +787,8 @@ export const GOVERNANCE_BYPASS_PATTERNS: readonly GuardPattern[] = assertGuardTa
       'history listing, stays usable. Refuses `--dry-run` too, which changes nothing — a regex cannot ' +
       'tell it apart wherever it falls on the line. Does not catch an alias, a shell function, or the ' +
       'words split by a quote or a line continuation.',
-    matches: [' intutic disconnect ', ' npx -y @intutic/cli@latest disconnect --keep-login ', ' node tools/cli/dist/cli.js disconnect --harness cursor ', ' INTUTIC disconnect '],
-    notMatches: [' intutic disconnects ', ' warp-cli disconnect ', ' docker network disconnect bridge web '],
+    matches: [' intutic disconnect ', ' npx -y @intutic/cli@latest disconnect --keep-login ', ' node tools/cli/dist/cli.js disconnect --harness cursor ', ' INTUTIC disconnect ', ' sudo intutic gates uninstall --system '],
+    notMatches: [' intutic disconnects ', ' intutic gates install ', ' warp-cli disconnect ', ' docker network disconnect bridge web '],
     adversarial: [
       { name: 'version tags, never the command', prefix: ' npx ', unit: 'intutic@1.', held: false },
       { name: 'disconnect after a long command', prefix: ' echo', unit: ' x', suffix: ' intutic disconnect', held: true },

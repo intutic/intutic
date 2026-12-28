@@ -11,11 +11,14 @@ export const COMMAND_SIZE_LIMIT = 256 * 1024
 /** The largest tool arguments, in UTF-8 bytes of compact JSON, the gate evaluates. */
 export const ARGUMENTS_SIZE_LIMIT = 1024 * 1024
 
+/** The timeout, in seconds, a gate's deadline is derived from. */
+export const HOOK_TIMEOUT_SECONDS = 10
+
 /**
  * The timeout, in seconds, on the Claude Code hook entry the sandbox bootstrap
- * writes (`intuticSandboxBootstrap`); Claude Code runs a call whose hook times out.
+ * writes (`intuticSandboxBootstrap`). Before 2.1.295 Claude Code runs a call whose hook times out.
  */
-export const HOOK_TIMEOUT_SECONDS = 10
+export const OPEN_HOOK_TIMEOUT_SECONDS = 86_400
 
 /** How far below its harness's hook timeout a gate refuses: interpreter start-up, and the refusal written and read. */
 export const GATE_DEADLINE_MARGIN_MS = 1000

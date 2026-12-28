@@ -16,14 +16,14 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { createLogger } from '@intutic/logger'
-import { keepOriginal, noteWritten } from '../disconnect/originals.js'
+import { keepOriginal, noteWritten, writeGateFile } from '../disconnect/originals.js'
 import { newIso } from '@intutic/id'
 import { emitShellGate, SHELL_EXTRACT, emitShellFailClosed, shellQuote } from './gateBody.js'
 import { parse as parseToml } from 'smol-toml'
-import { anthropicBaseUrl, openaiBaseUrl, HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
+import { anthropicBaseUrl, openaiBaseUrl, OPEN_HOOK_TIMEOUT_SECONDS, SHELL_HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
 import { hookHostFallback } from '../lib/hookHost.js'
-import { cmdGate } from '../lib/gateBash.js'
+import { cmdGate, openHandsGate } from '../lib/gateBash.js'
 
 const log = createLogger('sync-openhands-hooks')
 
@@ -33,18 +33,19 @@ const log = createLogger('sync-openhands-hooks')
  * wrote a flat list of \`{type: 'PreToolUse', command, failClosed}\`, which the
  * SDK cannot load, and had extra top-level keys beside \`hooks\`, which it
  * drops with a warning; the marker that tells disconnect the file is ours is
- * now each hook's \`name\`. OpenHands runs a call whose hook times out, and
- * has no setting to refuse instead, so the gate refuses at its own deadline,
- * inside the \`timeout\` set here (default 60 s). OpenHands runs the command
- * through \`cmd\` on Windows and \`sh\` elsewhere.
+ * now each hook's \`name\`. OpenHands runs a call whose hook times out or
+ * fails, and has no setting to refuse instead, so the gate refuses at its own
+ * deadline, inside the \`timeout\` set here, and the command when the gate
+ * gives no answer. OpenHands runs the command through \`cmd\` on Windows and
+ * \`sh\` elsewhere.
  */
 export function openHandsHooksConfig(hookScriptPath: string): Record<string, unknown> {
-  const gate = (args = '') => (process.platform === 'win32' ? cmdGate(hookScriptPath, args) : `${shellQuote(hookScriptPath)}${args}`)
-  const hook = (command: string) => ({ type: 'command', name: 'Intutic governance hook', command, timeout: HOOK_TIMEOUT_SECONDS })
+  const stop = process.platform === 'win32' ? cmdGate(hookScriptPath, ' --event stop') : `${shellQuote(hookScriptPath)} --event stop`
+  const hook = (command: string, timeout: number) => ({ type: 'command', name: 'Intutic governance hook', command, timeout })
   return {
     hooks: {
-      PreToolUse: [{ matcher: '*', hooks: [hook(gate())] }],
-      Stop: [{ matcher: '*', hooks: [hook(gate(' --event stop'))] }],
+      PreToolUse: [{ matcher: '*', hooks: [hook(openHandsGate(hookScriptPath), OPEN_HOOK_TIMEOUT_SECONDS)] }],
+      Stop: [{ matcher: '*', hooks: [hook(stop, SHELL_HOOK_TIMEOUT_SECONDS)] }],
     },
   }
 }
@@ -151,7 +152,7 @@ log_event "tool_allowed" "\$TOOL_NAME" ""
 exit 0
 `
 
-  await writeFileAtomic(hookScriptPath, hookScript, { mode: 0o755 })
+  await writeGateFile(hookScriptPath, workspaceRoot, hookScript, 0o755)
 
   // ── .openhands/hooks.json ──────────────────────────────────────────
   const hooksJson = JSON.stringify(openHandsHooksConfig(hookScriptPath), null, 2) + '\n'

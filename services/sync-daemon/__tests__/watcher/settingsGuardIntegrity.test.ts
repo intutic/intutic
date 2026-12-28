@@ -108,6 +108,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
   await fs.rm(snapshotDir, { recursive: true, force: true })
   await fs.rm(path.join(root, '.intutic', 'events'), { recursive: true, force: true })
   await snapshot.writePolicySnapshot(policy(), snapshotDir)
@@ -213,10 +214,6 @@ describe('policy snapshot self-heal', () => {
 
 describe('VS Code settings that switch off the GitHub Copilot gate', () => {
   const workspaceSettings = () => path.join(root, '.vscode', 'settings.json')
-  const userSettings = () =>
-    process.platform === 'darwin'
-      ? path.join(home, 'Library', 'Application Support', 'Code', 'User', 'settings.json')
-      : path.join(home, '.config', 'Code', 'User', 'settings.json')
   const copilotGate = () => path.join(root, '.intutic', 'hooks', 'github-copilot-check.js')
 
   async function write(file: string, text: string): Promise<void> {
@@ -228,6 +225,7 @@ describe('VS Code settings that switch off the GitHub Copilot gate', () => {
     await fs.rm(path.join(root, '.vscode'), { recursive: true, force: true })
     await fs.rm(path.join(home, 'Library'), { recursive: true, force: true })
     await fs.rm(path.join(home, '.config'), { recursive: true, force: true })
+    await fs.rm(path.join(home, 'AppData'), { recursive: true, force: true })
     await write(copilotGate(), '// Intutic gate body\n')
   })
 
@@ -241,7 +239,13 @@ describe('VS Code settings that switch off the GitHub Copilot gate', () => {
     expect(events[0]).toMatchObject({ toolName: 'vscode_settings', harnessType: 'github-copilot', filePath: workspaceSettings() })
   })
 
-  it('sets back only the user-settings locations that drop the gate', async () => {
+  it.each([
+    ['macOS', ['Library', 'Application Support']],
+    ['Linux', ['.config']],
+    ['Windows', ['AppData', 'Roaming']],
+  ])('sets back only the locations that drop the gate in the user settings, %s', async (_system, dir) => {
+    vi.stubEnv('APPDATA', '')
+    const userSettings = () => path.join(home, ...dir, 'Code', 'User', 'settings.json')
     const text = JSON.stringify({ 'chat.hookFilesLocations': { '~/.copilot/hooks': false, '.claude/settings.json': false, 'tools/hooks': true } }, null, 2)
     await write(userSettings(), text)
     expect(await guard.guardSettingsFile(userSettings(), root, [], PROXY_URL)).toBe(true)

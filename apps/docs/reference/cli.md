@@ -137,13 +137,15 @@ intutic start [options]
 | `--port <port>` | Port the proxy listens on | The port of `INTUTIC_PROXY_URL`, else `4000` |
 | `--valkey-port <port>` | Local Valkey port to use or start | `6379` |
 | `--upstream-url <url>` | Upstream LLM provider base URL, passed to the proxy as `UPSTREAM_URL` | _(proxy default)_ |
-| `--no-gates` | Neither refresh the local gates nor watch `.intutic/sops` | Refresh and watch |
+| `--no-gates` | Leave the local gates alone: neither refresh them, nor watch `.intutic/sops`, nor put back what changes them | Refresh and watch |
 
 **What it does:**
 
 1. **Local gates.** On a machine with no login whose gates [`intutic gates install`](#intutic-gates-install) installed, refreshes them before the proxy starts (the gate scripts, the rules files from `.intutic/sops/` and the policy snapshot), and again whenever `.intutic/sops/` changes while the proxy runs. The refresh never writes routing. Each refresh also deletes the decide logs in `~/.intutic/logs/` (`decide-<date>.jsonl`, and the `decide-state-<date>.jsonl` files `--log-state` writes) more than 30 days old. With no gates installed, one line names the recorded harnesses that have none. `--no-gates` skips this step.
+
+   While it runs, `start` also **keeps those gates in force**. A gate decides a tool call before it runs, so it cannot follow what a program does once it has started. When anything other than Intutic changes or deletes a gate, an entry that registers one, the policy snapshot, or sets a [setting that turns hooks off](/reference/harness-security-matrix#kept-in-force), `start` puts it back within about a second and prints a line that names the file. Your own settings in the same file stay as they are. A file the agent can no longer read, as after half an edit, is put back too, and the unreadable text is kept beside it as `<file>.unreadable-<time>`. To change one of these files yourself, stop `start` first, or run it with `--no-gates`. A setting that already turned hooks off when `start` began is named, not changed.
 2. **Decide engine (background).** When the policy snapshot carries decide rules and an engine is configured (`intutic decide configure`, or `INTUTIC_DECIDE_MODEL`), it loads the engine's model and keeps it loaded for 8 hours (Ollama's `keep_alive`, with the `logprobs` adapter only), then runs the known-answer canary and stores the result in `~/.intutic/decide/canary.json`, where the gates read it. This runs beside the proxy's start-up: each result is printed, and none stops or delays the proxy.
-3. **Valkey (best-effort).** Checks for a Valkey or Redis on `127.0.0.1:<valkey-port>`. If none is listening, it tries, in order: starting an `intutic-valkey` Docker container (`valkey/valkey:8-alpine`), then `valkey-server` or `redis-server` from `PATH`. If none of these works, it warns and continues in standalone mode: routing, policies, DLP, and local spend caps all still work; bandit learning persists to `~/.intutic`, and the response cache lasts only as long as the process.
+3. **Valkey (best-effort).** Checks for a Valkey or Redis on `127.0.0.1:<valkey-port>`. If none is listening, it tries, in order: starting an `intutic-valkey` Docker container (`valkey/valkey:8-alpine`), which accepts connections from this machine only, then `valkey-server` or `redis-server` from `PATH`. If none of these works, it warns and continues in standalone mode: routing, policies, DLP, and local spend caps all still work; bandit learning persists to `~/.intutic`, and the response cache lasts only as long as the process.
 4. **Proxy binary.** Runs the version-matched binary in `~/.intutic/bin/` if it is there, otherwise `intutic-proxy` from `PATH`. If neither exists it prints `npm install -g @intutic/proxy` and exits with status `1`.
 5. **Proxy environment.** Starts the proxy with your environment plus:
    - `PORT` set to `--port`
@@ -184,6 +186,7 @@ intutic gates install [options]
 | `--route` | Also point each harness's LLM traffic at the local proxy (`http://127.0.0.1:4000`, or the port of `INTUTIC_PROXY_URL`). The proxy must then be running, for example as a service with [`intutic daemon install --proxy`](#intutic-daemon-install), or the harnesses cannot reach their model |
 | `--dry-run` | Print what would be written, and write nothing |
 | `--workspace <path>` | The workspace to write into. Default: the one `intutic init` recorded |
+| `--system` | Also install a second copy that only an administrator can change. See [below](#system-gates) |
 
 **What it writes**, for every recorded harness (one with `--harness`):
 
@@ -202,12 +205,17 @@ traffic goes through the proxy's TLS interception, which needs the Intutic CA (`
 created when the proxy first runs) trusted; `gates install` does not trust it for you.
 
 It prints each file written and the gate file of each harness, and ends with `Undo with intutic disconnect`.
-Re-run it after editing `.intutic/sops/`, or keep [`intutic start`](#intutic-start) running, which
-refreshes the gates when the SOPs change.
+Codex skips a hook until you trust it, so for Codex it also names [that step](/integrations/codex#trust-the-hook).
+Most gates run with the `node` on your `PATH`, those of OpenHands, Goose, Hermes and Gemini CLI with `python3`. An agent lets
+every call through when it cannot start its hook, so the command says so where there is no `node`; a gate without `python3`
+refuses every call.
+Re-run it after editing `.intutic/sops/`, or keep [`intutic start`](#intutic-start) or
+[`intutic gates watch`](#intutic-gates-watch) running, which refresh the gates when the SOPs change
+and put them back when anything else changes them.
 
 Refused, with exit status `1`, on a machine with a login (`intutic connect` installs and refreshes the
-gates there; run [`intutic disconnect`](#intutic-disconnect) first to switch to local gates), and
-before `intutic init`.
+gates there; run [`intutic disconnect`](#intutic-disconnect) first to switch to local gates),
+before `intutic init`, and, without `--system`, while an administrator's service keeps your gates.
 
 **Examples:**
 
@@ -220,11 +228,97 @@ intutic gates install --harness cursor --dry-run
 # Also route the harnesses through a proxy that runs as a service
 intutic daemon install --proxy
 intutic gates install --route
+
+# Gates the agent has no rights to change (on Windows without sudo)
+sudo intutic gates install --system
 ```
 
 When the SOPs carry `decide:` rules, it also prints how many were compiled and how many are stamped
 `enforce`, names any `decide:` line that does not read by file and line number, and warns when more
 than 4 rules name one tool.
+
+#### `--system` {#system-gates}
+
+The gates above are your files, and an agent runs with your rights. With `--system`, an administrator also gets a
+copy of the gates, the policy they decide by and the Node.js that runs them, in a folder you cannot change, and
+registers it in each agent's administrator settings, which the agent reads whatever your own settings say. No program
+of yours can change or remove any of it, one that was already running included, and neither `sudo` nor the agent's own
+sandbox is in the way.
+
+```bash
+sudo intutic gates install --system      # macOS and Linux, from the account your agents run as
+intutic gates install --system           # Windows, which asks for an administrator itself
+```
+
+| Agent | Administrator settings |
+|---|---|
+| Claude Code | `managed-settings.d/50-intutic.json` in `/Library/Application Support/ClaudeCode`, `/etc/claude-code` or `C:\Program Files\ClaudeCode` |
+| Codex | `/etc/codex/requirements.toml`, or `C:\ProgramData\OpenAI\Codex\requirements.toml` |
+| Gemini CLI | `settings.json` in `/Library/Application Support/GeminiCli`, `/etc/gemini-cli` or `C:\Program Files\Intutic\gemini-cli`. On Windows also the machine-wide variable `GEMINI_CLI_SYSTEM_SETTINGS_PATH`, which names that file |
+| Cursor, Windsurf, OpenCode, GitHub Copilot | Each one's own machine-wide folder, and for Windsurf also that of Devin Desktop, its newer name. The command prints the files |
+| Every other harness | None that Intutic knows of. The service below keeps their gates |
+
+It also installs a service that an administrator owns. It puts your own gates back when something changes them, as
+[`intutic gates watch`](#intutic-gates-watch) does, and none of your programs can stop it. It works with your rights,
+not an administrator's. On Linux it needs systemd; without it, the command prints what your init system has to run.
+
+- **The policy is the one there was when you ran it.** Run it again after a change to `.intutic/sops/` or to the
+  harnesses. Until then the service undoes such a change to the gates, and `intutic gates install` without `--system`
+  and `intutic connect` refuse to run.
+- **It counts for everybody who uses the machine.** The rules and the event log are those of your workspace. The
+  service keeps the gates of your account only.
+- **Both gates decide each call,** so a refusal can appear twice in the events.
+- **Settings that are there already and are not Intutic's stay as they are.** The command prints what to add to them.
+  Where your organisation manages Claude Code itself, it says so: Claude Code then does not read this file.
+- **Gemini CLI lets your settings switch off a hook by its name,** an administrator's too. The service puts that back.
+- **It does not hold against an administrator.** An agent that may use `sudo` without a password, or that is in
+  Linux's `docker` group, is one. Nor does it cover another copy of an agent, or one started in a way that leaves out
+  its administrator settings. Run an agent you do not trust in the [sandbox](/guide/sandboxed-execution).
+- **A gate runs with your rights while it decides a call.** If another program ends the gate, the call is refused.
+  Some agents have a setting for that; in the others the command that starts the gate refuses, which holds less: see
+  [Hook timeouts](/reference/harness-security-matrix#hook-timeouts). A program of yours that could get around it has
+  your rights too, and needs no agent to do what the call asks. The sandbox does not depend on any of this.
+- With a Node.js that only your account has on its `PATH`, as with nvm, `sudo` does not find `intutic`: use
+  `sudo env "PATH=$PATH" intutic gates install --system`.
+
+[`intutic gates uninstall --system`](#intutic-gates-uninstall) removes it.
+
+---
+
+## `intutic gates uninstall`
+
+Remove the gates [`intutic gates install --system`](#system-gates) put on this machine, and their service.
+
+```bash
+sudo intutic gates uninstall --system    # Windows: without sudo
+```
+
+| Option | Description |
+|--------|-------------|
+| `--system` | The administrator's copy. Required: there is no other to remove here |
+
+Your own gates stay; [`intutic disconnect`](#intutic-disconnect) removes those, and refuses until this has run. A
+settings file that was changed after Intutic wrote it is left, and named. So is the service's log, in
+`/Library/Logs/Intutic` on macOS and `/var/log/intutic` on Linux.
+
+---
+
+## `intutic gates watch`
+
+Keep the gates [`intutic gates install`](#intutic-gates-install) installed in force until you stop it, without
+the proxy.
+
+```bash
+intutic gates watch
+```
+
+It does what [`intutic start`](#intutic-start) does for the gates: refreshes them, again whenever
+`.intutic/sops/` changes, and puts them back within about a second when anything other than Intutic
+changes them, naming the file. `Ctrl+C` stops it. To have it run from login on, install it as a service with
+[`intutic daemon install --gates`](#intutic-daemon-install). To change one of these files yourself, stop it first.
+
+Where no local gates are installed it waits for them, and on a machine with a login it leaves them to
+`intutic connect`. It notices either change within 30 seconds.
 
 ---
 
@@ -714,8 +808,8 @@ that login.
    config and writes each detected harness's config file from the workspace SOPs plus the local
    SOPs under `.intutic/sops/`, then refreshes the policy snapshot. Every configured
    harness that has a tool-call hook gets its gate. Where the harness has a key for it, the hook
-   entry carries a 10-second timeout, and each gate refuses with `GATE_DEADLINE` one second
-   before its harness's timeout, at most 9 seconds (see
+   entry carries a timeout of 10 seconds (20 for Goose and Hermes, 60 for Gemini CLI, Antigravity,
+   GitHub Copilot and OpenHands), and each gate refuses with `GATE_DEADLINE` before that, after at most 9 seconds (see
    [Hook timeouts](/reference/harness-security-matrix#hook-timeouts)).
 4. Watches the governed harness files and restores the approved version when one is edited
    locally, keeping the edited copy as `<file>.drift-backup`.
@@ -723,7 +817,7 @@ that login.
    history: metadata only, unless the workspace turned on content upload (see
    [Config content upload](#config-content-upload)).
 
-**Credentials:** `--workspace-id` and `--api-key` together replace the stored login for this run; either one alone is ignored. With the pair, `intutic login` is not needed, and if `intutic init` has not run, the current directory is used as the workspace with no harnesses. This is how the service installed by [`intutic daemon install`](#intutic-daemon-install) runs. Without the pair and without a login, the command exits with status `1` and points to `intutic start`.
+**Credentials:** `--workspace-id` and `--api-key` together replace the stored login for this run; either one alone is ignored. With the pair, `intutic login` is not needed, and if `intutic init` has not run, the current directory is used as the workspace with no harnesses. This is how the service installed by [`intutic daemon install`](#intutic-daemon-install) runs. Without the pair and without a login, the command exits with status `1` and points to `intutic start`. It also exits with status `1` while the service of [`gates install --system`](#system-gates) keeps your gates.
 
 **Examples:**
 
@@ -847,7 +941,7 @@ intutic disconnect [options]
 - **What connect replaced or removed** comes back: the Claude Code `permissions.deny` rules connect replaced, and Aider's `test-cmd`, `lint-cmd`, `auto-test` and `auto-lint`.
 - **Agent skills** (without `--harness`): the [Kitkat](/integrations/kitkat) and [Rule Author](/integrations/rule-author) skills connect wrote into `.agents/skills/`, unless you have edited them. A copy that was there before connect, or that an earlier version of connect wrote, stays.
 
-Without `--harness` it also removes the services [`intutic daemon install`](#intutic-daemon-install) set up for your user (a system-wide one is listed with the command that removes it), the Intutic CA certificate connect trusted (in the macOS login keychain, or connect's `intutic-connect-ca.crt` in the Linux system trust store, which needs root: run as a user, disconnect prints the `sudo rm` and bundle-rebuild commands instead), the `intutic-valkey` Docker container connect started, the gate caches in `~/.intutic/hooks/` (the policy snapshot with its verified copy, the approved bypasses and the egress policy), `~/.intutic/env/runtime.env` (the copy of the API key the gates read) and, unless `--keep-login`, the stored credentials. It resets the synced config version, so a later `intutic connect` writes everything again.
+Without `--harness` it also removes the services [`intutic daemon install`](#intutic-daemon-install) set up for your user (a system-wide one is listed with the command that removes it; while the one of [`gates install --system`](#system-gates) keeps your gates, disconnect refuses to run and names that command), the Intutic CA certificate connect trusted (in the macOS login keychain, or connect's `intutic-connect-ca.crt` in the Linux system trust store, which needs root: run as a user, disconnect prints the `sudo rm` and bundle-rebuild commands instead), the `intutic-valkey` Docker container connect started, the gate caches in `~/.intutic/hooks/` (the policy snapshot with its verified copy, the approved bypasses and the egress policy), `~/.intutic/env/runtime.env` (the copy of the API key the gates read) and, unless `--keep-login`, the stored credentials. It resets the synced config version, so a later `intutic connect` writes everything again.
 
 **How it knows what you had:** before connect first writes a file, it keeps a copy of it, in `.intutic/originals/` for files in the workspace and `~/.intutic/originals/` for the rest (owner-only, and ignored by git). A file you have not changed since is restored byte for byte. In one you have changed, only Intutic's entries are taken out and your edits stay. A file connect writes whole that you edited is left as it is, and listed.
 
@@ -857,7 +951,7 @@ Without `--harness` it also removes the services [`intutic daemon install`](#int
 
 **The control plane is told** (with a login; with none there is no control plane, and nothing is sent): before it removes the credentials, a real run reports the disconnect (`POST /api/v1/devices/disconnect`, with the machine's fingerprint and the harnesses), so the control plane stops expecting the machine's gates instead of alerting that they went [silent](/guide/settings), the devices list and the [AI inventory](/guide/ai-inventory) show the machine or harness as disconnected rather than stale or newly ungoverned, and the disconnect is recorded for [SIEM export](/guide/siem-export) (`device_disconnects`). If the control plane cannot be reached within five seconds, the disconnect goes ahead and says so. Running `intutic connect` again reconnects.
 
-**While connect runs:** a running `intutic connect` would write everything straight back. A real run stops the services first, then exits with status `1` before changing any file if an `intutic connect` you started yourself is still running. `--dry-run` only warns.
+**While connect runs:** a running `intutic connect` would write everything straight back. A real run stops the services first, then exits with status `1` before changing any file if an `intutic connect` you started yourself is still running, or, with no login, an `intutic start` (without `--no-gates`), `intutic exec` or `intutic gates watch`. `--dry-run` only warns. When it cannot list the running programs, it says so and goes on.
 
 **One harness:** `--harness` leaves a file another connected harness also writes (`AGENTS.md` is shared by Codex, Muse Code, Grok Build, OpenCode, Pi, Hermes, Roo Code and dsh; `.env.intutic` by Codex and the SDK frameworks). It removes the harness from `~/.intutic/config.json`, so connect stops writing its config and stops wrapping its MCP servers; run `intutic init` to manage it again.
 
@@ -4688,6 +4782,7 @@ intutic exec --sandbox -- <command> [args...]
 | `--sandbox-cpus <n>` | Sandbox CPU cap. Default: `2`. |
 | `--sandbox-pids <n>` | Sandbox max process count. Default: `512`. |
 | `--sandbox-allow <cidrs>` | Comma-separated extra destination CIDRs the sandbox may reach beyond the proxy and DNS. |
+| `--lock-gates` | Have the operating system refuse the agent, and every program it starts, any change to the gates and the settings that load them. See [below](#lock-gates). Not together with `--sandbox`, which does this for the project itself. For a lock that lasts, see [`intutic gates install --system`](#system-gates). |
 
 If the workspace's sandbox requirement is set to **Require** (Settings →
 Security → Sandboxed Execution) and `--sandbox` is omitted, the command
@@ -4720,13 +4815,64 @@ are handed into the container for the same reason.
 **Logged in**, the key variables are set to the workspace key, the workspace's sandbox requirement
 applies, and a sandboxed run is recorded as a session.
 
+**It keeps the gates in force.** On a machine with no login whose gates [`intutic gates install`](#intutic-gates-install)
+installed, `exec` puts back within about a second what the agent, or a program it started, changes in
+[the files the gates depend on](/reference/harness-security-matrix#kept-in-force), with or without `--sandbox`. It
+names those files once the agent has ended. `Ctrl+C` goes to the agent alone, and `exec` ends after it.
+
+#### `--lock-gates` {#lock-gates}
+
+With the lock the change does not happen at all: the program that tries it gets an error (`Operation not permitted`
+on macOS, `Read-only file system` on Linux, `Access is denied` or `being used by another process` on Windows). It covers the gates, their settings (also those that do not exist yet),
+the policy snapshot, Intutic's own configuration and the copies it restores from. The rest of your files and the
+network stay as they are for the agent. When the lock cannot be set, `exec` says why, with exit status `1`, and
+does not start the agent.
+
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| Uses | `sandbox-exec`, part of macOS | [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`), and a kernel that lets users create namespaces | A small program that holds the files, built on the spot by the C# compiler in Windows |
+| Does not work for the agent | `sudo`, `open`, `launchctl`, AppleScript, its own sandbox | `sudo`, its own sandbox | – |
+| While it runs | No sign of it in the project | Settings files that did not exist are there, empty, and `git status` can show them. They are removed afterwards | The same. The files are locked for you and your other programs too |
+| It ends | With the agent | With the agent | When the agent and all it started have ended. `exec` names what is still running |
+| Not locked | | With a kernel before 5.2, without Perl, or [on Ubuntu](#lock-gates-ubuntu): a protected file or folder that is a link, which can then be pointed somewhere else. `exec` names each one | |
+
+- **Turn the agent's own sandbox off** on macOS and Linux, such as Codex's or Claude Code's sandboxed Bash: under the
+  lock it cannot start. Where you need it, or `sudo`, use [`intutic gates install --system`](#system-gates) instead.
+- **The harness cannot save its own settings either,** where they are in a file that turns gates off, such as an
+  answer to "always allow". Set them outside the lock, or use `gates install --system`, which leaves those files alone.
+- **On macOS and Linux it covers what this command starts,** not a program that was already running, such as Docker or
+  tmux. `gates install --system` covers those too.
+- **On Linux, a locked file that something outside the lock replaces,** such as your editor or `intutic gates install`,
+  is no longer locked for an agent that is already running. `exec` still puts back what the agent changes in it. Start
+  the agent again to lock the new file.
+- **On Windows, if an administrator ends the program that holds the files,** they stay locked until you sign in again.
+- What it does not reach is under [What keeps a gate in force](/reference/harness-security-matrix#kept-in-force).
+
 **Examples:**
 
 ```bash
 intutic exec -- claude
+intutic exec --lock-gates -- claude
 intutic exec -- aider --model openai/gpt-4o
 intutic exec -- python my_agent.py
 ```
+
+##### On Ubuntu {#lock-gates-ubuntu}
+
+Ubuntu 24.04 lets a program create namespaces only when an AppArmor profile allows it, and has none for bubblewrap
+switched on. `exec` then stops with `setting up uid map: Permission denied`. Ubuntu supplies the profile in a package;
+this switches it on:
+
+```bash
+sudo apt install bubblewrap apparmor-profiles
+sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+```
+
+With this profile the files themselves are locked, but a link cannot be: if, for example, `~/.claude` is a link into a
+dotfiles folder, it can be pointed somewhere else. `exec` names such a link when it starts, and puts the gate's
+registration back in the new place within about a second. Use a real folder there to have it locked, or
+[`intutic gates install --system`](#system-gates).
 
 ---
 
@@ -5080,6 +5226,8 @@ intutic enterprise install [options]
    - `antigravity-hooks-jamf.json` / `antigravity-hooks-intune.json` — the Google Antigravity gate for each user's `~/.gemini/config/hooks.json` (Antigravity has no machine-wide hooks file)
    - `jamf-firewall-manifest.json` / `intune-firewall-manifest.json` — a recurring managed script that runs `<cli-binary-path> enforce apply` with root/administrator privilege, so the egress firewall is re-applied on every check-in. On macOS and Linux it passes `--uid` for the user signed in at the console (the owner of `/dev/console`, or the active `seat0` session's user), whose proxy is then exempt from the deny
 
+   After an update of Intutic, write the hook manifests again and deploy them: a deployed one keeps the hook command of the version that wrote it.
+
    With `--generate-mdm-only` the command stops here.
 3. Checks for admin/root privilege. If the shell is not elevated it prints a warning and still attempts the remaining steps.
 4. Unless `--skip-hooks`: writes the Cursor hook script to `<workspace>/.intutic/hooks/cursor-check.js` and a `hooks.json` pointing at it in `<workspace>/.cursor/`, `~/.cursor/`, and the system location (`/Library/Application Support/Cursor/` on macOS, `/etc/cursor/` on Linux, `%ProgramData%\Cursor\` on Windows). The workspace is the one recorded by `intutic init`, or the current directory. If you are logged in, your workspace ID is embedded in the hook's event payloads; without a login it is left empty.
@@ -5113,6 +5261,7 @@ Install sync-daemon as a system service (auto-starts on login, restarts on any e
 ```bash
 intutic daemon install --workspace-id <id> --api-key <key> [options]
 intutic daemon install --proxy [--port <port>] [--valkey-url <url>] [--upstream-url <url>] [--egress-mode <mode>] [--egress-allow <list>]
+intutic daemon install --gates
 ```
 
 Also available as the top-level shortcut `intutic install-daemon`, with the same options and defaults.
@@ -5121,14 +5270,15 @@ Also available as the top-level shortcut `intutic install-daemon`, with the same
 
 | Option | Description | Default |
 |--------|-------------|---------|
-| `--workspace-id <id>` | Workspace ID, e.g. `wk_xxxx` (required unless `--proxy`) | — |
-| `--api-key <key>` | Workspace API key, e.g. `vk_xxxx` (required unless `--proxy`) | — |
+| `--workspace-id <id>` | Workspace ID, e.g. `wk_xxxx` (required unless `--proxy` or `--gates`) | — |
+| `--api-key <key>` | Workspace API key, e.g. `vk_xxxx` (required unless `--proxy` or `--gates`) | — |
 | `--control-plane-url <url>` <Badge type="tip" text="Cloud" /> | Control plane the sync-daemon or MCP daemon connects to, written into the service | Resolved as in [Choosing a control plane](#control-plane-url): `INTUTIC_CONTROL_PLANE_URL` (or `INTUTIC_DEV=1`), then a workspace initialized with `intutic init --dev`, then the URL saved by `intutic login`; this release has no default |
 | `--binary-path <path>` | Path to the `intutic` CLI binary; with `--proxy`, an absolute path to `intutic-proxy` | _(current process; with `--proxy`, the launcher's pinned binary, then `intutic-proxy` on PATH)_ |
 | `--dry-run` | Print what would be done without writing files | — |
 | `--system` | Install as a system-level service (LaunchDaemon on macOS, systemd system unit on Linux) | — |
 | `--mcp` | Install the MCP proxy daemon instead of the sync-daemon | — |
 | `--proxy` | Install the standalone `intutic-proxy` binary as a service — no workspace or key needed | — |
+| `--gates` | Install [`intutic gates watch`](#intutic-gates-watch) as a service of your user, so the local gates are kept in force from login on — no workspace or key needed. Works on Windows too. Not with `--system`: a service none of your programs can stop comes with [`intutic gates install --system`](#system-gates) | — |
 | `--port <port>` | With `--proxy`: proxy listen port (`PORT`) | The port of `INTUTIC_PROXY_URL`, else `4000` |
 | `--valkey-url <url>` | With `--proxy`: Valkey to attach to (`VALKEY_URL`); omitted, the unit sets `INTUTIC_STANDALONE=1` | — |
 | `--upstream-url <url>` | With `--proxy`: upstream LLM provider base URL (`UPSTREAM_URL`) | — |
@@ -5139,6 +5289,7 @@ Also available as the top-level shortcut `intutic install-daemon`, with the same
 - macOS: `~/Library/LaunchAgents/ai.intutic.sync-daemon.plist` (`KeepAlive: true`)
 - Linux: `~/.config/systemd/user/intutic-sync-daemon.service` (`Restart=always`)
 - With `--proxy`: `~/Library/LaunchAgents/ai.intutic.proxy.plist` / `~/.config/systemd/user/intutic-proxy.service`, running the binary with the same environment [`intutic start`](/integrations/standalone#option-c-native-npm-binary-runner-npx-intutic-proxy) sets. The binary path must be absolute — neither launchd nor systemd searches `PATH`. The service's port for sandboxes ([`INTUTIC_SANDBOX_LISTEN`](/reference/configuration#core)) is any free port on `127.0.0.1`, chosen each time the service starts, so a sandbox still running when the service restarts has to be started again. A service file written by an earlier release has no such port: install the service again, with the options you installed it with. The command writes the service file from that run's options alone, so a bare `intutic daemon install --proxy` drops an `--upstream-url`, `--valkey-url` or `--port` given before. `--egress-mode <mode>` (off, monitor or enforce) and `--egress-allow <list>` put the proxy's [egress settings](/reference/configuration#egress-control) into the service file, which is the service's only environment; they are dropped by a later install that does not give them, like the options above. Installing again restarts the service.
+- With `--gates`: `~/Library/LaunchAgents/ai.intutic.gates.plist` / `~/.config/systemd/user/intutic-gates.service`. On Windows it is the scheduled task `ai.intutic.gates`, which runs while you are signed in. It logs to `~/.intutic/logs/gates.log` and `gates.err`. It carries the variables that say where a harness keeps its files (such as `CODEX_HOME`) as they were set when you installed it; install it again after changing one.
 
 Because the service restarts on any exit, stopping it requires `intutic daemon stop`, `intutic daemon uninstall`, or `launchctl unload`.
 
@@ -5164,17 +5315,19 @@ Also available as the top-level shortcut `intutic uninstall-daemon`, with the sa
 | `--system` | Uninstall the system-level service |
 | `--mcp` | Uninstall the MCP proxy daemon instead of the sync-daemon |
 | `--proxy` | Uninstall the standalone `intutic-proxy` service instead of the sync-daemon |
+| `--gates` | Uninstall the gates service instead of the sync-daemon |
 
 ---
 
 ## `intutic daemon status`
 
-Show sync-daemon system service status. With `--proxy` or `--mcp`, the same for the standalone proxy service or the MCP proxy daemon.
+Show sync-daemon system service status. With `--proxy`, `--gates` or `--mcp`, the same for the standalone proxy service, the gates service or the MCP proxy daemon.
 
 ```bash
 intutic daemon status
 intutic daemon status --proxy
 intutic daemon status --mcp
+intutic daemon status --gates
 ```
 
 **Options:**
@@ -5182,18 +5335,20 @@ intutic daemon status --mcp
 | Option | Description |
 |--------|-------------|
 | `--proxy` | Show the standalone `intutic-proxy` service installed by `daemon install --proxy` instead of the sync-daemon. |
+| `--gates` | Show the gates service installed by `daemon install --gates` instead of the sync-daemon. |
 | `--mcp` | Show the MCP proxy daemon instead of the sync-daemon. |
 
 ---
 
 ## `intutic daemon start`
 
-Start and load the sync-daemon system service. With `--proxy` or `--mcp`, the same for the standalone proxy service or the MCP proxy daemon.
+Start and load the sync-daemon system service. With `--proxy`, `--gates` or `--mcp`, the same for the standalone proxy service, the gates service or the MCP proxy daemon.
 
 ```bash
 intutic daemon start
 intutic daemon start --proxy
 intutic daemon start --mcp
+intutic daemon start --gates
 ```
 
 **Options:**
@@ -5201,13 +5356,14 @@ intutic daemon start --mcp
 | Option | Description |
 |--------|-------------|
 | `--proxy` | Start the standalone `intutic-proxy` service installed by `daemon install --proxy` instead of the sync-daemon. |
+| `--gates` | Start the gates service installed by `daemon install --gates` instead of the sync-daemon. |
 | `--mcp` | Start the MCP proxy daemon instead of the sync-daemon. |
 
 ---
 
 ## `intutic daemon stop`
 
-Stop and unload the sync-daemon system service. With `--proxy` or `--mcp`, the same for the standalone proxy service or the MCP proxy daemon.
+Stop and unload the sync-daemon system service. With `--proxy`, `--gates` or `--mcp`, the same for the standalone proxy service, the gates service or the MCP proxy daemon.
 
 The hook gates refuse this command when an agent runs it: run it yourself.
 
@@ -5215,6 +5371,7 @@ The hook gates refuse this command when an agent runs it: run it yourself.
 intutic daemon stop
 intutic daemon stop --proxy
 intutic daemon stop --mcp
+intutic daemon stop --gates
 ```
 
 **Options:**
@@ -5222,6 +5379,7 @@ intutic daemon stop --mcp
 | Option | Description |
 |--------|-------------|
 | `--proxy` | Stop the standalone `intutic-proxy` service installed by `daemon install --proxy` instead of the sync-daemon. |
+| `--gates` | Stop the gates service installed by `daemon install --gates` instead of the sync-daemon. |
 | `--mcp` | Stop the MCP proxy daemon instead of the sync-daemon. |
 
 ---

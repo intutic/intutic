@@ -16,12 +16,12 @@
  * the names the release job uploads.
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { arch, platform } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
+import { bundle } from './bundle.mjs'
 
 const cliDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const cliEntry = join(cliDir, 'dist/cli.js')
@@ -45,44 +45,15 @@ if (!existsSync(cliEntry)) {
 rmSync(stage, { recursive: true, force: true })
 mkdirSync(stage, { recursive: true })
 
-/**
- * `createRequire(import.meta.url)('../package.json')` reads a file next to the source; bundled, the
- * file is not there, so it becomes a bundled require.
- */
-const inlineJsonReads = {
-  name: 'inline-json-reads',
-  setup(b) {
-    b.onLoad({ filter: /[\\/]dist[\\/].*\.js$/ }, (args) => {
-      const source = readFileSync(args.path, 'utf8').replace(
-        /createRequire\(import\.meta\.url\)\((['"][^'"]+\.json['"])\)/g,
-        'require($1)',
-      )
-      return { contents: source, loader: 'js', resolveDir: dirname(args.path) }
-    })
-  },
-}
-
-const bundle = join(stage, 'intutic.mjs')
-await build({
-  entryPoints: [cliEntry],
-  outfile: bundle,
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  target: 'node22',
-  // CommonJS dependencies (commander, ioredis, ws, ...) call require() for Node's built-ins.
-  banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
-  // Optional native accelerators of `ws`; it falls back to JavaScript without them.
-  external: ['bufferutil', 'utf-8-validate'],
-  plugins: [inlineJsonReads],
-  logLevel: 'warning',
-})
+await bundle(cliEntry, join(stage, 'intutic.mjs'))
+// Read at run time by `intutic gates install --system` (src/lib/systemGates.ts).
+copyFileSync(join(cliDir, 'dist/system-watch.mjs'), join(stage, 'system-watch.mjs'))
 
 const cliPackage = JSON.parse(readFileSync(join(cliDir, 'package.json'), 'utf8'))
 // The name sets the output file name: pkg writes <name>-<platform>-<arch>.
 writeFileSync(
   join(stage, 'package.json'),
-  JSON.stringify({ name: 'cli', version: cliPackage.version, type: 'module', bin: { intutic: 'intutic.mjs' } }, null, 2),
+  JSON.stringify({ name: 'cli', version: cliPackage.version, type: 'module', bin: { intutic: 'intutic.mjs' }, pkg: { assets: ['system-watch.mjs'] } }, null, 2),
 )
 
 mkdirSync(outDir, { recursive: true })

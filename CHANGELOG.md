@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.5] - 2026-12-27
+
+### Added
+
+- **`intutic start` and `intutic exec` keep the hook gates in force while they run.** When anything other than Intutic changes or deletes a gate, its registration in a harness's settings or the policy snapshot, or turns a harness's hooks off, they put it back within about a second and say which file it was. Your other settings in the same file stay as they are. To change one of these files yourself, stop the command first, or run `start` with `--no-gates`. `intutic connect` does the same for more cases than before.
+- **`intutic gates watch` does the same without the proxy, and `intutic daemon install --gates` runs it as a service,** so the gates are kept in force from login on. On Windows the service is a scheduled task.
+- **`intutic gates install --system` installs a second copy of the gates that only an administrator can change,** registered in the administrator settings of Claude Code, Codex, Gemini CLI, Cursor, Windsurf, OpenCode and GitHub Copilot, and a service that keeps your own gates in place and that none of your programs can stop. `sudo` and the agent's own sandbox go on working. Run it with `sudo`; on Windows it asks for an administrator. `intutic gates uninstall --system` removes it.
+- **`intutic exec --lock-gates -- <agent>` has the operating system refuse the agent any change to the gates and the settings that load them,** to it and to every program it starts. It works on macOS, on Linux with bubblewrap (on Ubuntu 24.04 [switch its profile on](https://docs.intutic.ai/reference/cli#lock-gates-ubuntu) first), and on Windows. On macOS and Linux an agent that brings a sandbox of its own, such as Codex, has to run with it off.
+- **`intutic doctor`, `intutic start` and `intutic gates install` say when an installed gate does not decide its tool calls,** because it was changed, no settings file registers it, a setting turns the harness's hooks off, there is no Node.js to run it, or Codex does not trust it yet. For Codex, type `/hooks` in it once and trust the Intutic hook.
+
+### Changed
+
+- **In `intutic exec --sandbox` and `intutic chaos run`, the project's gates and the settings that load them are read-only,** those that do not exist yet included: they are there as empty files while the sandbox runs, so `git status` can show them. The rest of the project stays writable. An agent that has to change, for example, `.claude/settings.json` in the sandbox now gets an error.
+- **The gates also refuse an agent's change to the agents' administrator settings,** such as `/etc/claude-code`, to `~/.codex/.env` and to `/etc/zshenv`. Run `intutic gates install` again to get this.
+- **An agent that would run a call when the wait for its gate ends now waits up to a day.** A gate still answers within 9 seconds.
+- **`intutic disconnect` refuses while another command keeps the gates,** as it does for `intutic connect`: the running command would write them back. When it cannot list the running programs, as on a very busy Windows machine, it says so instead of going on silently.
+
+### Fixed
+
+- **The gates work in a project whose `package.json` has `"type": "module"`.** There the gates written in JavaScript refused every call, for example in Claude Code and Codex. Run `intutic gates install` again to get this.
+- **A governed file is still watched after its folder was deleted and made again.** The watcher used to lose it from then on.
+- **On Windows, a review rule on an action, such as `action:deploy`, also holds a command GitHub Copilot runs in PowerShell.** Run `intutic gates install` again to get this.
+- **The OpenCode gate also loads in OpenCode 2.** Run `intutic gates install` again to get it.
+- **The Windsurf gate works with Devin Desktop, Windsurf's newer name, in Devin's own hook format,** registered in `.devin/hooks.v1.json`. It also reads the arguments of MCP tool calls. Run `intutic gates install` again to get it.
+- **On Windows, the shell gates (OpenHands, Goose, Hermes and Gemini CLI) no longer refuse a write to a skill folder for lack of time,** and they work when the agent is started in the root of a drive, such as `C:\`, where they refused every call. These agents now wait longer for the gate than 10 seconds, so that its answer, after at most 9, reaches them on a slow computer too. A write of 1 MB takes half as long to decide, a Python in a folder with letters outside English is found, and Gemini CLI refuses the call when the gate itself stops with an error. Run `intutic gates install` again to get this.
+- **`intutic disconnect` also removes a hook file that an earlier install had left.** It used to put it back as if it were yours, so its gate stayed until you ran the command again.
+
+### Security
+
+- **The gates that the downloaded single-file programs install now run.** With `cli-macos-arm64`, `cli-macos-x64`, `cli-linux-x64` and `cli-win-x64.exe` of earlier releases, the gates written in JavaScript stopped with an error when they started, so they decided nothing. The npm package is not affected. If you use one of these programs, download this version and run `intutic gates install` again. The gates need Node.js on your `PATH`, which these programs themselves do not; without it, `intutic gates install` now says so.
+- **On Windows, the Windsurf gate refuses calls reliably in the Windsurf versions before Devin Desktop, the GitHub Copilot gate in VS Code, and the Codex gate in Codex 0.173.0 and earlier.** Run `intutic gates install` again in each project to get it; for Codex, updating it to 0.174.0 or later is enough.
+- **The Claude Code gate also decides the calls of Claude Code's `NotebookEdit` tool, of its `PowerShell` tool on Windows and, before Claude Code 2.1.314, of its `Monitor` tool.** Run `intutic gates install` again in each project to get it. A rule that names `Bash` applies to `PowerShell` and `Monitor` too.
+- **The gate that `intuticSandboxBootstrap()` puts into an AI SDK sandbox refuses calls reliably in every project,** and also when it gives no answer. Update `@intutic/gate` to get this.
+- **A call is refused when its gate gives no answer,** because it was ended, paused, stopped with an error or could not start. Run `intutic gates install` again in each project to get this, and update Claude Code to 2.1.295, Codex to 0.173.0 and the Devin CLI to 3000.11.205 or later. If you use Codex, see "Trusted before 3.3.5" in its guide. The [timeouts table](https://docs.intutic.ai/reference/harness-security-matrix#hook-timeouts) says what each agent does.
+- **The `intutic-valkey` container accepts connections from this machine only.** The next `intutic start` or `intutic connect` replaces an existing one, with its data. If you use it from another machine, run your own Valkey and set `VALKEY_URL`.
+
 ## [3.3.4] - 2026-12-25
 
 ### Changed

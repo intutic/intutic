@@ -1,13 +1,14 @@
 /**
- * install-daemon.ts — System-level sync-daemon, mcp-daemon & proxy persistence installer.
+ * install-daemon.ts — System-level sync-daemon, mcp-daemon, proxy & gates persistence installer.
  *
- * Registers the Intutic sync-daemon, mcp-daemon, or the standalone `intutic-proxy`
- * binary as system-level services so they auto-start on login/boot and restart
+ * Registers the Intutic sync-daemon, mcp-daemon, the standalone `intutic-proxy`
+ * binary, or `intutic gates watch` as services so they auto-start on login/boot and restart
  * automatically on any exit.
  *
  * Platform support:
  *   - macOS : LaunchAgent/LaunchDaemon (LaunchDaemon requires root/system flag)
  *   - Linux : systemd user/system service (system service requires root/system flag)
+ *   - Windows: `intutic gates watch` only, as a scheduled task
  *
  * WS-5 — Q3 Layer 4 (LaunchAgent / systemd persistence) & WS-5MCP
  *
@@ -17,11 +18,17 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as os from 'node:os'
+import { existsSync, realpathSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { gitBash } from '@intutic/sync-daemon'
 import { loadConfig } from '../config/store.js'
 import { resolveControlPlaneUrl } from '../config/paths.js'
 import { localProxyBinary } from '../lib/proxyBinary.js'
 import { localProxyPort } from '../lib/localProxy.js'
+import { compile } from '../lib/lockWindows.js'
+import { systemGates, type GatedUser } from '../lib/systemGates.js'
+import { KEEPER } from '../lib/watchWindows.js'
+import { addTask, endTask, hasTask, ownSid, removeTask, startTask, stopTask, system32, SYSTEM_SID } from '../lib/windowsTask.js'
 
 // ── Error definitions ──────────────────────────────────────────────────
 
@@ -114,13 +121,17 @@ export interface ResolvedPaths {
   errPath: string
 }
 
-/** The three processes this file can supervise. */
-export type ServiceTarget = 'sync' | 'mcp' | 'proxy'
+/** The processes this file can supervise. */
+export type ServiceTarget = 'sync' | 'mcp' | 'proxy' | 'gates'
+
+/** The two that need no control plane. */
+export type StandaloneTarget = 'proxy' | 'gates'
 
 const SERVICE_NAMES: Record<ServiceTarget, { label: string; unitName: string; logStem: string }> = {
   sync:  { label: 'ai.intutic.sync-daemon', unitName: 'intutic-sync-daemon.service', logStem: 'sync-daemon' },
   mcp:   { label: 'ai.intutic.mcp-daemon',  unitName: 'intutic-mcp-daemon.service',  logStem: 'mcp-daemon' },
   proxy: { label: 'ai.intutic.proxy',       unitName: 'intutic-proxy.service',       logStem: 'proxy' },
+  gates: { label: 'ai.intutic.gates',       unitName: 'intutic-gates.service',       logStem: 'gates' },
 }
 
 export function getServicePaths(system: boolean, target: ServiceTarget, platform: string = process.platform): ResolvedPaths {
@@ -137,6 +148,19 @@ export function getServicePaths(system: boolean, target: ServiceTarget, platform
       logsDir,
       logPath: path.join(logsDir, `${logStem}.log`),
       errPath: path.join(logsDir, `${logStem}.err`),
+    }
+  } else if (platform === 'win32') {
+    // The system's has no script: the task starts its program (lib/watchWindows.ts).
+    const dir = system ? path.join(process.env.ProgramData || 'C:\\ProgramData', 'Intutic', 'system-gates') : path.join(os.homedir(), '.intutic', 'services')
+    const logsDir = system ? dir : path.join(os.homedir(), '.intutic', 'logs')
+    return {
+      // Every user's tasks are in one list.
+      label: system ? label : `${label}.${os.userInfo().username}`,
+      targetDir: dir,
+      targetPath: path.join(dir, system && target === 'gates' ? 'keep.exe' : `${label}.cmd`),
+      logsDir,
+      logPath: path.join(logsDir, `${logStem}.log`),
+      errPath: path.join(logsDir, `${logStem}.log`),
     }
   } else {
     const dir = system ? '/etc/systemd/system' : path.join(os.homedir(), '.config', 'systemd', 'user')
@@ -539,11 +563,30 @@ export function resolveProxyServiceBinary(explicit?: string): string {
   )
 }
 
-export function buildProxyPlist(opts: ResolvedProxyOptions, system = false): string {
-  const paths = getServicePaths(system, 'proxy', 'darwin')
+/** What a service file needs to run one of the standalone processes. */
+interface ServiceProcess {
+  target: StandaloneTarget
+  description: string
+  docs: string
+  argv: string[]
+  env: Record<string, string>
+  /** Further lines for the `[Service]` section of a systemd unit. */
+  unit?: string[]
+}
+
+const xml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+
+/** One word of a unit file: `%` starts a specifier there, and a space ends a word that is not quoted. */
+const unitWord = (word: string) => {
+  const plain = word.replace(/%/g, '%%')
+  return /[\s"\\]/.test(plain) ? `"${plain.replace(/["\\]/g, '\\$&')}"` : plain
+}
+
+function servicePlist(p: ServiceProcess, system: boolean): string {
+  const paths = getServicePaths(system, p.target, 'darwin')
   const runAtLoad = system ? '' : '\n  <key>RunAtLoad</key>\n  <true/>'
-  const envXml = Object.entries(proxyServiceEnv(opts))
-    .map(([k, v]) => `    <key>${k}</key>\n    <string>${v}</string>`)
+  const envXml = Object.entries(p.env)
+    .map(([k, v]) => `    <key>${k}</key>\n    <string>${xml(v)}</string>`)
     .join('\n')
 
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -555,7 +598,7 @@ export function buildProxyPlist(opts: ResolvedProxyOptions, system = false): str
 
   <key>ProgramArguments</key>
   <array>
-    <string>${opts.binaryPath}</string>
+${p.argv.map((arg) => `    <string>${xml(arg)}</string>`).join('\n')}
   </array>
 
   <key>KeepAlive</key>
@@ -577,21 +620,21 @@ ${envXml}
 `
 }
 
-export function buildProxyUnit(opts: ResolvedProxyOptions, system = false): string {
-  const paths = getServicePaths(system, 'proxy', 'linux')
-  const envLines = Object.entries(proxyServiceEnv(opts))
-    .map(([k, v]) => `Environment=${k}=${v}`)
+function serviceUnit(p: ServiceProcess, system: boolean): string {
+  const paths = getServicePaths(system, p.target, 'linux')
+  const envLines = Object.entries(p.env)
+    .map(([k, v]) => `Environment=${unitWord(`${k}=${v}`)}`)
     .join('\n')
 
   return `[Unit]
-Description=Intutic Proxy — Standalone governed LLM gateway
-Documentation=https://docs.intutic.ai/integrations/standalone
+Description=${p.description}
+Documentation=${p.docs}
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=${opts.binaryPath}
+ExecStart=${p.argv.map(unitWord).join(' ')}
 
 Restart=always
 RestartSec=5
@@ -600,10 +643,79 @@ ${envLines}
 
 StandardOutput=append:${paths.logPath}
 StandardError=append:${paths.errPath}
-
+${(p.unit ?? []).map((line) => `${line}\n`).join('')}
 [Install]
 WantedBy=${system ? 'multi-user.target' : 'default.target'}
 `
+}
+
+/** One word of a batch file: `%` starts a variable there. */
+const batchWord = (word: string) => `"${word.replace(/%/g, '%%')}"`
+
+/** What a scheduled task of the user's runs: the process, again five seconds after it has ended. */
+function serviceScript(p: ServiceProcess): string {
+  const { logPath } = getServicePaths(false, p.target, 'win32')
+  return [
+    '@echo off',
+    // This file is UTF-8, and so may a folder's name be.
+    'chcp 65001 >nul',
+    ...Object.entries(p.env).map(([k, v]) => `set ${batchWord(`${k}=${v}`)}`),
+    ':again',
+    `${p.argv.map(batchWord).join(' ')} >>${batchWord(logPath)} 2>&1`,
+    `${batchWord(system32('ping.exe'))} -n 6 127.0.0.1 >nul`,
+    'goto again',
+    '',
+  ].join('\r\n')
+}
+
+const proxyProcess = (opts: ResolvedProxyOptions): ServiceProcess => ({
+  target: 'proxy',
+  description: 'Intutic Proxy — Standalone governed LLM gateway',
+  docs: 'https://docs.intutic.ai/integrations/standalone',
+  argv: [opts.binaryPath],
+  env: proxyServiceEnv(opts),
+})
+
+export const buildProxyPlist = (opts: ResolvedProxyOptions, system = false): string => servicePlist(proxyProcess(opts), system)
+export const buildProxyUnit = (opts: ResolvedProxyOptions, system = false): string => serviceUnit(proxyProcess(opts), system)
+
+/** How the gates service starts this CLI, and what it takes from the shell that installed it. */
+export interface GatesServiceOptions {
+  argv: string[]
+  env: Record<string, string>
+}
+
+const gatesProcess = (opts: GatesServiceOptions): ServiceProcess => ({
+  target: 'gates',
+  description: 'Intutic — keeps the local hook gates in force',
+  docs: 'https://docs.intutic.ai/reference/cli',
+  argv: [...opts.argv, 'gates', 'watch'],
+  env: opts.env,
+})
+
+export const buildGatesPlist = (opts: GatesServiceOptions): string => servicePlist(gatesProcess(opts), false)
+export const buildGatesUnit = (opts: GatesServiceOptions): string => serviceUnit(gatesProcess(opts), false)
+export const buildGatesScript = (opts: GatesServiceOptions): string => serviceScript(gatesProcess(opts))
+
+/** The variables that say where a harness keeps the files the gates are in; a service has none of the shell's. */
+const HARNESS_HOME_VARIABLES = ['CODEX_HOME', 'DSH_HOME', 'XDG_CONFIG_HOME', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR', 'OPENCLAW_WORKSPACE_DIR']
+
+/**
+ * This CLI, as a service file can start it. The Node on PATH when it is the
+ * one running: Homebrew's own path has the version in it, and the next upgrade
+ * would leave the service without a program.
+ */
+export function thisCli(): string[] {
+  const here = realpathSync(process.execPath)
+  const onPath = (process.env.PATH ?? '').split(path.delimiter).map((dir) => path.join(dir, 'node'))
+  const node = onPath.find((file) => {
+    try {
+      return path.isAbsolute(file) && realpathSync(file) === here
+    } catch {
+      return false
+    }
+  })
+  return [node ?? process.execPath, path.resolve(process.argv[1]!)]
 }
 
 async function installLinux(
@@ -1068,62 +1180,73 @@ export async function mcpDaemonStart(): Promise<void> {
   }
 }
 
+const TITLE: Record<StandaloneTarget, string> = { proxy: 'Proxy', gates: 'Gates' }
+
 /**
- * `intutic daemon status|stop|start --proxy` — the same three verbs the
- * sync daemon and the MCP daemon have, for the standalone proxy service
- * `installProxyService` writes. Both scopes are checked, as for the others:
+ * `intutic daemon status|stop|start --proxy|--gates` — the same three verbs
+ * the sync daemon and the MCP daemon have, for the services
+ * `installProxyService` and `installGatesService` write. Both scopes are checked, as for the others:
  * a user-level LaunchAgent and a system-level LaunchDaemon can coexist.
  */
-export async function proxyServiceStatus(): Promise<void> {
+export async function standaloneServiceStatus(target: StandaloneTarget): Promise<void> {
   switch (process.platform) {
     case 'darwin': {
       for (const system of [false, true]) {
-        const paths = getServicePaths(system, 'proxy', 'darwin')
+        const paths = getServicePaths(system, target, 'darwin')
         const plistExists = await fs.access(paths.targetPath).then(() => true).catch(() => false)
         const scopeStr = system ? 'System-level (LaunchDaemon)' : 'User-level (LaunchAgent)'
         if (plistExists) {
-          console.log(`✅ Proxy: ${scopeStr} installed at ${paths.targetPath}`)
+          console.log(`✅ ${TITLE[target]}: ${scopeStr} installed at ${paths.targetPath}`)
           try {
             execFileSync('launchctl', ['list', paths.label], { stdio: 'inherit' })
           } catch {
-            console.log(`   ⚠️  Proxy ${scopeStr} plist exists but is not loaded.`)
+            console.log(`   ⚠️  ${TITLE[target]} ${scopeStr} plist exists but is not loaded.`)
           }
         } else {
-          console.log(`⬜ Proxy: ${scopeStr} not installed`)
+          console.log(`⬜ ${TITLE[target]}: ${scopeStr} not installed`)
         }
       }
       break
     }
     case 'linux': {
       for (const system of [false, true]) {
-        const paths = getServicePaths(system, 'proxy', 'linux')
+        const paths = getServicePaths(system, target, 'linux')
         const scopeStr = system ? 'System-level' : 'User-level'
         const cmdArgs = system ? [] : ['--user']
         try {
-          console.log(`\n--- Proxy ${scopeStr} Status ---`)
+          console.log(`\n--- ${TITLE[target]} ${scopeStr} Status ---`)
           execFileSync('systemctl', [...cmdArgs, 'status', paths.unitName!], { stdio: 'inherit' })
         } catch {
-          console.log(`⬜ Proxy: ${scopeStr} not running`)
+          console.log(`⬜ ${TITLE[target]}: ${scopeStr} not running`)
         }
+      }
+      break
+    }
+    case 'win32': {
+      for (const system of [false, true]) {
+        const { label } = getServicePaths(system, target)
+        console.log(`\n--- ${TITLE[target]} ${system ? 'System-level' : 'User-level'} Status ---`)
+        if (hasTask(label)) execFileSync(system32('schtasks.exe'), ['/query', '/tn', label, '/fo', 'list'], { stdio: 'inherit' })
+        else console.log(`⬜ ${TITLE[target]}: not installed`)
       }
       break
     }
   }
 }
 
-export async function proxyServiceStop(): Promise<void> {
+export async function standaloneServiceStop(target: StandaloneTarget): Promise<void> {
   switch (process.platform) {
     case 'darwin': {
       for (const system of [false, true]) {
-        const paths = getServicePaths(system, 'proxy', 'darwin')
+        const paths = getServicePaths(system, target, 'darwin')
         const plistExists = await fs.access(paths.targetPath).then(() => true).catch(() => false)
         if (plistExists) {
-          console.log(`\n🛑 Stopping proxy Launch${system ? 'Daemon' : 'Agent'}: ${paths.label}`)
+          console.log(`\n🛑 Stopping ${target} Launch${system ? 'Daemon' : 'Agent'}: ${paths.label}`)
           try {
             execFileSync('launchctl', ['unload', paths.targetPath], { stdio: 'ignore' })
-            console.log(`✅ Successfully stopped proxy Launch${system ? 'Daemon' : 'Agent'}.`)
+            console.log(`✅ Successfully stopped ${target} Launch${system ? 'Daemon' : 'Agent'}.`)
           } catch (e) {
-            console.log(`❌ Failed to stop proxy Launch${system ? 'Daemon' : 'Agent'}: ${e instanceof Error ? e.message : String(e)}`)
+            console.log(`❌ Failed to stop ${target} Launch${system ? 'Daemon' : 'Agent'}: ${e instanceof Error ? e.message : String(e)}`)
           }
         }
       }
@@ -1131,35 +1254,42 @@ export async function proxyServiceStop(): Promise<void> {
     }
     case 'linux': {
       for (const system of [false, true]) {
-        const paths = getServicePaths(system, 'proxy', 'linux')
+        const paths = getServicePaths(system, target, 'linux')
         const unitExists = await fs.access(paths.targetPath).then(() => true).catch(() => false)
         if (unitExists) {
           try {
             const cmdArgs = system ? [] : ['--user']
             execFileSync('systemctl', [...cmdArgs, 'stop', paths.unitName!], { stdio: 'ignore' })
-            console.log(`✅ Successfully stopped proxy ${system ? 'system' : 'user'} unit.`)
+            console.log(`✅ Successfully stopped ${target} ${system ? 'system' : 'user'} unit.`)
           } catch (e) {
-            console.log(`❌ Failed to stop proxy ${system ? 'system' : 'user'} unit: ${e instanceof Error ? e.message : String(e)}`)
+            console.log(`❌ Failed to stop ${target} ${system ? 'system' : 'user'} unit: ${e instanceof Error ? e.message : String(e)}`)
           }
         }
       }
       break
     }
+    case 'win32': {
+      const paths = getServicePaths(false, target)
+      if (!hasTask(paths.label)) break
+      stopTask(paths.label, paths.targetPath)
+      console.log(`✅ Successfully stopped the ${target} task.`)
+      break
+    }
   }
 }
 
-export async function proxyServiceStart(): Promise<void> {
+export async function standaloneServiceStart(target: StandaloneTarget): Promise<void> {
   switch (process.platform) {
     case 'darwin': {
       for (const system of [false, true]) {
-        const paths = getServicePaths(system, 'proxy', 'darwin')
+        const paths = getServicePaths(system, target, 'darwin')
         const plistExists = await fs.access(paths.targetPath).then(() => true).catch(() => false)
         if (plistExists) {
           try {
             execFileSync('launchctl', ['load', '-w', paths.targetPath], { stdio: 'ignore' })
-            console.log(`✅ Successfully started proxy Launch${system ? 'Daemon' : 'Agent'}.`)
+            console.log(`✅ Successfully started ${target} Launch${system ? 'Daemon' : 'Agent'}.`)
           } catch (e) {
-            console.log(`❌ Failed to start proxy Launch${system ? 'Daemon' : 'Agent'}: ${e instanceof Error ? e.message : String(e)}`)
+            console.log(`❌ Failed to start ${target} Launch${system ? 'Daemon' : 'Agent'}: ${e instanceof Error ? e.message : String(e)}`)
           }
         }
       }
@@ -1167,18 +1297,25 @@ export async function proxyServiceStart(): Promise<void> {
     }
     case 'linux': {
       for (const system of [false, true]) {
-        const paths = getServicePaths(system, 'proxy', 'linux')
+        const paths = getServicePaths(system, target, 'linux')
         const unitExists = await fs.access(paths.targetPath).then(() => true).catch(() => false)
         if (unitExists) {
           try {
             const cmdArgs = system ? [] : ['--user']
             execFileSync('systemctl', [...cmdArgs, 'start', paths.unitName!], { stdio: 'ignore' })
-            console.log(`✅ Successfully started proxy ${system ? 'system' : 'user'} unit.`)
+            console.log(`✅ Successfully started ${target} ${system ? 'system' : 'user'} unit.`)
           } catch (e) {
-            console.log(`❌ Failed to start proxy ${system ? 'system' : 'user'} unit: ${e instanceof Error ? e.message : String(e)}`)
+            console.log(`❌ Failed to start ${target} ${system ? 'system' : 'user'} unit: ${e instanceof Error ? e.message : String(e)}`)
           }
         }
       }
+      break
+    }
+    case 'win32': {
+      const paths = getServicePaths(false, target)
+      if (!hasTask(paths.label)) break
+      startTask(paths.label)
+      console.log(`✅ Successfully started the ${target} task.`)
       break
     }
   }
@@ -1194,20 +1331,108 @@ export async function installProxyService(opts: ProxyServiceOptions = {}): Promi
     upstreamUrl: opts.upstreamUrl,
     ...serviceEgressOptions(opts),
   }
-  const system = !!opts.system
   const mode = resolved.valkeyUrl ? `Valkey ${resolved.valkeyUrl}` : 'standalone (INTUTIC_STANDALONE=1)'
+  await installStandaloneService(proxyProcess(resolved), opts, [
+    `Binary : ${resolved.binaryPath}`,
+    `Egress : ${egressSummary(resolved)}`,
+    `Port   : ${resolved.port} — ${mode}`,
+  ])
+}
 
+/**
+ * `intutic daemon install --gates`: `intutic gates watch` as a service of this
+ * user, so the local gates are kept in force whether or not an Intutic command
+ * runs. It needs no `gates install` first, and waits for one.
+ */
+export async function installGatesService(opts: { dryRun?: boolean } = {}): Promise<void> {
+  const env = Object.fromEntries(HARNESS_HOME_VARIABLES.flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : [])))
+  const gates = gatesProcess({ argv: thisCli(), env })
+  await installStandaloneService(gates, opts, [`Runs   : ${gates.argv.join(' ')}`])
+}
+
+/**
+ * The service `sudo intutic gates install --system` leaves behind: the bundled
+ * watcher (systemWatch.ts), started as root by files only root can change.
+ */
+export async function installSystemGatesService(opts: {
+  node: string; script: string; env: Record<string, string>; user: GatedUser; workspaceRoot: string; settings: ServiceSettings
+}): Promise<void> {
+  const { homes } = opts.settings
+  if (process.platform === 'win32') return installKeeper(opts)
+  await installStandaloneService(
+    {
+      target: 'gates',
+      description: 'Intutic — keeps the hook gates in force, for the user an administrator named',
+      docs: 'https://docs.intutic.ai/reference/cli',
+      argv: [opts.node, opts.script],
+      // Another thread of io_uring would keep the rights the process set aside.
+      env: { ...homes, ...opts.env, HOME: opts.user.home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LOG_LEVEL: 'warn', UV_USE_IO_URING: '0' },
+      unit: [
+        'NoNewPrivileges=yes',
+        'CapabilityBoundingSet=CAP_SETUID CAP_SETGID',
+        'ProtectSystem=strict',
+        `ReadWritePaths=${[opts.user.home, opts.workspaceRoot, ...Object.values(homes)].map((dir) => unitWord(`-${dir}`)).join(' ')}`,
+      ],
+    },
+    { system: true },
+    [`Runs   : ${opts.script}`, `Keeps  : the gates of ${opts.workspaceRoot}, as ${opts.user.name}`],
+  )
+}
+
+/** What the service needs to know of the user's own settings, read with their rights. */
+export interface ServiceSettings {
+  /** The folders of the agents' own files that are not where they usually are. */
+  homes: Record<string, string>
+  /** On Windows, what `cmd` runs before each command of the user's. */
+  autoRun: string
+  /** On Windows, Git's bash, which the service writes into some agents' settings. It has no PATH to find it by, and never runs it. */
+  gitBash: string
+}
+
+export function serviceSettings(): ServiceSettings {
+  const homes = Object.fromEntries(HARNESS_HOME_VARIABLES.flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : [])))
+  let autoRun = ''
+  try {
+    const query = process.platform === 'win32' ? ['query', 'HKCU\\Software\\Microsoft\\Command Processor', '/v', 'AutoRun'] : null
+    if (query) autoRun = /AutoRun\s+REG_(?:EXPAND_)?SZ\s+(.*\S)/.exec(execFileSync(system32('reg.exe'), query, { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }))?.[1] ?? ''
+  } catch {
+    // There is none.
+  }
+  return { homes, autoRun, gitBash: process.platform === 'win32' ? gitBash() : '' }
+}
+
+/** The Windows service: a task of the system's that starts the watcher with the user's rights (lib/watchWindows.ts). */
+async function installKeeper(opts: Parameters<typeof installSystemGatesService>[0]): Promise<void> {
+  const { user, settings } = opts
+  const paths = getServicePaths(true, 'gates')
+  if (hasTask(paths.label)) endTask(paths.label)
+  // Its last run may take a moment to end.
+  await fs.rm(paths.targetPath, { recursive: true, force: true, maxRetries: 20 })
+  const { SystemRoot } = await compile(KEEPER, paths.targetDir, 'keep')
+  const [roaming, local] = [path.join(user.home, 'AppData', 'Roaming'), path.join(user.home, 'AppData', 'Local')]
+  const env = {
+    ...settings.homes, ...opts.env, SystemRoot, USERPROFILE: user.home, APPDATA: roaming, LOCALAPPDATA: local, TEMP: path.join(local, 'Temp'), LOG_LEVEL: 'warn',
+    INTUTIC_GIT_BASH: settings.gitBash,
+  }
+  addTask({
+    name: paths.label,
+    description: 'Intutic - keeps the hook gates in force, for the user an administrator named',
+    sid: SYSTEM_SID,
+    argv: [paths.targetPath, user.sid!, paths.logPath, settings.autoRun, ...Object.entries(env).map(([k, v]) => `${k}=${v}`), '--', opts.node, opts.script],
+  }, paths.targetDir)
+}
+
+async function installStandaloneService(p: ServiceProcess, opts: { dryRun?: boolean; system?: boolean }, about: string[]): Promise<void> {
+  const system = !!opts.system
   switch (process.platform) {
     case 'darwin': {
-      const paths = getServicePaths(system, 'proxy', 'darwin')
+      const paths = getServicePaths(system, p.target, 'darwin')
       if (!opts.dryRun) {
         checkRootPrivileges(system, paths.targetPath)
       }
-      const plist = buildProxyPlist(resolved, system)
-      console.log(`\n📦 Installing proxy macOS Launch${system ? 'Daemon' : 'Agent'}: ${paths.targetPath}`)
-      console.log(`   Binary : ${resolved.binaryPath}`)
-      console.log(`   Egress : ${egressSummary(resolved)}`)
-      console.log(`   Port   : ${resolved.port} — ${mode}`)
+      const plist = servicePlist(p, system)
+      console.log(`\n📦 Installing ${p.target} macOS Launch${system ? 'Daemon' : 'Agent'}: ${paths.targetPath}`)
+      for (const line of about) console.log(`   ${line}`)
       if (opts.dryRun) {
         console.log('\n[dry-run] Would write plist:')
         console.log(plist)
@@ -1218,26 +1443,24 @@ export async function installProxyService(opts: ProxyServiceOptions = {}): Promi
       try {
         execFileSync('launchctl', ['unload', '-w', paths.targetPath], { stdio: 'ignore' })
       } catch {
-        // Best-effort: releases a previously installed proxy agent before its
+        // Best-effort: releases a previously installed agent before its
         // plist is overwritten. Nothing is loaded on a first install, so a
         // non-zero exit here is the normal path. The `load` below is unwrapped
         // and will report a genuine failure.
       }
       await fs.writeFile(paths.targetPath, plist, 'utf-8')
       execFileSync('launchctl', ['load', '-w', paths.targetPath])
-      console.log(`\n✅ Proxy Launch${system ? 'Daemon' : 'Agent'} installed and started.`)
+      console.log(`\n✅ ${TITLE[p.target]} Launch${system ? 'Daemon' : 'Agent'} installed and started.`)
       break
     }
     case 'linux': {
-      const paths = getServicePaths(system, 'proxy', 'linux')
+      const paths = getServicePaths(system, p.target, 'linux')
       if (!opts.dryRun) {
         checkRootPrivileges(system, paths.targetPath)
       }
-      const unit = buildProxyUnit(resolved, system)
-      console.log(`\n📦 Installing proxy systemd ${system ? 'system' : 'user'} unit: ${paths.targetPath}`)
-      console.log(`   Binary : ${resolved.binaryPath}`)
-      console.log(`   Egress : ${egressSummary(resolved)}`)
-      console.log(`   Port   : ${resolved.port} — ${mode}`)
+      const unit = serviceUnit(p, system)
+      console.log(`\n📦 Installing ${p.target} systemd ${system ? 'system' : 'user'} unit: ${paths.targetPath}`)
+      for (const line of about) console.log(`   ${line}`)
       if (opts.dryRun) {
         console.log('\n[dry-run] Would write unit:')
         console.log(unit)
@@ -1247,7 +1470,35 @@ export async function installProxyService(opts: ProxyServiceOptions = {}): Promi
       await fs.mkdir(paths.logsDir, { recursive: true })
       await fs.writeFile(paths.targetPath, unit, 'utf-8')
       for (const step of proxySystemdSteps(system, paths.unitName!)) execFileSync('systemctl', step)
-      console.log(`\n✅ Proxy systemd ${system ? 'system' : 'user'} unit installed and started.`)
+      console.log(`\n✅ ${TITLE[p.target]} systemd ${system ? 'system' : 'user'} unit installed and started.`)
+      break
+    }
+    case 'win32': {
+      if (p.target !== 'gates') {
+        console.log(`\n⚠️  On Windows only the gates can run as a service (--gates).`)
+        break
+      }
+      const paths = getServicePaths(system, p.target)
+      console.log(`\n📦 Installing ${p.target} as the scheduled task ${paths.label}`)
+      for (const line of about) console.log(`   ${line}`)
+      const script = serviceScript(p)
+      if (opts.dryRun) {
+        console.log(`\n[dry-run] Would write ${paths.targetPath}:`)
+        console.log(script)
+        return
+      }
+      if (hasTask(paths.label)) stopTask(paths.label, paths.targetPath)
+      await fs.mkdir(paths.targetDir, { recursive: true })
+      await fs.mkdir(paths.logsDir, { recursive: true })
+      await fs.writeFile(paths.targetPath, script, 'utf-8')
+      addTask({
+        name: paths.label,
+        description: p.description,
+        sid: ownSid(),
+        // Without a window: conhost keeps the console to itself.
+        argv: [system32('conhost.exe'), '--headless', system32('cmd.exe'), '/d', '/c', paths.targetPath],
+      })
+      console.log(`\n✅ ${TITLE[p.target]} task installed and started. It runs while you are signed in.`)
       break
     }
     default:
@@ -1255,16 +1506,16 @@ export async function installProxyService(opts: ProxyServiceOptions = {}): Promi
   }
 }
 
-export async function uninstallProxyService(opts: UninstallDaemonOptions = {}): Promise<void> {
+export async function uninstallStandaloneService(target: StandaloneTarget, opts: UninstallDaemonOptions = {}): Promise<void> {
   const system = !!opts.system
-  const paths = getServicePaths(system, 'proxy')
+  const paths = getServicePaths(system, target)
   if (!opts.dryRun) {
     checkRootPrivileges(system, paths.targetPath)
   }
 
   switch (process.platform) {
     case 'darwin': {
-      console.log(`\n🗑  Removing proxy Launch${system ? 'Daemon' : 'Agent'}: ${paths.targetPath}`)
+      console.log(`\n🗑  Removing ${target} Launch${system ? 'Daemon' : 'Agent'}: ${paths.targetPath}`)
       if (!opts.dryRun) {
         try {
           execFileSync('launchctl', ['unload', '-w', paths.targetPath], { stdio: 'ignore' })
@@ -1283,11 +1534,11 @@ export async function uninstallProxyService(opts: UninstallDaemonOptions = {}): 
           // checkRootPrivileges call above.
         }
       }
-      console.log(`✅ Proxy Launch${system ? 'Daemon' : 'Agent'} removed.`)
+      console.log(`✅ ${TITLE[target]} Launch${system ? 'Daemon' : 'Agent'} removed.`)
       break
     }
     case 'linux': {
-      console.log(`\n🗑  Removing proxy systemd ${system ? 'system' : 'user'} unit: ${paths.targetPath}`)
+      console.log(`\n🗑  Removing ${target} systemd ${system ? 'system' : 'user'} unit: ${paths.targetPath}`)
       if (!opts.dryRun) {
         const cmdArgs = system ? [] : ['--user']
         try {
@@ -1307,7 +1558,22 @@ export async function uninstallProxyService(opts: UninstallDaemonOptions = {}): 
           // change for systemd to reload.
         }
       }
-      console.log(`✅ Proxy systemd ${system ? 'system' : 'user'} unit removed.`)
+      console.log(`✅ ${TITLE[target]} systemd ${system ? 'system' : 'user'} unit removed.`)
+      break
+    }
+    case 'win32': {
+      console.log(`\n🗑  Removing the ${target} task: ${paths.label}`)
+      if (!opts.dryRun) {
+        if (hasTask(paths.label)) {
+          if (system) endTask(paths.label)
+          else stopTask(paths.label, paths.targetPath)
+          removeTask(paths.label)
+        }
+        const sid = system && systemGates()?.user?.sid
+        if (sid && existsSync(paths.targetPath)) execFileSync(paths.targetPath, ['release', sid], { stdio: 'ignore', windowsHide: true })
+        await fs.rm(paths.targetPath, { recursive: true, force: true, maxRetries: 20 })
+      }
+      console.log(`✅ ${TITLE[target]} task removed.`)
       break
     }
     default:

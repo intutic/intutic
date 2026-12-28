@@ -71,7 +71,7 @@ import * as path from 'node:path'
 import * as os from 'node:os'
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml'
 import { createLogger } from '@intutic/logger'
-import { keepOriginal, writeOwnedFile } from '../disconnect/originals.js'
+import { keepOriginal, writeGateFile, writeOwnedFile } from '../disconnect/originals.js'
 import { HOOK_GATE_TIMEOUTS, openaiBaseUrl } from '@intutic/shared-types'
 import { newIso } from '@intutic/id'
 import { emitJsGate, emitJsFailClosedPrelude } from './gateBody.js'
@@ -127,8 +127,10 @@ function buildHookRegistration(hookScriptPath: string) {
               // left to fall back, since a local policy-snapshot evaluation is
               // cheap but a future default change upstream should not silently
               // starve this hook. The gate's deadline is derived from it
-              // (gateDeadlineMs), because Grok Build runs the call when it expires.
+              // (gateDeadlineMs), so that the gate itself says why it refuses.
               timeout: HOOK_GATE_TIMEOUTS.grok.timeoutMs / 1000,
+              // Without it Grok Build runs a call whose hook timed out, crashed or could not start.
+              failClosed: true,
             },
           ],
         },
@@ -370,7 +372,7 @@ export async function writeGrokHooks(
   await fs.mkdir(path.join(workspaceRoot, '.intutic', 'events'), { recursive: true })
 
   const hookScriptPath = path.join(hookScriptDir, 'grok-check.js')
-  await writeFileAtomic(hookScriptPath, buildHookScript(proxyUrl, workspaceRoot, workspaceId), { mode: 0o755 })
+  await writeGateFile(hookScriptPath, workspaceRoot, buildHookScript(proxyUrl, workspaceRoot, workspaceId), 0o755)
 
   const registration = JSON.stringify(buildHookRegistration(hookScriptPath), null, 2) + '\n'
 

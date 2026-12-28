@@ -14,13 +14,17 @@
  * - OPENAI_API_KEY      (all OpenAI-compatible tools) — only when logged in
  * - INTUTIC_API_KEY     (Intutic-native tools)        — only when logged in
  *
+ * While the agent runs, the local gates are kept in force (lib/keepGates.ts):
+ * what the agent changed is put back, and named once it has ended, because its
+ * terminal is its own until then.
+ *
  * @module
  */
 
 import { spawn } from 'node:child_process'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
-import { loadCredentials } from '../config/store.js'
+import { loadConfig, loadCredentials } from '../config/store.js'
 import type { IntuticCredentials } from '@intutic/shared-types'
 import { proxyHost as normaliseProxyHost } from '@intutic/shared-types'
 import { getIntuticDir, resolveControlPlaneUrl } from '../config/paths.js'
@@ -36,6 +40,8 @@ import { selectBackend, type SandboxBackend, type SandboxKind, type SandboxSpec 
 import pc from 'picocolors'
 import { answers, localProxyPort } from '../lib/localProxy.js'
 import { dockerBridgeAddress } from '../lib/proxyBinary.js'
+import { gatesNotInForce, governedHarnesses, keepLocalGates } from '../lib/keepGates.js'
+import { lockGates, type GateLock } from '../lib/lockGates.js'
 
 /** Workspace requirement for whether agents must run sandboxed. */
 export type SandboxRequirement = 'off' | 'warn' | 'require'
@@ -181,10 +187,13 @@ export function buildProxyEnv(
  * @param commandAndArgs - Array of command + arguments (e.g. ['claude'] or ['python', 'main.py'])
  * @param sandbox - when set, run the command inside an isolated runtime whose
  *   only egress is the proxy instead of directly on the host.
+ * @param opts.lockGates - on the host, have the system refuse the agent any
+ *   change to the files its gates depend on (lib/lockGates.ts).
  */
 export async function runExec(
   commandAndArgs: string[],
   sandbox?: SandboxExecOptions,
+  opts: { lockGates?: boolean } = {},
 ): Promise<void> {
   if (commandAndArgs.length === 0) {
     log.error('No command specified.')
@@ -224,9 +233,9 @@ export async function runExec(
   }
 
   const proxyEnv = buildProxyEnv(creds?.apiKey, identity)
-  const childEnv = { ...process.env, ...proxyEnv }
-
   const [exe, ...args] = commandAndArgs
+  const lock = opts.lockGates ? await lockOrExit() : null
+  const childEnv = { ...lock?.env, ...process.env, ...proxyEnv }
 
   // Print info
   log.info(`Launching: ${pc.bold(exe)} ${args.join(' ')}`)
@@ -241,9 +250,48 @@ export async function runExec(
       ? `Graph: ${identity.graphId} (root)`
       : `Graph: ${identity.graphId} · node ${identity.nodeId} · depth ${identity.depth}`,
   )
+  if (lock) log.info('Gates: locked. This agent cannot change them, or the settings that load them.')
+  for (const link of lock?.openLinks ?? []) log.warn(`Not locked: ${link}, a link that can be pointed at another file.`)
+  const unguard = await keepWhileRunning(exe)
   console.log('')
 
-  launch(exe, args, childEnv)
+  const [file, fileArgs] = lock?.command(exe, args) ?? [exe, args]
+  launch(file, fileArgs, childEnv, async () => {
+    await unguard()
+    await lock?.release()
+  })
+}
+
+/** The lock asked for, or no agent: it is never started without one. */
+async function lockOrExit(): Promise<GateLock> {
+  try {
+    const config = loadConfig()
+    if (!config) throw new Error('this machine has no project yet: run `intutic init`, then `intutic gates install`')
+    return await lockGates(config.workspaceRoot)
+  } catch (err) {
+    log.error(`The gates could not be locked, so nothing was started: ${err instanceof Error ? err.message : String(err)}`)
+    process.exit(1)
+  }
+}
+
+/**
+ * Keeps the local gates in force from now until the function it returns is
+ * called with the agent gone, which then says what had to be put back.
+ */
+async function keepWhileRunning(exe: string): Promise<() => Promise<void>> {
+  const lines: string[] = []
+  const stop = await keepLocalGates({ command: 'intutic exec', guardOnly: true, warn: (line) => lines.push(line) })
+  const config = loadConfig()
+  if (stop && config) {
+    // The agent's own gate; the others are `intutic doctor`'s to name.
+    const agent = path.parse(exe).name.split('-')[0]
+    for (const line of await gatesNotInForce(governedHarnesses(config).filter((h) => h.split('-')[0] === agent), config.workspaceRoot)) log.warn(line)
+  }
+  return async () => {
+    await stop?.()
+    // stderr: the agent's stdout may be read by a program.
+    for (const line of lines) console.error(`${pc.yellow('⚠')} ${line}`)
+  }
 }
 
 /**
@@ -257,13 +305,15 @@ export function cmdLine(exe: string, args: string[]): string {
 }
 
 /**
- * Runs the agent on this terminal and exits as it does. On Windows a program
- * npm installed is a `.cmd` file, which only a shell starts.
+ * Runs the agent on this terminal and exits as it does, once `release` is
+ * done. On Windows a program npm installed is a `.cmd` file, which only a
+ * shell starts.
  */
 function launch(
   exe: string,
   args: string[],
   env: NodeJS.ProcessEnv,
+  release: () => Promise<void>,
   viaCmd = process.platform === 'win32' && /\.(cmd|bat)$/i.test(exe),
 ): void {
   const child = viaCmd
@@ -272,7 +322,7 @@ function launch(
 
   child.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'ENOENT') {
-      if (process.platform === 'win32' && !viaCmd) return launch(exe, args, env, true)
+      if (process.platform === 'win32' && !viaCmd) return launch(exe, args, env, release, true)
       log.error(`Command not found: ${exe}`)
       log.dim('Make sure the command is installed and in your PATH.')
     } else {
@@ -281,13 +331,32 @@ function launch(
     process.exit(127)
   })
 
+  const letGo = outliveAgent((signal) => child.kill(signal))
   child.on('exit', (code, signal) => {
-    if (signal) {
-      process.kill(process.pid, signal)
-    } else {
-      process.exit(code ?? 0)
-    }
+    void release().finally(() => {
+      letGo()
+      if (signal) {
+        process.kill(process.pid, signal)
+      } else {
+        process.exit(code ?? 0)
+      }
+    })
   })
+}
+
+/**
+ * Has this process stay until the agent is gone, for what is to be done then.
+ * The terminal sends Ctrl-C to the agent too, and what it means is the agent's
+ * to decide; the others are sent to this process alone, so they are passed on.
+ */
+function outliveAgent(pass: (signal: NodeJS.Signals) => void): () => void {
+  const ignore = () => undefined
+  process.on('SIGINT', ignore)
+  for (const signal of ['SIGTERM', 'SIGHUP'] as const) process.on(signal, pass)
+  return () => {
+    process.off('SIGINT', ignore)
+    for (const signal of ['SIGTERM', 'SIGHUP'] as const) process.off(signal, pass)
+  }
 }
 
 /** Why a sandbox launch was refused before anything ran. */
@@ -554,9 +623,14 @@ async function runSandboxed(
   const sessionId = creds ? await openSandboxSession(creds, identity, backend.name) : null
   if (sessionId) env.INTUTIC_SESSION_ID = sessionId
 
-  const spec = sandboxSpec(commandAndArgs, process.cwd(), env, opts, { tty: Boolean(process.stdout.isTTY) })
+  const stopping = new AbortController()
+  const letGo = outliveAgent(() => stopping.abort())
+  const spec = sandboxSpec(commandAndArgs, process.cwd(), env, opts, { tty: Boolean(process.stdout.isTTY), signal: stopping.signal })
 
+  const release = await keepWhileRunning(exe)
   const code = await backend.run(spec)
+  await release()
+  letGo()
 
   if (creds && sessionId) await closeSandboxSession(creds, sessionId)
   process.exit(code)

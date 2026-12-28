@@ -677,14 +677,58 @@ describe('intuticSandboxBootstrap', () => {
     const settings = JSON.parse(byPath['/vercel/sandbox/claude-code-abc/.claude/settings.json']!)
     expect(settings.hooks.PreToolUse.map((h: { matcher: string }) => h.matcher)).toEqual([
       'Bash',
+      'PowerShell',
+      'Monitor',
       'Edit',
       'Write',
       'MultiEdit',
+      'NotebookEdit',
       'mcp__.*',
     ])
     expect(settings.hooks.PreToolUse[0].hooks[0].command).toBe(
-      'node /vercel/sandbox/claude-code-abc/.intutic/hooks/claude-code-check.js',
+      'node /vercel/sandbox/claude-code-abc/.intutic/hooks/claude-code-check.js || exit 2',
     )
+  })
+
+  it('registers the hook so that Claude Code refuses the call when the gate gives no answer', async () => {
+    const session = fakeSession()
+    await intuticSandboxBootstrap().onBootstrap({ session, workDir: '/w' })
+    for (const file of session.written.filter((w) => w.path.endsWith('/.claude/settings.json'))) {
+      const entries = JSON.parse(file.content).hooks.PreToolUse as Array<{ hooks: Array<{ command: string; timeout: number; onFailure?: string }> }>
+      expect(entries.map((e) => e.hooks[0]!.onFailure), file.path).toEqual(entries.map(() => 'block'))
+      // Before 2.1.295 it knows no `onFailure`: it refuses for exit 2 alone, and runs a call whose hook timed out.
+      for (const { command, timeout } of entries.map((e) => e.hooks[0]!)) {
+        expect(command).toMatch(/ \|\| exit 2$/)
+        expect(timeout).toBe(86_400)
+      }
+    }
+  })
+
+  it.each(['commonjs', 'module'])('decides in a project whose package.json says "type": "%s"', async (type) => {
+    const dir = mkdtempSync(join(tmpdir(), 'intutic-sandbox-gate-type-'))
+    try {
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ type }))
+      const session = fakeSession()
+      await intuticSandboxBootstrap({
+        policySnapshotRules: rulesText(['test.no_deploy\tblock\t-\tcommand\tNo deploys\t deploy ']),
+      }).onBootstrap({ session, workDir: dir })
+      const script = session.written.find((w) => w.path.endsWith('/claude-code-check.js'))!.content
+      mkdirSync(join(dir, '.intutic', 'hooks'), { recursive: true })
+      writeFileSync(join(dir, '.intutic', 'hooks', 'claude-code-check.js'), script)
+      writeFileSync(join(dir, '.intutic', 'hooks', 'policy-snapshot.rules'), session.written.find((w) => w.path.endsWith('.rules'))!.content)
+      const run = (command: string) =>
+        spawnSync(process.execPath, [join(dir, '.intutic', 'hooks', 'claude-code-check.js')], {
+          input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
+          encoding: 'utf-8',
+        })
+      const allowed = run('ls')
+      expect(allowed.status, allowed.stderr).toBe(0)
+      const refused = run('deploy now')
+      expect(refused.status, refused.stderr).toBe(2)
+      expect(refused.stderr).toContain('No deploys')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('respects a custom bootstrapDir', async () => {
@@ -703,14 +747,17 @@ describe('intuticSandboxBootstrap', () => {
     expect(user.hooks.PreToolUse.map((h: { matcher: string }) => h.matcher)).toEqual([
       'Read',
       'Bash',
+      'PowerShell',
+      'Monitor',
       'Edit',
       'Write',
       'MultiEdit',
+      'NotebookEdit',
       'mcp__.*',
     ])
   })
 
-  it('re-running onBootstrap replaces its own user-level entries instead of duplicating them', async () => {
+  it.each(['this version', '3.3.4'])('re-running onBootstrap replaces the user-level entries of %s instead of duplicating them', async (version) => {
     // @ai-sdk/harness 1.0.138 re-runs onBootstrap on any session without the
     // marker, and a changed bootstrapHash re-runs it on a sandbox that
     // already has our entries.
@@ -719,15 +766,19 @@ describe('intuticSandboxBootstrap', () => {
     })
     await intuticSandboxBootstrap().onBootstrap({ session: first, workDir: '/w' })
     const afterFirst = first.written.find((w) => w.path === '/home/sandbox/.claude/settings.json')!.content
+      .replaceAll(' || exit 2', version === '3.3.4' ? '' : ' || exit 2')
     const second = fakeSession({ '/home/sandbox/.claude/settings.json': afterFirst })
     await intuticSandboxBootstrap({ policySnapshotRules: 'changed' }).onBootstrap({ session: second, workDir: '/w' })
     const user = JSON.parse(second.written.find((w) => w.path === '/home/sandbox/.claude/settings.json')!.content)
     expect(user.hooks.PreToolUse.map((h: { matcher: string }) => h.matcher)).toEqual([
       'Read',
       'Bash',
+      'PowerShell',
+      'Monitor',
       'Edit',
       'Write',
       'MultiEdit',
+      'NotebookEdit',
       'mcp__.*',
     ])
   })

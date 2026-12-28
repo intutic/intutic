@@ -18,7 +18,7 @@
  * Everything is planned before anything changes, so `--dry-run` prints
  * exactly what a real run does. Running connect would write it all straight
  * back, so a real run stops the services first and refuses while another
- * `intutic connect` is still running.
+ * `intutic connect` is still running, or another command that keeps the gates.
  *
  * @module
  */
@@ -37,7 +37,8 @@ import { linuxConnectCaRemoval, removeLinuxConnectCaTrust } from '../lib/caTrust
 import { getRawProcessList, parseProcessOutput } from '../lib/process.js'
 import { clearCredentials, loadConfig, loadCredentials, saveConfig } from '../config/store.js'
 import { getCredentialsPath, getIntuticDir } from '../config/paths.js'
-import { getServicePaths, uninstallDaemon, uninstallMcpDaemon, uninstallProxyService, type ServiceTarget } from './install-daemon.js'
+import { keptByService, systemCommand } from '../lib/systemGates.js'
+import { getServicePaths, uninstallDaemon, uninstallMcpDaemon, uninstallStandaloneService, type ServiceTarget } from './install-daemon.js'
 
 export interface DisconnectOptions {
   /** One harness id; every harness when omitted. */
@@ -49,7 +50,8 @@ export interface DisconnectOptions {
 const SERVICE_UNINSTALL: Record<ServiceTarget, () => Promise<void>> = {
   sync: () => uninstallDaemon(),
   mcp: () => uninstallMcpDaemon(),
-  proxy: () => uninstallProxyService(),
+  proxy: () => uninstallStandaloneService('proxy'),
+  gates: () => uninstallStandaloneService('gates'),
 }
 
 /** The workspaces to clean: the one `intutic init` recorded, and the current one if connect wrote into it. */
@@ -79,7 +81,8 @@ async function planServices(plan: DisconnectPlan): Promise<void> {
     const system = getServicePaths(true, target)
     try {
       await node_fs.access(system.targetPath)
-      plan.note(system.targetPath, `a system-wide service; remove it with \`sudo intutic daemon uninstall --system${target === 'sync' ? '' : ` --${target}`}\``)
+      const uninstall = target === 'gates' ? systemCommand('uninstall') : `sudo intutic daemon uninstall --system${target === 'sync' ? '' : ` --${target}`}`
+      plan.note(system.targetPath, `a system-wide service; remove it with \`${uninstall}\``)
     } catch {
       // Not installed system-wide.
     }
@@ -206,11 +209,26 @@ function windowsNodeProcesses(): Array<{ pid: number; command: string }> {
   }
 }
 
-/** PIDs of `intutic connect` processes other than this one. */
-function runningConnects(): number[] {
-  return (process.platform === 'win32' ? windowsNodeProcesses() : getRawProcessList())
-    .filter(({ pid, command }) => pid !== process.pid && /(?:^|[\\/\s])intutic(?:\.js|\.cjs|\.mjs)?\s+connect\b|cli\.js"?\s+connect\b/.test(command))
-    .map(({ pid }) => pid)
+/**
+ * The running Intutic commands, other than this one, that would write the
+ * files back: `intutic connect`, and with no login the commands that keep the
+ * local gates (lib/keepGates.ts), unless `start` was told to leave them alone.
+ * Null when there is none.
+ */
+function runningWriters(loggedIn: boolean): string | null {
+  const running = process.platform === 'win32' ? windowsNodeProcesses() : getRawProcessList()
+  // This command is in every list there is.
+  if (running.length === 0) {
+    log.warn('Could not list the running programs. If intutic connect, start, exec or gates watch still runs, it writes everything back: stop it, then run intutic disconnect again.')
+  }
+  const found = running.flatMap(({ pid, command }) => {
+    const verb = /(?:(?:^|[\\/\s])intutic(?:\.js|\.cjs|\.mjs)?|cli\.js"?)\s+(connect|start|exec|gates\s+watch)\b/.exec(command)?.[1]
+    if (pid === process.pid || !verb || (verb !== 'connect' && loggedIn) || (verb === 'start' && command.includes('--no-gates'))) return []
+    return [{ verb, pid }]
+  })
+  if (found.length === 0) return null
+  const verbs = [...new Set(found.map((f) => `intutic ${f.verb}`))].join(' or ')
+  return `${verbs} is still running (pid ${found.map((f) => f.pid).join(', ')})`
 }
 
 function show(p: string): string {
@@ -239,6 +257,11 @@ export async function runDisconnect(opts: DisconnectOptions): Promise<void> {
   const known: string[] = [...new Set([...Object.values(HarnessType), ...Object.keys(HARNESS_REVERSERS)])]
   if (opts.harness !== undefined && !known.includes(opts.harness)) {
     log.error(`Unknown harness "${opts.harness}". Known harnesses: ${known.sort().join(', ')}`)
+    process.exitCode = 1
+    return
+  }
+  if (keptByService() && !opts.dryRun) {
+    log.error(`An administrator's service keeps these gates and would put them back. Run \`${systemCommand('uninstall')}\` first.`)
     process.exitCode = 1
     return
   }
@@ -272,17 +295,17 @@ export async function runDisconnect(opts: DisconnectOptions): Promise<void> {
   }
 
   const count = printPlan([services, files, machine], Boolean(opts.dryRun))
-  const others = runningConnects()
   if (opts.dryRun) {
-    if (others.length > 0) log.warn(`intutic connect is running (pid ${others.join(', ')}); stop it before a real run, or it writes everything back.`)
+    const writers = runningWriters(loggedIn)
+    if (writers) log.warn(`${writers}. Stop it before a real run, or it writes everything back.`)
     return
   }
   if (count === 0) return
 
   await services.apply()
-  const still = runningConnects()
-  if (still.length > 0) {
-    log.error(`intutic connect is still running (pid ${still.join(', ')}) and would write everything back. Stop it, then run intutic disconnect again.`)
+  const writers = runningWriters(loggedIn)
+  if (writers) {
+    log.error(`${writers} and would write everything back. Stop it, then run intutic disconnect again.`)
     process.exitCode = 1
     return
   }

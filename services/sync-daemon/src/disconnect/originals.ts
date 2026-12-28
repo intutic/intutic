@@ -37,7 +37,7 @@ import * as node_fs from 'node:fs/promises'
 import * as node_path from 'node:path'
 import * as node_os from 'node:os'
 import * as node_crypto from 'node:crypto'
-import { writeFileAtomic } from '../lib/atomicWrite.js'
+import { lastWritten, trustsOnlyOwnWrites, writeFileAtomic } from '../lib/atomicWrite.js'
 
 export interface OriginalRecord {
   /** Absolute path of the file this record is for. */
@@ -56,7 +56,8 @@ export interface OriginalRecord {
 }
 
 export function sha256(content: string | Buffer): string {
-  return node_crypto.createHash('sha256').update(content).digest('hex')
+  // Tells whether a file changed. A file with a key in it is no stored password.
+  return node_crypto.createHash('sha256').update(content).digest('hex') // codeql[js/insufficient-password-hash]
 }
 
 /** The directory whose `.intutic/originals` holds `filePath`'s record. */
@@ -178,6 +179,58 @@ export async function writeOwnedFile(filePath: string, workspaceRoot: string, co
   await node_fs.mkdir(node_path.dirname(filePath), { recursive: true })
   await writeFileAtomic(filePath, content, { mode })
   await noteWritten(filePath, workspaceRoot, content)
+}
+
+/** Stamped into every gate gateBody.ts emits, whatever its language. */
+const GATE_BODY_MARKER = 'Intutic gate body'
+
+/**
+ * Writes a gate script and records its digest, so {@link gateFileState} can
+ * tell a changed gate from the one Intutic wrote. The record goes first: a
+ * watcher that sees the new gate finds its digest already there. A gate is
+ * Intutic's file whatever was at its path, so no original is kept.
+ */
+export async function writeGateFile(filePath: string, workspaceRoot: string, content: string, mode?: number): Promise<void> {
+  try {
+    const abs = node_path.resolve(filePath)
+    const base = recordBase(abs, workspaceRoot)
+    const record = (await readRecord(base)) ?? { path: abs, existed: false, recordedAt: new Date().toISOString() }
+    const writtenSha256 = sha256(content)
+    if (record.writtenSha256 !== writtenSha256) {
+      await ensureLedgerDir(node_path.dirname(base))
+      await writeFileAtomic(`${base}.json`, JSON.stringify({ ...record, writtenSha256 }, null, 2) + '\n', { mode: 0o600 })
+    }
+  } catch {
+    // Best-effort; see the module doc.
+  }
+  await writeFileAtomic(filePath, content, { mode })
+}
+
+/**
+ * Whether the gate at `filePath` is the one Intutic wrote: `intact` when this
+ * process or the ledger says so, `changed` when either names another text or
+ * the file is no gate at all. A gate from a version that recorded none is
+ * `intact` while it still says it is one.
+ */
+export async function gateFileState(filePath: string, workspaceRoot: string): Promise<'intact' | 'changed' | 'missing'> {
+  let raw: Buffer
+  try {
+    raw = await node_fs.readFile(filePath)
+  } catch {
+    return 'missing'
+  }
+  const here = lastWritten(filePath)
+  if (trustsOnlyOwnWrites()) return here !== undefined && raw.equals(Buffer.from(here)) ? 'intact' : 'changed'
+  const recorded = (await readRecord(recordBase(filePath, workspaceRoot)))?.writtenSha256
+  if (here === undefined && recorded === undefined) return raw.includes(GATE_BODY_MARKER) ? 'intact' : 'changed'
+  return sha256(raw) === recorded || (here !== undefined && raw.equals(Buffer.from(here))) ? 'intact' : 'changed'
+}
+
+/** The digest of what Intutic last wrote to `filePath`, or undefined when it never did. */
+export async function writtenDigest(filePath: string, workspaceRoot: string): Promise<string | undefined> {
+  if (!trustsOnlyOwnWrites()) return (await readRecord(recordBase(filePath, workspaceRoot)))?.writtenSha256
+  const here = lastWritten(filePath)
+  return here === undefined ? undefined : sha256(here)
 }
 
 /** The record for `filePath`, with the saved bytes when the file existed. */

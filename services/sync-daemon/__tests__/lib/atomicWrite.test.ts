@@ -27,7 +27,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   }
 })
 
-const { writeFileAtomic } = await import('../../src/lib/atomicWrite.js')
+const { lastWritten, writeFileAtomic } = await import('../../src/lib/atomicWrite.js')
 
 let dir: string
 
@@ -106,6 +106,33 @@ describe('writeFileAtomic', () => {
     done = true
     await watch
     expect([...seen]).toEqual([0o755])
+  })
+
+  it.skipIf(WIN32)('leaves a file alone that is this text already, unless its mode, its owner or a second name says otherwise', async () => {
+    const file = path.join(dir, 'same.json')
+    const inode = async () => (await fs.stat(file)).ino
+    await writeFileAtomic(file, 'text', { mode: 0o600 })
+    const first = await inode()
+    await writeFileAtomic(file, 'text', { mode: 0o600 })
+    await writeFileAtomic(file, Buffer.from('text'))
+    expect(await inode()).toBe(first)
+    expect(lastWritten(file)).toBe('text')
+
+    await writeFileAtomic(file, 'text', { mode: 0o644 })
+    const second = await inode()
+    expect(second).not.toBe(first)
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o644)
+
+    // Another name for it could be written through.
+    await fs.link(file, path.join(dir, 'other'))
+    await writeFileAtomic(file, 'text')
+    expect((await fs.stat(file)).nlink).toBe(1)
+
+    const uid = vi.spyOn(process as { getuid(): number }, 'getuid').mockReturnValue(4242)
+    const third = await inode()
+    await writeFileAtomic(file, 'text')
+    uid.mockRestore()
+    expect(await inode()).not.toBe(third)
   })
 
   it('leaves no temp file and the old content when the write fails', async () => {

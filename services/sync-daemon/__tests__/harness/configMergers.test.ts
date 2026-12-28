@@ -236,6 +236,21 @@ describe('Antigravity (Gemini CLI) ~/.gemini/settings.json', () => {
     expect(settings.hooks.BeforeTool[1].hooks[0].command).toContain('antigravity-check.sh')
   })
 
+  it.runIf(process.platform === 'win32').each(['3.3.4', 'this version'])('replaces an entry of %s that names another bash', async (version) => {
+    const settingsPath = path.join(root, '.gemini', 'settings.json')
+    await writeAntigravityHooks(root, 'http://127.0.0.1:4000', 'ws_test')
+    const settings = JSON.parse(await fs.readFile(settingsPath, 'utf-8'))
+    const now = settings.hooks.BeforeTool[0].hooks[0].command
+    const otherBash = now.replace(/& '.*?' -c/, "& 'D:\\Git\\bin\\bash.exe' -c")
+    const old = version === '3.3.4' ? `$LASTEXITCODE = 2; & 'D:\\Git\\bin\\bash.exe' -c '${/exec ''[^']*\/antigravity-check\.sh''/.exec(now)![0]}'` : otherBash
+    expect(old).not.toBe(now)
+    settings.hooks.BeforeTool[0].hooks[0].command = old
+    await fs.writeFile(settingsPath, JSON.stringify(settings))
+    await writeAntigravityHooks(root, 'http://127.0.0.1:4000', 'ws_test')
+    const after = JSON.parse(await fs.readFile(settingsPath, 'utf-8')).hooks.BeforeTool
+    expect(after.map((e: { hooks: Array<{ command: string }> }) => e.hooks[0]!.command)).toEqual([now])
+  })
+
   it('leaves a settings.json that is not plain JSON untouched', async () => {
     const settingsPath = path.join(root, '.gemini', 'settings.json')
     await fs.mkdir(path.dirname(settingsPath), { recursive: true })
@@ -385,7 +400,7 @@ describe('Hermes ~/.hermes/config.yaml', () => {
     expect(merged).toContain('# mine')
     expect(parseYaml(merged)).toEqual({
       mcp_servers: { fs: { command: 'mcp-fs' } },
-      hooks: { pre_tool_call: [{ command: win32 ? '"/home/u/.intutic/hooks/hermes-check.sh"' : '/home/u/.intutic/hooks/hermes-check.sh', timeout: 10, fail_closed: true }] },
+      hooks: { pre_tool_call: [{ command: win32 ? '"/home/u/.intutic/hooks/hermes-check.sh"' : '/home/u/.intutic/hooks/hermes-check.sh', timeout: 20, fail_closed: true }] },
     })
     expect(mergeHermesYaml(merged, '/home/u/.intutic/hooks/hermes-check.sh')).toBe(merged)
   })
@@ -395,7 +410,7 @@ describe('Hermes ~/.hermes/config.yaml', () => {
     const merged = parseYaml(mergeHermesYaml(config, '/home/my u/.intutic/hooks/hermes-check.sh')!)
     expect(merged.hooks.pre_tool_call).toEqual([
       { command: '~/.hermes/agent-hooks/scan.sh', fail_closed: true },
-      { command: win32 ? '"/home/my u/.intutic/hooks/hermes-check.sh"' : "'/home/my u/.intutic/hooks/hermes-check.sh'", timeout: 10, fail_closed: true },
+      { command: win32 ? '"/home/my u/.intutic/hooks/hermes-check.sh"' : "'/home/my u/.intutic/hooks/hermes-check.sh'", timeout: 20, fail_closed: true },
     ])
   })
 

@@ -126,7 +126,8 @@ describe('cli.md matches the registered command tree', async () => {
   it.each(commands.map(({ path, cmd }) => [path, cmd] as const))('documents `intutic %s` and every option it takes', (path, cmd) => {
     const body = sectionFor(path, all)
     expect(body, `no "## \`intutic ${path}\`" section in cli.md`).toBeDefined()
-    for (const option of cmd.options) {
+    // One `--help` hides is for Intutic's own use.
+    for (const option of cmd.options.filter((o) => !o.hidden)) {
       const flag = (option.long ?? option.short) as string
       // Whole flag only: `--json` must not be satisfied by a `--json-out`.
       const named = new RegExp(`(?<![\\w-])${flag}(?![\\w-])`)

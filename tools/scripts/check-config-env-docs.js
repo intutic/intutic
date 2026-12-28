@@ -66,7 +66,6 @@ const EXT = { rust: '.rs', ts: '.ts', python: '.py' }
  */
 const PLUGIN_ONLY = new Set([
   'INTUTIC_LOOP_BASE_COMMIT', // intutic loop verify
-  'SUDO_USER', // intutic enterprise install, through the elevation helper
 ])
 
 /** Read by a scanned source but deliberately absent from the reference. */
@@ -75,8 +74,11 @@ const INTERNAL = new Map([
   ['APPDATA', 'the operating system: the Windows data directory'],
   ['LOCALAPPDATA', 'the operating system: the Windows data directory of one machine'],
   ['PATH', 'the operating system: where the CLI finds harness binaries'],
+  ['INTUTIC_GIT_BASH', "set by `intutic gates install --system` for its own service on Windows, which has no PATH"],
   ['SUDO_USER', 'the operating system: the invoking user under sudo'],
   ['SUDO_UID', "the operating system: the invoking user's uid under sudo"],
+  ['SUDO_GID', "the operating system: the invoking user's group under sudo"],
+  ['ZDOTDIR', "zsh's own variable, honoured where zsh keeps its .zshenv"],
   ['KUBERNETES_SERVICE_HOST', 'set by Kubernetes inside a pod'],
   ['KUBERNETES_SERVICE_PORT', 'set by Kubernetes inside a pod'],
   ['CODEX_HOME', "Codex's own variable, honoured where Codex keeps its config"],

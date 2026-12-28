@@ -86,6 +86,8 @@ For environments without Node.js, download single-file precompiled binaries dire
 * 🐧 Linux (arm64): `intutic-proxy-linux-arm64` (proxy only)
 * 🍎 macOS (Apple Silicon): `cli-macos-arm64` / `intutic-proxy-darwin-arm64`
 * 💻 macOS (Intel): `cli-macos-x64` / `intutic-proxy-darwin-x64`
+
+These programs run without Node.js, but most [gates they install](/reference/cli#intutic-gates-install) need it: an agent starts them with `node`.
 :::
 
 <!-- ENTERPRISE_ONLY_START -->
@@ -345,8 +347,12 @@ the agent with `intutic exec -- <agent>`, which sets these variables for that
 process.
 
 `intutic start` also keeps the installed gates current: when a rule set under
-`.intutic/sops/` changes, it rewrites them (`intutic start --no-gates` leaves
-them alone).
+`.intutic/sops/` changes, it rewrites them, and when anything else changes a
+gate or turns it off, it [puts it back](/reference/cli#intutic-start)
+(`intutic start --no-gates` leaves them alone). To keep the gates without the proxy
+running, install the service: `intutic daemon install --gates`. For gates that no program of
+yours can change or stop, run
+[`sudo intutic gates install --system`](/reference/cli#system-gates) (on Windows without `sudo`).
 
 Now, every LLM API call and tool execution is evaluated pre-flight.
 

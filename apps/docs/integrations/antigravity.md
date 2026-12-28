@@ -55,12 +55,14 @@ Antigravity runs hooks from `~/.gemini/config/hooks.json` (all your projects) an
     "PreToolUse": [
       {
         "matcher": "*",
-        "hooks": [{ "type": "command", "command": "node \"/path/to/project/.intutic/hooks/antigravity-cli-check.js\"" }]
+        "hooks": [{ "type": "command", "command": "answer=$(node \"/path/to/project/.intutic/hooks/antigravity-cli-check.js\") && …", "timeout": 86400 }]
       }
     ]
   }
 }
 ```
+
+The rest of the command refuses the call when the gate gives no answer, which Antigravity itself takes for a yes.
 
 The gate reads Antigravity's tool calls by their own names and arguments: `run_command` with `CommandLine`, `write_to_file` and `replace_file_content` with `TargetFile`. For a call it allows, the gate prints `{}`, a result with no decision in it, so the permission prompts you set in Antigravity still apply. Antigravity ranks a result with no decision below every decision, so it never overrides another hook's answer either. Each documented decision would change what you see: `allow` approves the call past your prompts, and `ask` or `force_ask` prompts for calls you let run. Antigravity CLI is the exception: it refuses a call whose hook printed no decision (1.4.7), so under the CLI the gate answers an allowed call with `{"decision":"allow"}`, and the CLI's own permission prompts do not ask about it. The gate recognises the CLI by its hook payload, whose paths are under `~/.gemini/antigravity-cli/`.
 
@@ -76,14 +78,14 @@ Gemini CLI runs command hooks registered under `hooks.BeforeTool` in `~/.gemini/
     "BeforeTool": [
       {
         "matcher": ".*",
-        "hooks": [{ "name": "intutic-governance", "type": "command", "command": "bash \"/path/to/project/.intutic/hooks/antigravity-check.sh\"" }]
+        "hooks": [{ "name": "intutic-governance", "type": "command", "command": "…; if intutic=$(bash \"/path/to/project/.intutic/hooks/antigravity-check.sh\" 2>&1); then …", "timeout": 86400000 }]
       }
     ]
   }
 }
 ```
 
-On Windows, where Gemini CLI runs hooks through PowerShell, the command names Git's `bash` by its full path. The gate needs [Git for Windows](https://gitforwindows.org): without it, every tool call is refused.
+The rest of the command refuses the call when the gate gives no answer. On Windows, where Gemini CLI runs hooks through PowerShell, the command names Git's `bash` by its full path. The gate needs [Git for Windows](https://gitforwindows.org): without it, every tool call is refused.
 
 Gemini CLI's shell tool is `run_shell_command`; a hold such as `review_before: action:deploy` applies to the commands it runs.
 

@@ -41,7 +41,7 @@ Intutic is a **transparent governance layer** that sits between your AI agents a
 
 Everything above the dashed box works with no account and no control plane:
 
-- **Tool calls.** `intutic gates install` compiles `.intutic/sops/` into a gate and a rules file for each harness and into the policy snapshot every gate reads (`~/.intutic/hooks/policy-snapshot.rules`); `intutic start` writes them again whenever `.intutic/sops/` changes. Before each tool call runs, the harness's hook gate, or a [gate SDK](/reference/gate-sdk) in your agent's code, decides it locally from the snapshot.
+- **Tool calls.** `intutic gates install` compiles `.intutic/sops/` into a gate and a rules file for each harness and into the policy snapshot every gate reads (`~/.intutic/hooks/policy-snapshot.rules`); `intutic start` writes them again whenever `.intutic/sops/` changes, and [puts them back](/reference/harness-security-matrix#kept-in-force) when anything else changes them. Before each tool call runs, the harness's hook gate, or a [gate SDK](/reference/gate-sdk) in your agent's code, decides it locally from the snapshot.
 - **Model calls.** The proxy on `:4000` checks each request (DLP, WASM/Rego rules, the SOPs it re-reads from `.intutic/sops/` every 30 seconds, anomaly detectors, the machine's daily spend cap) before forwarding it, and its response gate checks the tool calls in each response before the agent sees them.
 - **`decide:` rules.** A SOP rule that needs judgement is asked of a decide engine you host, on this machine or your own network. The gates ask it about a tool call every deterministic check allowed; the proxy asks it about a response's tool calls and, for `on: response` rules, its text. See [Decide](/guide/decide).
 - **Decision traffic.** Your own app's calls to a decision model (`/v1/systemone`, `/v1/decisions`) go through the proxy too: DLP on the state, the egress policy, a version pin and a local log. See [Decision Traffic](/guide/decision-traffic).
@@ -56,7 +56,7 @@ Every LLM request from your agents flows through the Intutic proxy. The proxy is
 |---------|-------------|-----------|
 | Cursor | `.cursor/hooks.json`, `~/.cursor/hooks.json` | Project and user hooks; see [Cursor](/integrations/cursor) |
 | Claude Code | `.claude/settings.json`, `~/.claude/settings.json` | PreToolUse hook and deny rules |
-| Windsurf | `~/.codeium/windsurf/hooks.json`, `.windsurf/hooks.json`, Windsurf's user `settings.json` | Cascade hooks + HTTP proxy setting |
+| Windsurf | `~/.codeium/windsurf/hooks.json`, `.windsurf/hooks.json`, `.devin/hooks.v1.json`, Windsurf's user `settings.json` | Cascade hooks + HTTP proxy setting |
 | Aider | `.aider.conf.yml` | `openai-api-base`, and `ANTHROPIC_BASE_URL` under `set-env` |
 | Antigravity | `~/.gemini/settings.json`, `~/.gemini/config/hooks.json` | BeforeTool / PreToolUse hooks |
 | Codex | `~/.codex/config.toml`, `~/.codex/hooks.json`, `.codex/hooks.json`, `.env.intutic` | `openai_base_url`, a PreToolUse hook, and `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` for shells that source the env file |

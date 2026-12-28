@@ -30,7 +30,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { createLogger } from '@intutic/logger'
-import { keepOriginal } from '../disconnect/originals.js'
+import { keepOriginal, writeGateFile } from '../disconnect/originals.js'
 import { newIso } from '@intutic/id'
 import { HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { emitJsGate, emitJsFailClosedPrelude } from './gateBody.js'
@@ -75,14 +75,15 @@ export function systemHooksDirFor(platform: NodeJS.Platform): string {
  * script is `cursor-check.js`; see the note in `writeCursorHooks` below).
  *
  * @param hookScriptPath - Absolute path to the pre-tool-check script.
+ * @param command        - What runs it, when that is not the `node` on PATH.
  */
-export function buildHooksConfig(hookScriptPath: string): { version: number; hooks: Record<string, CursorHookEntry[]> } {
+export function buildHooksConfig(hookScriptPath: string, command = `node "${hookScriptPath}"`): { version: number; hooks: Record<string, CursorHookEntry[]> } {
   return {
     version: 1,
     hooks: Object.fromEntries(
       HOOK_EVENTS.map(({ event, matcher }) => [
         event,
-        [{ command: `node "${hookScriptPath}"`, ...(matcher ? { matcher } : {}), timeout: HOOK_TIMEOUT_SECONDS, failClosed: true }],
+        [{ command, ...(matcher ? { matcher } : {}), timeout: HOOK_TIMEOUT_SECONDS, failClosed: true }],
       ]),
     ),
   }
@@ -128,7 +129,7 @@ export function mergeHooksConfig(existing: Record<string, unknown>, hookScriptPa
  * The pre-tool-check.js script content — receives JSON context from Cursor
  * on stdin, exits 0 to allow or exits 2 to block.
  */
-function buildHookScript(proxyUrl: string, workspaceRoot: string, workspaceId: string): string {
+export function buildCursorGate(proxyUrl: string, workspaceRoot: string, workspaceId: string): string {
   const hookEventsLog = path.join(workspaceRoot, '.intutic', 'events', 'hook-events.jsonl')
   return `#!/usr/bin/env node
 /**
@@ -290,7 +291,7 @@ export async function writeCursorHooks(
   const hookScriptPath = path.join(hookScriptDir, 'cursor-check.js')
 
   // Write the hook script
-  await writeFileAtomic(hookScriptPath, buildHookScript(proxyUrl, workspaceRoot, workspaceId), { mode: 0o755 })
+  await writeGateFile(hookScriptPath, workspaceRoot, buildCursorGate(proxyUrl, workspaceRoot, workspaceId), 0o755)
 
   // 1. Project-level: .cursor/hooks.json
   const projectCursorDir = path.join(workspaceRoot, '.cursor')

@@ -611,6 +611,11 @@ export const NO_GATE: ReadonlyArray<{
   { file: 'gooseHardener.ts', harness: 'goose', why: 'applies immutable flags to gooseHooks’ output; emits no gate' },
   { file: 'mcpAutoWrite.ts', harness: null, why: 'registers MCP servers; not a tool-call gate' },
   {
+    file: 'systemGates.ts',
+    harness: null,
+    why: 'puts the gates of seven harnesses above in files for an administrator to install; the gates are those writers’ own',
+  },
+  {
     file: 'gateKind.ts',
     harness: null,
     why:

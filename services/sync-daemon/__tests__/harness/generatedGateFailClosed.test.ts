@@ -228,6 +228,13 @@ for (const g of bashGates) {
       ).toMatch(/gate crashed/)
     })
 
+    it('ends with the status it is given for an allowed call, and with 2 for a refused one', async () => {
+      const gate = [join(roots.get(g.name)!, g.artifact), '--allowed', '77']
+      expect((await runProcess('bash', gate, { input: BENIGN, env: gateEnv(g) })).status).toBe(77)
+      const refused = JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'echo x > .intutic/hooks/x' } })
+      expect((await runProcess('bash', gate, { input: refused, env: gateEnv(g) })).status).toBe(2)
+    })
+
     it('refuses unparseable stdin with exit 2 and a logged tool_blocked', async () => {
       const r = await runRaw(g, 'this is not json {{{')
       expect(
@@ -423,6 +430,25 @@ describe('bash deadline refusal', () => {
     expect(r.signal ?? null, r.stderr).toBeNull()
     expect(r.status, r.stderr).toBe(2)
     expect(r.stderr).toMatch(/BLOCKED: GATE_DEADLINE/)
+  })
+})
+
+// Node reads a script below a package.json with "type": "module" as an ES module. Up to 3.3.4 every gate crashed
+// there, and so refused every call.
+describe('in a project whose scripts are ES modules', () => {
+  it.each([...jsExit2Gates, ...jsCancelGates].map((g) => [g.name, g] as const))('%s: decides', async (_name, g) => {
+    const manifest = join(roots.get(g.name)!, 'package.json')
+    writeFileSync(manifest, '{ "type": "module" }')
+    try {
+      const allowed = await runRaw(g, BENIGN)
+      expect(allowed.status, allowed.stderr).toBe(0)
+      expect(sawCancel(allowed).cancelled, allowed.stdout).toBe(false)
+      const refused = await runRaw(g, JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'echo x > .intutic/hooks/x' } }))
+      expect(refused.status === 2 || sawCancel(refused).cancelled).toBe(true)
+      expect(refused.stdout + refused.stderr).not.toContain('gate crashed')
+    } finally {
+      rmSync(manifest)
+    }
   })
 })
 

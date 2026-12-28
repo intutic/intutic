@@ -9,6 +9,9 @@ import {
   buildMcpUnit,
   buildProxyPlist,
   buildProxyUnit,
+  buildGatesPlist,
+  buildGatesScript,
+  buildGatesUnit,
   proxyServiceEnv,
   serviceEgressOptions,
   proxySystemdSteps,
@@ -18,6 +21,7 @@ import {
   checkRootPrivileges,
   ElevationRequiredError
 } from './install-daemon.js'
+import { taskXml } from '../lib/windowsTask.js'
 
 // launchd and systemd only: the command says so on Windows.
 describe.skipIf(process.platform === 'win32')('Daemon Installer Configuration Builder', () => {
@@ -252,6 +256,31 @@ describe.skipIf(process.platform === 'win32')('Daemon Installer Configuration Bu
     })
   })
 
+  describe('gates service', () => {
+    const opts = { argv: ['/opt/node & co/bin/node', '/opt/intutic/dist/cli.js'], env: { CODEX_HOME: '/Users/me/my codex' } }
+
+    it('the plist runs `gates watch` with nothing but the folders the shell had set', () => {
+      const plist = buildGatesPlist(opts)
+      expect(plist).toContain('<string>ai.intutic.gates</string>')
+      expect(plist).toContain(
+        '<string>/opt/node &amp; co/bin/node</string>\n    <string>/opt/intutic/dist/cli.js</string>\n    <string>gates</string>\n    <string>watch</string>',
+      )
+      expect(plist).toContain('<key>KeepAlive</key>\n  <true/>')
+      expect(plist).toContain('<key>RunAtLoad</key>')
+      expect(plist).toContain('<key>CODEX_HOME</key>\n    <string>/Users/me/my codex</string>')
+      expect(plist).toContain('.intutic/logs/gates.log')
+    })
+
+    it('the systemd unit does too, with a path that has a space in it quoted', () => {
+      const unit = buildGatesUnit(opts)
+      expect(unit).toContain('ExecStart="/opt/node & co/bin/node" /opt/intutic/dist/cli.js gates watch\n')
+      expect(unit).toContain('Environment="CODEX_HOME=/Users/me/my codex"\n')
+      expect(unit).toContain('Restart=always')
+      expect(unit).toContain('WantedBy=default.target')
+      expect(getServicePaths(false, 'gates', 'linux').targetPath).toContain('.config/systemd/user/intutic-gates.service')
+    })
+  })
+
   describe('checkRootPrivileges', () => {
     it('does not throw when system level flag is false', () => {
       expect(() => checkRootPrivileges(false)).not.toThrow()
@@ -262,6 +291,18 @@ describe.skipIf(process.platform === 'win32')('Daemon Installer Configuration Bu
         expect(() => checkRootPrivileges(true)).toThrow(ElevationRequiredError)
       }
     })
+  })
+})
+
+describe('gates service on Windows', () => {
+  it('the Windows script does too, and starts it again, with a % in a path kept as it is', () => {
+    const script = buildGatesScript({ argv: ['C:\\Program Files\\nodejs\\node.exe', 'C:\\100%\\cli.js'], env: { CODEX_HOME: 'D:\\my codex' } })
+    expect(script).toContain('\r\nset "CODEX_HOME=D:\\my codex"\r\n:again\r\n"C:\\Program Files\\nodejs\\node.exe" "C:\\100%%\\cli.js" "gates" "watch" >>"')
+    expect(script).toMatch(/\r\ngoto again\r\n$/)
+    const task = taskXml({ name: 'x', description: 'a & b', sid: 'S-1-5-21-1', argv: ['conhost.exe', '--headless', 'cmd.exe', '/c', 'C:\\my home\\x.cmd'] })
+    expect(task).toContain('<Arguments>--headless cmd.exe /c "C:\\my home\\x.cmd"</Arguments>')
+    expect(task).toContain('<Description>a &amp; b</Description>')
+    expect(task).toContain('<LogonType>InteractiveToken</LogonType>')
   })
 })
 
@@ -280,7 +321,8 @@ describe('every daemon entry point is reachable from the CLI', () => {
   // Comments stripped before matching. The first version of this test passed
   // for `installMcpDaemon` while the wiring was neutralised, because a comment
   // in cli.ts named the function — prose about a call is not a call.
-  const cliSrc = readFileSync(join(here, '..', 'cli.ts'), 'utf8')
+  // gates.ts: `gates install --system` brings a service with it.
+  const cliSrc = (readFileSync(join(here, '..', 'cli.ts'), 'utf8') + readFileSync(join(here, 'gates.ts'), 'utf8'))
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/^\s*\/\/.*$/gm, '')
 

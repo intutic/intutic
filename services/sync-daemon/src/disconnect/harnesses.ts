@@ -53,7 +53,7 @@ import { PI_AGENT_DIR, PI_EXTENSION_FILE, PI_EXTENSION_MARKER } from '../harness
 import { hermesHome } from '../harness/hermesHooks.js'
 import { CLINE_WINDOWS_HOOK } from '../harness/clineHooks.js'
 import { unharden } from '../harness/gooseHardener.js'
-import { pruneLedger, readOriginal, sha256 } from './originals.js'
+import { forgetOriginal, pruneLedger, readOriginal, sha256 } from './originals.js'
 import { ENV_INTUTIC_WRITERS } from '../configWriter.js'
 import {
   allEdits,
@@ -120,13 +120,17 @@ async function intuticFile(plan: DisconnectPlan, file: string): Promise<void> {
 
 /** Deletes gate scripts from a workspace's (or the home) `.intutic/hooks/`. */
 async function gateScripts(plan: DisconnectPlan, root: string, names: readonly string[]): Promise<void> {
-  for (const name of names) await intuticFile(plan, join(root, '.intutic', 'hooks', name))
+  for (const name of names) {
+    const file = join(root, '.intutic', 'hooks', name)
+    await intuticFile(plan, file)
+    plan.quiet(file, () => forgetOriginal(file, root))
+  }
   plan.removeIfEmpty(join(root, '.intutic', 'hooks'))
 }
 
 /** A rules file Intutic writes whole, with the generated header first. */
 async function rulesFile(plan: DisconnectPlan, file: string, workspaceRoot: string): Promise<void> {
-  await reverseOwnedFile(plan, file, workspaceRoot, startsWithRulesHeader)
+  await reverseOwnedFile(plan, file, workspaceRoot, startsWithRulesHeader, { mayHoldEdits: true })
 }
 
 /** A rules file of Intutic's own that may open with the product's front matter (`alwaysApply: true`, ...). */
@@ -156,8 +160,8 @@ async function json(
 }
 
 /** `{ hooks: { <event>: [{ matcher, hooks: [{ command }] }] } }`, the Claude-Code-style shape. */
-function removeGateEntries(doc: JsonObject, ctx: ReverseContext, events: readonly string[], script: string): boolean {
-  return allEdits(...events.map((event) => removeFromArray(doc, ['hooks', event], isGateEntry(script), ctx.original)))
+function removeGateEntries(doc: JsonObject, ctx: ReverseContext, events: readonly string[], script: string, at: string[] = ['hooks']): boolean {
+  return allEdits(...events.map((event) => removeFromArray(doc, [...at, event], isGateEntry(script), ctx.original)))
 }
 
 /**
@@ -415,6 +419,7 @@ const windsurf: HarnessReverser = async (plan, ctx) => {
     await rulesFile(plan, join(root, '.windsurfrules'), root)
     await gateScripts(plan, root, ['windsurf-check.js'])
     await cascadeHooks(plan, join(root, '.windsurf', 'hooks.json'), root)
+    await json(plan, join(root, '.devin', 'hooks.v1.json'), root, (doc, c) => removeGateEntries(doc, c, ['PreToolUse'], 'windsurf-check.js', []), true)
   })
   await cascadeHooks(plan, join(home(), '.codeium', 'windsurf', 'hooks.json'), home())
   await cascadeHooks(plan, join(home(), '.codeium', 'hooks.json'), home())

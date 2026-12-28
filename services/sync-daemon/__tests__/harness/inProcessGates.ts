@@ -67,7 +67,7 @@ export async function runInProcessGate(
           "let stdin = ''; for await (const chunk of process.stdin) stdin += chunk;",
           'const args = JSON.parse(stdin);',
           'const plugin = (await import(pathToFileURL(file).href)).default;',
-          "if (typeof plugin !== 'function' || typeof plugin.server !== 'function') { console.error('wrong plugin shape'); process.exit(4); }",
+          "if (typeof plugin !== 'object' || typeof plugin.id !== 'string' || typeof plugin.server !== 'function' || typeof plugin.setup !== 'function') { console.error('wrong plugin shape'); process.exit(4); }",
           'const hooks = await plugin.server({ directory: process.cwd() });',
           "const hook = hooks && hooks['tool.execute.before'];",
           "if (typeof hook !== 'function') { console.error('no tool.execute.before hook'); process.exit(4); }",

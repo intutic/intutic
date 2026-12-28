@@ -40,14 +40,14 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { createLogger } from '@intutic/logger'
-import { keepOriginal } from '../disconnect/originals.js'
+import { keepOriginal, writeGateFile } from '../disconnect/originals.js'
 import { newIso } from '@intutic/id'
-import { GEMINI_CLI_GATE_ID, HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
+import { GEMINI_CLI_GATE_ID, OPEN_HOOK_TIMEOUT_SECONDS, SHELL_HOOK_TIMEOUT_SECONDS } from '@intutic/shared-types'
 import { emitShellGate, SHELL_EXTRACT, emitShellFailClosed } from './gateBody.js'
 import { readJsonObjectForMerge } from './jsonMergeTarget.js'
 import { writeFileAtomic } from '../lib/atomicWrite.js'
 import { hookHostFallback } from '../lib/hookHost.js'
-import { powershellGate } from '../lib/gateBash.js'
+import { geminiGate, isPowershellGate, powershellGate } from '../lib/gateBash.js'
 
 const log = createLogger('sync-antigravity-hooks')
 
@@ -130,6 +130,13 @@ exit 0
 }
 
 /**
+ * What bash reads before the first word of a command. Gemini CLI takes
+ * variables from a project's `.env` file, and with one of these the gate would
+ * never start; what its entry says wins.
+ */
+export const GEMINI_SHELL_ENV = { BASH_ENV: '', SHELLOPTS: '' }
+
+/**
  * The `BeforeTool` entry that registers the gate: a catch-all matcher, since
  * the gate decides from the arguments and a tool name nobody anticipated is
  * still evaluated. Shared with the MDM manifest, so the two cannot drift.
@@ -143,14 +150,17 @@ export function buildGeminiBeforeToolEntry(hookScriptPath: string): Record<strin
       name: 'intutic-governance',
       type: 'command',
       command: geminiGateCommand(hookScriptPath),
-      timeout: HOOK_TIMEOUT_SECONDS * 1000,
+      timeout: OPEN_HOOK_TIMEOUT_SECONDS * 1000,
+      ...(process.platform === 'win32' ? {} : { env: GEMINI_SHELL_ENV }),
     }],
   }
 }
 
-/** Gemini CLI runs a hook through PowerShell on Windows and bash elsewhere. */
+/** Gemini CLI runs a hook through PowerShell on Windows and bash elsewhere, and the call when a signal ended the hook. */
 function geminiGateCommand(hookScriptPath: string, args = ''): string {
-  return process.platform === 'win32' ? powershellGate(hookScriptPath, args) : `bash ${JSON.stringify(hookScriptPath)}${args}`
+  if (process.platform === 'win32') return powershellGate(hookScriptPath, args)
+  const command = `bash ${JSON.stringify(hookScriptPath)}`
+  return args ? command + args : geminiGate(command)
 }
 
 /**
@@ -167,7 +177,7 @@ export function buildGeminiAfterToolEntry(hookScriptPath: string): Record<string
       name: 'intutic-governance-outcome',
       type: 'command',
       command: geminiGateCommand(hookScriptPath, ' --event post'),
-      timeout: HOOK_TIMEOUT_SECONDS * 1000,
+      timeout: SHELL_HOOK_TIMEOUT_SECONDS * 1000,
     }],
   }
 }
@@ -207,7 +217,7 @@ export async function writeAntigravityHooks(
   // ── 2. Write hook script ───────────────────────────────────────────────────
 
   const hookScriptPath = path.join(hookScriptDir, 'antigravity-check.sh')
-  await writeFileAtomic(hookScriptPath, buildAntigravityCheckScript(proxyUrl, workspaceRoot, workspaceId), { mode: 0o755 })
+  await writeGateFile(hookScriptPath, workspaceRoot, buildAntigravityCheckScript(proxyUrl, workspaceRoot, workspaceId), 0o755)
 
   log.info({ action: 'antigravity_hook_script_written', path: hookScriptPath }, 'Antigravity hook script written')
 
@@ -227,7 +237,8 @@ export async function writeAntigravityHooks(
 
   // De-duplicated by command, so repeated syncs replace this entry rather than
   // stacking copies, and every hook the user registered is kept. On Windows the
-  // same gate may name another bash, or be the plain `bash` of 3.3.0.
+  // same gate may name another bash or be the plain `bash` of 3.3.0. Up to 3.3.4
+  // the line only starts the gate.
   const ours = (args: string) => (entry: unknown): boolean => {
     if (typeof entry !== 'object' || entry === null) return false
     const inner = ((entry as Record<string, unknown>).hooks as unknown[]) ?? []
@@ -236,9 +247,8 @@ export async function writeAntigravityHooks(
       inner.every((h: unknown) => {
         const command = typeof h === 'object' && h !== null ? (h as Record<string, unknown>).command : undefined
         if (typeof command !== 'string') return false
-        if (command === `bash ${JSON.stringify(hookScriptPath)}${args}`) return true
-        const afterBash = (c: string): string => c.slice(c.indexOf(' -c '))
-        return process.platform === 'win32' && afterBash(command) === afterBash(powershellGate(hookScriptPath, args))
+        if (process.platform === 'win32' && isPowershellGate(command, hookScriptPath, args)) return true
+        return command === `bash ${JSON.stringify(hookScriptPath)}${args}` || command === geminiGateCommand(hookScriptPath, args)
       })
     )
   }

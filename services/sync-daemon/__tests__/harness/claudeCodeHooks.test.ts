@@ -85,6 +85,7 @@ describe('Claude Code PreToolUse Hooks Compiler', () => {
 
     const settings = JSON.parse(await node_fs.readFile(settingsPath, 'utf-8'))
     expect(settings.permissions?.deny).toContain('Bash')
+    expect(settings.permissions?.deny).toEqual(expect.arrayContaining(['PowerShell', 'Monitor']))
     expect(settings.permissions?.deny).toContain('Write')
     expect(settings.permissions?.deny).toContain('Bash(*rm -rf **)')
     expect(settings.permissions?.deny).toContain('Bash(*drop database*)')
@@ -132,8 +133,10 @@ describe('Claude Code PreToolUse Hooks Compiler', () => {
       expect(settings.model).toBe('opus')
       expect(settings.hooks.Stop).toEqual([])
       expect(settings.hooks.PreToolUse[0]).toEqual(mine)
-      // Bash, Edit, Write, MultiEdit and mcp__.* — once each.
-      expect(settings.hooks.PreToolUse).toHaveLength(6)
+      // Once each, and PowerShell too: on Windows it is a tool of its own, which no `Bash` entry covers.
+      const tools = (event: string) => settings.hooks[event].map((h: { matcher: string }) => h.matcher)
+      expect(tools('PreToolUse').slice(1)).toEqual(['Bash', 'PowerShell', 'Monitor', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'mcp__.*'])
+      expect([tools('PostToolUse'), tools('PostToolUseFailure')]).toEqual([['Bash|PowerShell'], ['Bash|PowerShell']])
     } finally {
       await node_fs.rm(tempRoot, { recursive: true, force: true })
     }
@@ -150,7 +153,7 @@ describe('Claude Code PreToolUse Hooks Compiler', () => {
       await updatePreToolUseHooks(tempRoot, mockSops)
 
       const settings = JSON.parse(await node_fs.readFile(settingsPath, 'utf-8'))
-      expect(settings.hooks.PreToolUse).toHaveLength(5)
+      expect(settings.hooks.PreToolUse).toHaveLength(8)
       expect(JSON.stringify(settings)).not.toContain('proj')
     } finally {
       await node_fs.rm(tempRoot, { recursive: true, force: true })

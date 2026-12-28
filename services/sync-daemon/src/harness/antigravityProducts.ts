@@ -43,7 +43,7 @@ async function exists(p: string): Promise<boolean> {
 }
 
 /** Whether an executable named `bin` is in one of PATH's directories. */
-async function onPath(bin: string, pathEnv: string): Promise<boolean> {
+export async function onPath(bin: string, pathEnv: string): Promise<boolean> {
   const names = process.platform === 'win32' ? [`${bin}.cmd`, `${bin}.exe`, bin] : [bin]
   for (const dir of pathEnv.split(node_path.delimiter)) {
     if (!dir) continue

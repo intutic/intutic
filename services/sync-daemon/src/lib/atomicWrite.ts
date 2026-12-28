@@ -42,12 +42,39 @@ export interface AtomicWriteOptions {
 /** Per-process counter, so two writes from one process never share a temp name. */
 let sequence = 0
 
+/** What this process last wrote to each path, for {@link lastWritten}. */
+const written = new Map<string, string>()
+
+/**
+ * The text this process last wrote to `file`, or undefined when it never did.
+ * The settings guard compares a changed file with it.
+ */
+export function lastWritten(file: string): string | undefined {
+  return written.get(file)
+}
+
+let ownWritesOnly = false
+
+/**
+ * For the watcher an administrator's service runs: the ledger and the verified
+ * snapshot are files of the user it guards against, so from now on only what
+ * this process wrote itself says how a file should read.
+ */
+export function trustOnlyOwnWrites(): void {
+  ownWritesOnly = true
+}
+
+export function trustsOnlyOwnWrites(): boolean {
+  return ownWritesOnly
+}
+
 /**
  * Replaces `file` with `content` atomically: a unique temp file in the same
  * directory (a rename is only atomic within one filesystem), written, given
  * its final mode, flushed to disk, then renamed over the target. On any
  * failure the temp file is removed and the error rethrown; the target is then
- * untouched. The parent directory must exist.
+ * untouched. The parent directory must exist. A file that is `content` already
+ * is left alone.
  */
 export async function writeFileAtomic(
   file: string,
@@ -56,6 +83,10 @@ export async function writeFileAtomic(
 ): Promise<void> {
   const target = options.followSymlink ? await linkTarget(file) : file
   const mode = options.mode ?? (await currentMode(target))
+  if (await says(target, content, mode)) {
+    if (typeof content === 'string') written.set(file, content)
+    return
+  }
   // pid + counter is unique among live writers; the random part keeps a temp
   // left behind by a crashed process whose pid came round again from
   // colliding. `wx` refuses an existing path, a planted symlink included.
@@ -70,10 +101,27 @@ export async function writeFileAtomic(
     await handle.close()
     handle = undefined
     await renameOver(tmp, target, content, mode)
+    if (typeof content === 'string') written.set(file, content)
   } catch (err) {
     await handle?.close().catch(() => undefined)
     await fs.rm(tmp, { force: true }).catch(() => undefined)
     throw err
+  }
+}
+
+/**
+ * Whether `file` is this text already, in a file of this user's with no second
+ * name. Then it stays: where an agent has it as a read-only mount
+ * (`exec --lock-gates` on Linux, the sandbox), Linux takes the mount away when
+ * the file is replaced. Never on Windows, which has no `getuid`.
+ */
+async function says(file: string, content: string | Uint8Array, mode: number | undefined): Promise<boolean> {
+  try {
+    const stat = await fs.lstat(file)
+    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || (stat.mode & 0o7777) !== mode) return false
+    return (await fs.readFile(file)).equals(Buffer.from(content))
+  } catch {
+    return false
   }
 }
 
@@ -88,7 +136,9 @@ async function linkTarget(file: string): Promise<string> {
 
 async function currentMode(file: string): Promise<number | undefined> {
   try {
-    return (await fs.stat(file)).mode & 0o7777
+    const mode = (await fs.stat(file)).mode & 0o7777
+    // One its owner may not read is as good as none: kept, it would close the new file too.
+    return mode & 0o400 ? mode : undefined
   } catch {
     return undefined
   }
@@ -113,7 +163,8 @@ async function renameOver(tmp: string, target: string, content: string | Uint8Ar
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code ?? ''
       if (process.platform !== 'win32' || !WINDOWS_RENAME_CODES.has(code)) throw err
-      if (attempt === 1) await fs.chmod(target, 0o666).catch(() => undefined)
+      // Each time: another writer may have put a read-only one there since.
+      await fs.chmod(target, 0o666).catch(() => undefined)
       if (attempt >= WINDOWS_RENAME_ATTEMPTS) break
       await new Promise((resolve) => setTimeout(resolve, 25 * 2 ** attempt))
     }
