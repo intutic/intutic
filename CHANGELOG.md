@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.6] - 2026-12-28
+
 ### Changed
 
 - **With `intutic exec --lock-gates` on Linux, a locked file that your editor replaces is locked again within about a second.** Until now it stayed unlocked for the running agent. This needs Linux 5.12 or later and Perl.
