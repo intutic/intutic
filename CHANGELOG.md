@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The docs container no longer reads as unhealthy while it works.** Its health check used `localhost`, which can mean an IPv6 address, and the server inside listens on IPv4 only.
+
 ## [3.3.6] - 2026-12-28
 
 ### Changed
