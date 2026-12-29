@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.8] - 2026-12-29
+
 ### Fixed
 
 - **The proxy no longer hangs when its Valkey is replaced.** An attempt to connect had no time limit, so one sent to the old address held up every request for more than a minute after the new Valkey was up. Each attempt now ends after a second, and a command after five.
