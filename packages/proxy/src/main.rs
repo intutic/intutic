@@ -547,8 +547,8 @@ async fn main() -> anyhow::Result<()> {
         ));
     }
 
-    // When falling back is allowed, the probe is bounded. `ConnectionManager`
-    // retries with exponential backoff, which takes ~9s even on an immediate
+    // When falling back is allowed, the probe is bounded. `connect_valkey`
+    // retries, which takes ~5s even on an immediate
     // connection-refused — silent dead air on first run for precisely the
     // no-Docker user this fallback exists for. Managed deployments keep the
     // full retry budget, since there the connection is required and worth
