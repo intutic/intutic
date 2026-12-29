@@ -884,7 +884,7 @@ impl LocalStore for ValkeyStore {
         let mut conn = self.conn();
         let channel = format!("intutic:traces:{}", trace.workspace_id);
         let payload = serde_json::to_string(trace)?;
-        publish_or_queue(&mut conn, self.outbox.as_ref(), &channel, "trace", &payload).await?;
+        publish_or_queue(&mut conn, self.outbox.as_ref(), &channel, "trace", &payload).await;
 
         if !trace.session_id.is_empty() && trace.session_id != "unknown" {
             let live_channel = format!("trace:live:{}", trace.session_id);
@@ -1460,7 +1460,7 @@ async fn publish_anomaly(
     rule: Option<&super::RuleRefusalWire>,
 ) {
     let payload = anomaly_payload(workspace_id, description, rule).to_string();
-    let _ = publish_or_queue(
+    publish_or_queue(
         &mut conn,
         outbox,
         "intutic:system_anomalies",
@@ -1470,19 +1470,52 @@ async fn publish_anomaly(
     .await;
 }
 
+/// How often, a second apart, a message nobody got is sent again. When Valkey is
+/// replaced, the control plane listens again a few seconds after it is back.
+const PUBLISH_RETRIES: usize = 5;
+
 /// `PUBLISH`, and queue the message for the control plane when nobody got it.
+/// Without a queue it is sent again in the background; the caller never waits.
 async fn publish_or_queue(
+    conn: &mut ConnectionManager,
+    outbox: Option<&Outbox>,
+    channel: &str,
+    kind: &'static str,
+    payload: &str,
+) {
+    if taken(conn, outbox, channel, kind, payload).await {
+        return;
+    }
+    let (mut conn, outbox) = (conn.clone(), outbox.cloned());
+    let (channel, payload) = (channel.to_owned(), payload.to_owned());
+    tokio::spawn(async move {
+        for _ in 0..PUBLISH_RETRIES {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            if taken(&mut conn, outbox.as_ref(), &channel, kind, &payload).await {
+                return;
+            }
+        }
+        // Not a warning: a proxy without a control plane has no listener.
+        tracing::debug!(channel, kind, "Nobody received a message");
+    });
+}
+
+/// Whether somebody received the message, or it now waits in the queue.
+async fn taken(
     conn: &mut ConnectionManager,
     outbox: Option<&Outbox>,
     channel: &str,
     kind: &str,
     payload: &str,
-) -> redis::RedisResult<()> {
-    let receivers: i64 = conn.publish(channel, payload).await?;
-    match outbox {
-        Some(outbox) if receivers == 0 => outbox.add(kind, payload).await,
-        _ => Ok(()),
+) -> bool {
+    let sent = match (conn.publish(channel, payload).await, outbox) {
+        (Ok(0), Some(outbox)) => outbox.add(kind, payload).await.map(|()| 1),
+        (receivers, _) => receivers,
+    };
+    if let Err(e) = &sent {
+        tracing::warn!(error = %e, kind, "Could not publish to Valkey");
     }
+    matches!(sent, Ok(1i64..))
 }
 
 /// The message itself: the fields every anomaly has, plus `wasm_rule` for a

@@ -34,10 +34,32 @@ pub fn redact_url(url: &str) -> String {
     format!("{}{masked}{}", &url[..authority_start], &url[at..])
 }
 
+/// One connection attempt. An upgrade replaces the Valkey pod, and for a moment
+/// a connection still goes to the old one's address, where nobody answers.
+const VALKEY_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
+/// One command. A request must not wait for ever on a Valkey that went away
+/// without closing the connection.
+// shortcut: this client keeps its connection after a time-out, so a machine that
+// vanished without closing it costs errors until TCP gives up; when that
+// matters, replace the connection after a time-out.
+const VALKEY_RESPONSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// While Valkey is down, a request waits for this many attempts, each after a
+/// random pause of up to [`VALKEY_RETRY_PAUSE_MS`], and is then refused.
+const VALKEY_RETRIES: usize = 20;
+const VALKEY_RETRY_PAUSE_MS: u64 = 500;
+
 /// Connect to Valkey (Redis-compatible)
 pub async fn connect_valkey(url: &str) -> anyhow::Result<Arc<redis::aio::ConnectionManager>> {
     let client = redis::Client::open(url)?;
-    let manager = redis::aio::ConnectionManager::new(client).await?;
+    let manager = redis::aio::ConnectionManager::new_with_backoff_and_timeouts(
+        client,
+        1, // the pause does not grow
+        VALKEY_RETRY_PAUSE_MS,
+        VALKEY_RETRIES,
+        VALKEY_RESPONSE_TIMEOUT,
+        VALKEY_CONNECT_TIMEOUT,
+    )
+    .await?;
     Ok(Arc::new(manager))
 }
 
