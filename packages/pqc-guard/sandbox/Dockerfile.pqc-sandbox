@@ -1,0 +1,29 @@
+# Intutic AI Hardened PQC Verification Sandbox (intutic/sandbox:pqc)
+# Non-root, loopback-only container bundling Rust-compiled intutic-pqc-guard,
+# Go 1.24+ (native crypto/mlkem + tls.X25519MLKEM768) pre-compiled verifier,
+# and Debian Trixie OpenSSL 3.5+ LTS (native FIPS 203/204/205).
+# No ports are exposed publicly (interop tests bind strictly to 127.0.0.1 inside the sandbox).
+FROM rust:slim-trixie AS rust-builder
+WORKDIR /src
+COPY Cargo.toml ./
+COPY src ./src
+RUN cargo build --release
+
+FROM golang:1.25-trixie AS go-builder
+WORKDIR /go-src
+COPY sandbox/go_pqc_verify/go.mod sandbox/go_pqc_verify/main.go ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /usr/local/bin/go-pqc-verify .
+
+FROM debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates openssl python3 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 --shell /usr/sbin/nologin intutic
+
+COPY --from=rust-builder /src/target/release/intutic-pqc-guard /usr/local/bin/intutic-pqc-guard
+COPY --from=go-builder /usr/local/bin/go-pqc-verify /usr/local/bin/go-pqc-verify
+COPY sandbox/verify_pqc_interop.py /opt/intutic/sandbox/verify_pqc_interop.py
+
+USER 10001:10001
+WORKDIR /workspace
+ENTRYPOINT ["intutic-pqc-guard"]

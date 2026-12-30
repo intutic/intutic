@@ -43,6 +43,7 @@ PROXY_REFUSALS: Dict[str, Tuple[int, str]] = {
     "TOOL_DENIED": (200, "kill"),
     "SSO_GROUP": (200, "kill"),
     "SQL_GUARD": (200, "kill"),
+    "PQC_GUARD": (200, "kill"),
     "PREREQUISITE_UNMET": (200, "kill"),
     "OUT_OF_SCOPE": (200, "kill"),
     "COMMAND_NOT_ALLOWED": (200, "kill"),

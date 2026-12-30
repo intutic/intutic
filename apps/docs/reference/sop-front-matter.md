@@ -40,6 +40,7 @@ construction — the model may ignore it.
 | `max_calls:` | `A <= N` | Refuses the N+1th call of A. |
 | `forbid_with:` | `taint(), token` | Refuses the two together in one request. |
 | `sql_guard:` | `refuse` or `warn`, with `sql_allow_dsns:` | Refuses (or logs) destructive SQL in a shell call aimed at a database not on the allowlist. See [Destructive SQL](#destructive-sql). |
+| `pqc_guard:` | `refuse` or `warn`, with `pqc_locked_paths:` | Refuses (or logs) legacy/draft PQC cryptography, Lean 4 proof-verification backdoors, locked-spec edits, or verification-bypass flags. See [PQC and proof guard](#pqc-guard). |
 | `hook_rule:` | one JSON object per line | Refuses a tool call by tool name and argument literals. See [Hook rules](#hook-rules). |
 | `decide:` | one JSON object per line | Narrow questions a self-hosted model answers about a tool call or a response; the hook gates and gate SDKs refuse, allow or ask a person from the answers, and the gateway evaluates both kinds. See [Decide rules](#decide-rules). |
 | `closed_lanes:` | `irreversible`, `reversible_wide` | Holds every action in the listed reversibility lanes for human approval, as `review_before:` does. See [Lanes](#lanes). |
@@ -161,8 +162,8 @@ back to shadow.
 `mode:` counts only at the top level of the front matter, with no
 indentation. An indented `mode: shadow` belongs to some nested block and
 leaves the SOP enforcing. The same holds for every key that can only weaken a
-SOP: `roles:`, `risk_tier:`, `sql_guard:`, `sql_allow_dsns:` and
-`intutic_enforced:`. Keys that add a rule, such as `deny_tools:`, count at any
+SOP: `roles:`, `risk_tier:`, `sql_guard:`, `sql_allow_dsns:`, `pqc_guard:`,
+`pqc_locked_paths:` and `intutic_enforced:`. Keys that add a rule, such as `deny_tools:`, count at any
 indentation.
 
 Scoping (`roles:`) still applies to a shadow SOP exactly as it does to an
@@ -368,6 +369,38 @@ from a program (`python -c …`), and migration tools (`prisma migrate reset`,
 `rails db:drop`) — none of these are SQL-client invocations, and a migration
 command passes untouched. The response gate must be on
 (`intutic_settings.response_gate.enabled`, the default); with it off, so is this.
+
+## PQC and proof guard {#pqc-guard}
+
+```yaml
+---
+pqc_guard: refuse
+pqc_locked_paths: Challenge.lean, comparator.json, cbom-baseline.json
+---
+```
+
+Off unless a SOP covering the node's role declares it. When on, the response
+gate inspects file-write and shell tool calls before the harness receives them
+against seven deterministic rules (`PQC-001` through `PQC-006` and `PROOF-001`):
+net-new quantum-vulnerable primitives (`RSA`, `DSA`, `DH`, `SHA-1`, `MD5`),
+pre-FIPS Kyber/Dilithium draft identifiers, TLS key-share configurations omitting
+hybrid `X25519MLKEM768` / `SecP256r1MLKEM768`, unhedged random-nonce ECDSA,
+hand-rolled lattice NTT arithmetic, undersized database/buffer schemas for
+`ML-DSA` / `ML-KEM` payloads, Lean 4 proof-verification backdoors (`sorry`,
+`axiom`, `native_decide`, `opaque`, `unsafe`, `partial def`, `#eval`,
+totalized junk-value fallbacks, `@[implemented_by]`, `@[extern]`), writes to
+locked specification files, and `--no-verify` / `--inadvisably-no-sandbox`
+bypass flags.
+
+| Key | Values |
+| :--- | :--- |
+| `pqc_guard:` | `refuse` (withhold the call with `PQC_GUARD`, rule `pqc_guard.<RULE_ID>`) or `warn` (forward it and log). An unrecognised value enforces as `refuse` and is reported at load. |
+| `pqc_locked_paths:` | Comma-separated path suffixes protected against agent writes in addition to the built-in locked specification files (`Challenge.lean`, `ChallengeDefs.lean`, `comparator.json`, `cbom-baseline.json`). Writing `pqc_locked_paths:` without `pqc_guard:` turns the guard on at `refuse`. |
+
+When several SOPs apply, the strictest severity wins and locked path lists are
+combined. Under `mode: shadow`, matches are logged without withholding the call.
+Requires the response gate (`intutic_settings.response_gate.enabled`, on by
+default).
 
 ## Allowed commands {#allowed-commands}
 

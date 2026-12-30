@@ -1,0 +1,20 @@
+[package]
+name = "intutic-pqc-guard"
+version = "0.1.2"
+edition = "2021"
+authors = ["Intutic <eng@intutic.dev>"]
+description = "Zero-dependency deterministic PQC migration CBOM, Quantum-Debt Ratchet, and <1ms AI coding-agent circuit breaker (by Intutic AI)"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "intutic_pqc_guard"
+path = "src/lib.rs"
+
+[[bin]]
+name = "intutic-pqc-guard"
+path = "src/main.rs"
+
+[dependencies]
+# Zero external crates by design: eliminates supply-chain risk, ReDoS backtracking,
+# and runtime dependencies while executing agent tool hooks in < 0.25 ms.

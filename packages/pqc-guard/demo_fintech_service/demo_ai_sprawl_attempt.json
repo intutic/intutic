@@ -1,0 +1,7 @@
+{
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "demo_fintech_service/after/payments_signer.go",
+    "content": "package payments\nimport \"crypto/tls\"\nfunc BadAgentFix() *tls.Config {\n\treturn &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519Kyber768Draft00}}\n}\n"
+  }
+}

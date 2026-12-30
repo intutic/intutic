@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "packages/pqc-guard",
     "packages/proxy",
 ]
 resolver = "2"

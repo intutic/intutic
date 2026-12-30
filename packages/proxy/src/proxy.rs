@@ -5897,6 +5897,16 @@ async fn handle_proxy_call(
             true,
         ))
         .collect();
+    let pqc_guard_policies: Vec<crate::plugins::pqc_guard::PqcGuardPolicy> = gov
+        .pqc_guard
+        .clone()
+        .into_iter()
+        .chain(crate::sops::pqc_guard_from(
+            &shadow_mode_sops,
+            &node.agent_role,
+            true,
+        ))
+        .collect();
 
     // Session-scoped, not node-scoped — see RequestContext::sandbox_attested's
     // doc comment. Resolved here, once, like the other control-plane reads
@@ -8729,6 +8739,7 @@ async fn handle_proxy_call(
         let denied_tools_clone = wasm_ctx.denied_tools.clone();
         let sso_group_gate_clone = sso_group_gate.clone();
         let sql_guard_policies_clone = sql_guard_policies.clone();
+        let pqc_guard_policies_clone = pqc_guard_policies.clone();
         let hook_rule_set_clone = hook_rule_set.clone();
         let decide_rules_clone = Arc::clone(&decide_rules);
         let arg_gates_clone = arg_gates.clone();
@@ -8841,16 +8852,21 @@ async fn handle_proxy_call(
                     || sql_guard_policies_clone
                         .iter()
                         .any(crate::plugins::sql_guard::SqlGuardPolicy::refuses)
+                    || pqc_guard_policies_clone
+                        .iter()
+                        .any(crate::plugins::pqc_guard::PqcGuardPolicy::refuses)
                     || !arg_gates_clone.is_empty()
                     || (response_gate_cfg.fail_closed
                         && decide_rules_clone.has_enforcing_tool_rules()));
             let mut sql_hold = (response_gate_cfg.enabled
                 && (!sql_guard_policies_clone.is_empty()
+                    || !pqc_guard_policies_clone.is_empty()
                     || !hook_rule_set_clone.is_empty()
                     || !decide_tools.is_empty()
                     || !arg_gates_clone.is_empty()))
             .then(|| {
                 crate::plugins::sql_guard::StreamHold::new(sql_guard_policies_clone.clone())
+                    .with_pqc_guard(pqc_guard_policies_clone.clone())
                     .with_hook_rules(hook_rule_set_clone.clone())
                     .with_decide_tools(
                         decide_tools,
@@ -9134,6 +9150,14 @@ async fn handle_proxy_call(
                                         }
                                     }
                                     for v in &step.notes {
+                                        tracing::warn!(
+                                            workspace_id = %workspace_id_clone,
+                                            session_id = %session_id_clone,
+                                            "{}",
+                                            v.log_message()
+                                        );
+                                    }
+                                    for v in &step.pqc_notes {
                                         tracing::warn!(
                                             workspace_id = %workspace_id_clone,
                                             session_id = %session_id_clone,
@@ -11154,6 +11178,25 @@ async fn handle_proxy_call(
             );
         }
         denial
+    })
+    .or_else(|| {
+        // Argument-level: deterministic PQC migration & ProofGuard enforcement
+        // (`pqc_guard:` in SOP front matter) on model-emitted file writes and
+        // shell calls.
+        let (denial, notes) = crate::plugins::response_gate::gate_response_pqc(
+            &state.config.intutic_settings.response_gate,
+            parsed_response.as_ref(),
+            &pqc_guard_policies,
+        );
+        for v in notes {
+            tracing::warn!(
+                workspace_id = %workspace_id,
+                session_id = %session_id,
+                "{}",
+                v.log_message()
+            );
+        }
+        denial
     });
     // Hook-rule guardrails: evaluated whatever the gates above decided, so
     // their shadow rules are reported on every response that carried a call;
@@ -11193,6 +11236,7 @@ async fn handle_proxy_call(
             match rg::gate_response(cfg, None, &wasm_ctx.denied_tools)
                 .or_else(|| rg::gate_response_sso_groups(cfg, None, sso_group_gate.as_ref()))
                 .or_else(|| rg::gate_response_sql(cfg, None, &sql_guard_policies).0)
+                .or_else(|| rg::gate_response_pqc(cfg, None, &pqc_guard_policies).0)
                 .or_else(|| rg::gate_response_hook_rules(cfg, None, &hook_rule_set).0)
                 .or_else(|| rg::gate_response_args(cfg, None, &arg_gates))
             {

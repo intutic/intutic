@@ -88,6 +88,8 @@ pub enum Code {
     SsoGroup,
     /// Destructive SQL against a database `sql_allow_dsns` does not admit.
     SqlGuard,
+    /// A file-write or shell call blocked by the deterministic PQC & ProofGuard rule (`pqc_guard:`).
+    PqcGuard,
     /// The response did not parse while a tool policy was in force.
     ResponseUnparseable,
     /// Output DLP found content it could not redact without breaking the body.
@@ -105,11 +107,12 @@ pub enum Code {
 }
 
 impl Code {
-    pub const ALL: [Code; 9] = [
+    pub const ALL: [Code; 10] = [
         Code::CostGateExceeded,
         Code::ToolDenied,
         Code::SsoGroup,
         Code::SqlGuard,
+        Code::PqcGuard,
         Code::ResponseUnparseable,
         Code::OutputDlp,
         Code::PrerequisiteUnmet,
@@ -123,6 +126,7 @@ impl Code {
             Code::ToolDenied => "TOOL_DENIED",
             Code::SsoGroup => "SSO_GROUP",
             Code::SqlGuard => "SQL_GUARD",
+            Code::PqcGuard => "PQC_GUARD",
             Code::ResponseUnparseable => "RESPONSE_UNPARSEABLE",
             Code::OutputDlp => "OUTPUT_DLP",
             Code::PrerequisiteUnmet => "PREREQUISITE_UNMET",
@@ -567,7 +571,8 @@ mod tests {
     fn the_new_codes_name_themselves() {
         assert_eq!(Code::PrerequisiteUnmet.as_str(), "PREREQUISITE_UNMET");
         assert_eq!(Code::OutOfScope.as_str(), "OUT_OF_SCOPE");
-        assert_eq!(Code::ALL.len(), 9);
+        assert_eq!(Code::PqcGuard.as_str(), "PQC_GUARD");
+        assert_eq!(Code::ALL.len(), 10);
     }
 
     #[test]

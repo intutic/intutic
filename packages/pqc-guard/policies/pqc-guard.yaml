@@ -1,0 +1,57 @@
+version: "1.0"
+name: "intutic-pqc-guard"
+provider: "intutic.ai"
+mode: "ratchet"
+
+compliance_profiles:
+  - nsa-cnsa-2.0
+  - nist-fips-203-204-205
+  - eu-dora-nis2
+  - cert-in-pqc
+
+approved_primitives:
+  kem:
+    - "ML-KEM-768"
+    - "ML-KEM-1024"
+    - "X25519MLKEM768"
+    - "SecP256r1MLKEM768"
+  signatures:
+    - "ML-DSA-65"
+    - "ML-DSA-87"
+    - "SLH-DSA-SHA2-128s"
+    - "SLH-DSA-SHA2-256s"
+  symmetric:
+    - "AES-256-GCM"
+    - "ChaCha20-Poly1305"
+  hashes:
+    - "SHA-256"
+    - "SHA-384"
+    - "SHA-512"
+    - "SHA3-256"
+    - "SHA3-512"
+  transition_classical_only_if_hedged:
+    - primitive: "ECDSA-P256"
+      require: "RFC6979_OR_FIPS186_5_HEDGED"
+
+rules:
+  - id: "PQC-001"
+    severity: "BLOCK"
+    description: "Block net-new quantum-vulnerable primitives (RSA, DSA, DH, classical ECDH/ECDSA, SHA-1, MD5)."
+  - id: "PQC-002"
+    severity: "BLOCK"
+    description: "Block obsolete pre-FIPS draft names (X25519Kyber768Draft00, Kyber512/768/1024, Dilithium2/3/5)."
+  - id: "PQC-003"
+    severity: "BLOCK"
+    description: "Block silent hybrid TLS downgrades omitting X25519MLKEM768 / SecP256r1MLKEM768."
+  - id: "PQC-004"
+    severity: "BLOCK"
+    description: "Block unhedged random-nonce ECDSA; require RFC 6979 / FIPS 186-5 hedged signing during PQC transition."
+  - id: "PQC-005"
+    severity: "BLOCK"
+    description: "Block custom hand-rolled lattice NTT or modular crypto math outside approved FIPS libraries."
+  - id: "PQC-006"
+    severity: "BLOCK"
+    description: "Block PQC payload-size cliffs (<2048B SQL columns or <1024B fixed buffers for ML-DSA/ML-KEM artifacts)."
+  - id: "PROOF-001"
+    severity: "BLOCK"
+    description: "Block Lean 4 proof-cheating backdoors (sorry, axiom, native_decide, opaque, unsafe, partial def, #eval, totalized junk-value fallbacks, implemented_by, csimp, extern), challenge-solution import coupling, and locked spec edits."

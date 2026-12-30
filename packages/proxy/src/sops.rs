@@ -37,6 +37,7 @@
 use crate::decide::DecideDecl;
 use crate::plugins::anomaly::actions::LaneClass;
 use crate::plugins::hook_rules::HookRuleDecl;
+use crate::plugins::pqc_guard::{PqcGuardPolicy, PqcGuardSeverity};
 use crate::plugins::sql_guard::{SqlGuardPolicy, SqlGuardSeverity};
 use crate::store::{LocalStore, PinScope, PinnedSopBlock};
 use crate::wasm::context::RiskLevel;
@@ -299,6 +300,13 @@ pub struct Sop {
     /// `sql_allow_dsns:` — target patterns destructive SQL may run against.
     /// Case is kept as written; matching lowercases both sides.
     pub sql_allow_dsns: Vec<String>,
+    /// `pqc_guard: refuse|warn` — deterministic PQC migration & ProofGuard rule
+    /// (`plugins::pqc_guard`). `None` means this SOP leaves it off.
+    /// Set to `Refuse` when only `pqc_locked_paths:` is written.
+    pub pqc_guard: Option<PqcGuardSeverity>,
+    /// `pqc_locked_paths:` — extra locked specification/baseline path globs
+    /// enforced alongside `DEFAULT_LOCKED_GLOBS`.
+    pub pqc_locked_paths: Vec<String>,
     /// `hook_rule: {json}` — one per line: a hook-rule guardrail, enforced on
     /// the tool calls in a model's response (`plugins::hook_rules`). A line
     /// that does not parse is kept as [`HookRuleDecl::Unreadable`], which
@@ -393,6 +401,8 @@ struct FrontMatter {
     mode: SopMode,
     sql_guard: Option<SqlGuardSeverity>,
     sql_allow_dsns: Vec<String>,
+    pqc_guard: Option<PqcGuardSeverity>,
+    pqc_locked_paths: Vec<String>,
     hook_rules: Vec<HookRuleDecl>,
     decide_rules: Vec<DecideDecl>,
     scope_paths_mode: CheckMode,
@@ -481,6 +491,27 @@ fn parse_sql_guard(front: &str, any_allowlist: bool) -> (Option<SqlGuardSeverity
             ),
         },
         None if any_allowlist => (Some(SqlGuardSeverity::Refuse), None),
+        None => (None, None),
+    }
+}
+
+/// `pqc_guard: refuse|warn`, with any parse error.
+///
+/// Mirrors [`parse_sql_guard`]: a typo fails closed as `refuse` and reports the
+/// parse error; declaring `pqc_locked_paths:` alone also enables `refuse`.
+fn parse_pqc_guard(front: &str, any_locked: bool) -> (Option<PqcGuardSeverity>, Option<String>) {
+    let raw = top_level_values(front, "pqc_guard:")
+        .next()
+        .map(|v| v.trim().trim_matches(['"', '\'']).to_string());
+    match raw {
+        Some(v) => match PqcGuardSeverity::parse(&v) {
+            Ok(sev) => (Some(sev), None),
+            Err(e) => (
+                Some(PqcGuardSeverity::Refuse),
+                Some(format!("pqc_guard: {e}")),
+            ),
+        },
+        None if any_locked => (Some(PqcGuardSeverity::Refuse), None),
         None => (None, None),
     }
 }
@@ -694,6 +725,8 @@ fn parse_front_matter(raw: &str) -> FrontMatter {
     // Patterns keep their case as written; the matcher lowercases both sides.
     let sql_allow_dsns = top_level_list("sql_allow_dsns:", false);
     let (sql_guard, sql_guard_error) = parse_sql_guard(front, !sql_allow_dsns.is_empty());
+    let pqc_locked_paths = top_level_list("pqc_locked_paths:", false);
+    let (pqc_guard, pqc_guard_error) = parse_pqc_guard(front, !pqc_locked_paths.is_empty());
 
     FrontMatter {
         roles: top_level_list("roles:", true),
@@ -723,6 +756,8 @@ fn parse_front_matter(raw: &str) -> FrontMatter {
         forbid_with: cooccur.0,
         sql_guard,
         sql_allow_dsns,
+        pqc_guard,
+        pqc_locked_paths,
         // One rule per line, never split on commas: the value is JSON.
         hook_rules: front
             .lines()
@@ -750,6 +785,7 @@ fn parse_front_matter(raw: &str) -> FrontMatter {
             e.extend(counts.1);
             e.extend(cooccur.1);
             e.extend(sql_guard_error);
+            e.extend(pqc_guard_error);
             e.extend(lld75_errors);
             e
         },
@@ -1015,6 +1051,7 @@ pub(crate) fn parse_sop_content(
         && fm.max_calls.is_empty()
         && fm.forbid_with.is_empty()
         && fm.sql_guard.is_none()
+        && fm.pqc_guard.is_none()
         && fm.hook_rules.is_empty()
         && fm.decide_rules.is_empty()
         && fm.plan_approval.is_none()
@@ -1091,6 +1128,8 @@ pub(crate) fn parse_sop_content(
         mode: fm.mode,
         sql_guard: fm.sql_guard,
         sql_allow_dsns: fm.sql_allow_dsns,
+        pqc_guard: fm.pqc_guard,
+        pqc_locked_paths: fm.pqc_locked_paths,
         hook_rules: fm.hook_rules,
         decide_rules: fm.decide_rules,
         scope_paths_mode: fm.scope_paths_mode,
@@ -1509,7 +1548,7 @@ mod enforceability_tests {
 /// `actions.rs` — one place, or they drift.
 const ENFORCING_FIELDS: &str = "deny_tools, allow_harnesses, plan_steps, scope_paths, allow_commands, \
      review_before, requires_before, forbid_after, max_calls, forbid_with, sql_guard, sql_allow_dsns, \
-     closed_lanes, plan_approval, node_kind, hook_rule or decide";
+     pqc_guard, pqc_locked_paths, closed_lanes, plan_approval, node_kind, hook_rule or decide";
 
 /// Does this SOP declare anything the proxy can act on?
 ///
@@ -1536,6 +1575,7 @@ fn is_enforceable(sop: &Sop) -> bool {
         || !sop.max_calls.is_empty()
         || !sop.forbid_with.is_empty()
         || sop.sql_guard.is_some()
+        || sop.pqc_guard.is_some()
         || !sop.hook_rules.is_empty()
         || !sop.decide_rules.is_empty()
         || !sop.closed_lanes.is_empty()
@@ -2032,6 +2072,8 @@ pub struct GovernanceFields {
     /// on the response side (`plugins::response_gate`), not by a detector —
     /// see `plugins::sql_guard` for why.
     pub sql_guard: Option<SqlGuardPolicy>,
+    /// Deterministic PQC migration & ProofGuard rule in force (`pqc_guard:`).
+    pub pqc_guard: Option<PqcGuardPolicy>,
     pub governance_block: Option<String>,
     /// Any applicable SOP says `scope_paths_mode: enforce`.
     pub scope_paths_enforce: bool,
@@ -2157,6 +2199,7 @@ pub fn governance_fields_with_lanes(
         forbid_with,
         allowed_harnesses: collect_harnesses(sops, role),
         sql_guard: sql_guard_from(sops, role, false),
+        pqc_guard: pqc_guard_from(sops, role, false),
         governance_block: render(sops, role),
         scope_paths_enforce: applicable().any(|s| s.scope_paths_mode == CheckMode::Enforce),
         plan_steps_enforce: applicable().any(|s| s.plan_steps_mode == CheckMode::Enforce),
@@ -2243,6 +2286,29 @@ pub fn sql_guard_from(sops: &[Sop], role: &str, shadow: bool) -> Option<SqlGuard
         severity,
         allow: patterns(SopScope::Workspace),
         org_allow: patterns(SopScope::Org),
+        shadow,
+    })
+}
+
+/// Resolve the active deterministic PQC & ProofGuard policy for `role`.
+///
+/// Strictest declared severity wins (`Refuse > Warn`), and locked path globs
+/// union monotonically across workspace and org SOPs (restriction-monotonic).
+pub fn pqc_guard_from(sops: &[Sop], role: &str, shadow: bool) -> Option<PqcGuardPolicy> {
+    let applicable: Vec<&Sop> = sops
+        .iter()
+        .filter(|s| s.pqc_guard.is_some() && s.applies_to(role))
+        .collect();
+    let severity = applicable.iter().filter_map(|s| s.pqc_guard).max()?;
+    let mut locked_paths: Vec<String> = applicable
+        .iter()
+        .flat_map(|s| s.pqc_locked_paths.iter().cloned())
+        .collect();
+    locked_paths.sort();
+    locked_paths.dedup();
+    Some(PqcGuardPolicy {
+        severity,
+        locked_paths,
         shadow,
     })
 }
@@ -2953,6 +3019,8 @@ mod tests {
             forbid_with: Vec::new(),
             sql_guard: None,
             sql_allow_dsns: Vec::new(),
+            pqc_guard: None,
+            pqc_locked_paths: Vec::new(),
             hook_rules: Vec::new(),
             decide_rules: Vec::new(),
             ..Default::default()
@@ -3279,6 +3347,8 @@ mod tests {
                 forbid_with: Vec::new(),
                 sql_guard: None,
                 sql_allow_dsns: Vec::new(),
+                pqc_guard: None,
+                pqc_locked_paths: Vec::new(),
                 hook_rules: Vec::new(),
                 decide_rules: Vec::new(),
                 ..Default::default()
@@ -3487,6 +3557,8 @@ mod render_determinism_tests {
             forbid_with: Vec::new(),
             sql_guard: None,
             sql_allow_dsns: Vec::new(),
+            pqc_guard: None,
+            pqc_locked_paths: Vec::new(),
             hook_rules: Vec::new(),
             decide_rules: Vec::new(),
             ..Default::default()
@@ -4459,6 +4531,8 @@ mod deny_tests {
             forbid_with: Vec::new(),
             sql_guard: None,
             sql_allow_dsns: Vec::new(),
+            pqc_guard: None,
+            pqc_locked_paths: Vec::new(),
             hook_rules: Vec::new(),
             decide_rules: Vec::new(),
             ..Default::default()
@@ -4557,6 +4631,8 @@ mod harness_policy_tests {
                 forbid_with: Vec::new(),
                 sql_guard: None,
                 sql_allow_dsns: Vec::new(),
+                pqc_guard: None,
+                pqc_locked_paths: Vec::new(),
                 hook_rules: Vec::new(),
                 decide_rules: Vec::new(),
                 ..Default::default()
@@ -4580,6 +4656,8 @@ mod harness_policy_tests {
                 forbid_with: Vec::new(),
                 sql_guard: None,
                 sql_allow_dsns: Vec::new(),
+                pqc_guard: None,
+                pqc_locked_paths: Vec::new(),
                 hook_rules: Vec::new(),
                 decide_rules: Vec::new(),
                 ..Default::default()
@@ -4647,6 +4725,8 @@ mod plan_step_tests {
                 forbid_with: Vec::new(),
                 sql_guard: None,
                 sql_allow_dsns: Vec::new(),
+                pqc_guard: None,
+                pqc_locked_paths: Vec::new(),
                 hook_rules: Vec::new(),
                 decide_rules: Vec::new(),
                 ..Default::default()
@@ -4670,6 +4750,8 @@ mod plan_step_tests {
                 forbid_with: Vec::new(),
                 sql_guard: None,
                 sql_allow_dsns: Vec::new(),
+                pqc_guard: None,
+                pqc_locked_paths: Vec::new(),
                 hook_rules: Vec::new(),
                 decide_rules: Vec::new(),
                 ..Default::default()
@@ -4706,6 +4788,8 @@ mod plan_step_tests {
             forbid_with: Vec::new(),
             sql_guard: None,
             sql_allow_dsns: Vec::new(),
+            pqc_guard: None,
+            pqc_locked_paths: Vec::new(),
             hook_rules: Vec::new(),
             decide_rules: Vec::new(),
             ..Default::default()
@@ -4798,6 +4882,8 @@ mod scope_and_review_tests {
             forbid_with: Vec::new(),
             sql_guard: None,
             sql_allow_dsns: Vec::new(),
+            pqc_guard: None,
+            pqc_locked_paths: Vec::new(),
             hook_rules: Vec::new(),
             decide_rules: Vec::new(),
             ..Default::default()
@@ -4827,6 +4913,8 @@ mod scope_and_review_tests {
             forbid_with: Vec::new(),
             sql_guard: None,
             sql_allow_dsns: Vec::new(),
+            pqc_guard: None,
+            pqc_locked_paths: Vec::new(),
             hook_rules: Vec::new(),
             decide_rules: Vec::new(),
             ..Default::default()
@@ -4929,6 +5017,8 @@ mod sop_status_snapshot_tests {
             forbid_with: Vec::new(),
             sql_guard: None,
             sql_allow_dsns: Vec::new(),
+            pqc_guard: None,
+            pqc_locked_paths: Vec::new(),
             hook_rules: Vec::new(),
             decide_rules: Vec::new(),
             ..Default::default()
