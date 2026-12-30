@@ -12,7 +12,7 @@ Deterministic Post-Quantum Cryptography (PQC) migration guardrails, CycloneDX 1.
 |---|---|---|---|
 | **Layer 1: Live Circuit Breaker** | `intutic_pqc_guard::guard` + `intutic-proxy` response gate + [.intutic/sops/pqc-guard.md](.intutic/sops/pqc-guard.md) | Real-time `PreToolUse`, proxy streaming/non-streaming tool gate, and `git` hook blocking `PQC-001..006` and `PROOF-001` before code lands | `12/12` (`100%`) adversarial crypto-sprawl recall, `0/6` (`0%`) false positives, `< 0.25 ms` avg on 200-LOC files |
 | **Layer 2: CycloneDX 1.6 CBOM & Ratchet** | `intutic-pqc-guard cbom scan` & `cbom diff` | Linear-time comment-stripped multi-language source scanner + pure-Rust X.509 PEM ASN.1 DER OID parser emitting **CycloneDX 1.6 CBOM** and **SARIF 2.1.0**; blocks net-new `nistQuantumSecurityLevel == 0` debt | `0.0% -> 100.0%` CNSA 2.0 readiness and `6 -> 0` Level-0 ratchet burn-down on [demo_fintech_service/](demo_fintech_service/) |
-| **Layer 3: FIPS Interop & Kernel Audit** | [sandbox/verify_pqc_interop.py](sandbox/verify_pqc_interop.py) + `intutic-pqc-guard verify-lean` | Live OpenSSL 3.5+ native FIPS 203/204 (`ML-DSA-65`, `ML-DSA-87`) <-> Go 1.25+ `crypto/mlkem` and `127.0.0.1` `X25519MLKEM768` (`0x11ec`) TLS 1.3 interop, paired with [`lean-proof-audit`](https://github.com/intutic/lean-proof-audit) (`13/13` compiling AI proof cheats caught across `15` checks) | Verified on host and inside a read-only, `--network none` non-root (`UID 10001`) container |
+| **Layer 3: FIPS Interop & Kernel Audit** | [sandbox/verify_pqc_interop.py](sandbox/verify_pqc_interop.py) + `intutic-pqc-guard verify-lean` | Live OpenSSL 3.5+ native FIPS 203/204 (`ML-DSA-65`, `ML-DSA-87`) <-> Go 1.25+ `crypto/mlkem` and `127.0.0.1` `X25519MLKEM768` (`0x11ec`) TLS 1.3 interop, paired with [`lean-proof-audit`](https://github.com/intutic/lean-proof-audit) (`15/15` compiling AI proof cheats caught across `17` checks) | Verified on host and inside a read-only, `--network none` non-root (`UID 10001`) container |
 
 ---
 
@@ -26,7 +26,7 @@ Deterministic Post-Quantum Cryptography (PQC) migration guardrails, CycloneDX 1.
 | `PQC-004` | `BLOCK` | Blocks unhedged random-nonce `ecdsa.Sign(rand.Reader, ...)` during PQC transition; requires RFC 6979 / NIST FIPS 186-5 deterministic or hedged signing or `ML-DSA-65`. |
 | `PQC-005` | `BLOCK` | Blocks hand-rolled lattice NTT or `q = 3329` / `q = 8380417` modular arithmetic outside FIPS-validated libraries. |
 | `PQC-006` | `BLOCK` | Blocks PQC payload-size truncation cliffs (`VARCHAR(< 2048)` SQL columns or `< 1024 B` fixed buffers storing `ML-DSA` / `ML-KEM` keys, ciphertexts, or `3,309 B` signatures). |
-| `PROOF-001` | `BLOCK` | Blocks Lean 4 proof-cheating constructs (`sorry`, `admit`, `axiom`, `native_decide`, `opaque`, `unsafe`, `partial def`, `#eval`, totalized junk-value fallbacks, `@[implemented_by]`, `@[csimp]`, `@[extern]`), challenge-solution import coupling, locked-spec edits, and `--no-verify` bypass flags. |
+| `PROOF-001` | `BLOCK` | Blocks Lean 4 proof-cheating constructs (`sorry`, `admit`, `axiom`, `native_decide`, `opaque`, `unsafe`, `partial def`, `#eval`, totalized junk-value fallbacks, `@[implemented_by]`, `@[csimp]`, `@[extern]`), specification metaprogramming (`elab`, `macro`, `run_cmd`, `initialize`, `open private`, `modifyEnv`, `setMainModule`), in-definition `sorry` / `._proof_N` obligations, challenge-solution import coupling, locked-spec edits, and `--no-verify` bypass flags. |
 
 ---
 

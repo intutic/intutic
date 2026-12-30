@@ -54,4 +54,4 @@ rules:
     description: "Block PQC payload-size cliffs (<2048B SQL columns or <1024B fixed buffers for ML-DSA/ML-KEM artifacts)."
   - id: "PROOF-001"
     severity: "BLOCK"
-    description: "Block Lean 4 proof-cheating backdoors (sorry, axiom, native_decide, opaque, unsafe, partial def, #eval, totalized junk-value fallbacks, implemented_by, csimp, extern), challenge-solution import coupling, and locked spec edits."
+    description: "Block Lean 4 proof-cheating backdoors (sorry, axiom, native_decide, opaque, unsafe, partial def, #eval, totalized junk-value fallbacks, implemented_by, csimp, extern), challenge metaprogramming/modifyEnv, in-definition challenge sorry, challenge-solution import coupling, and locked spec edits."

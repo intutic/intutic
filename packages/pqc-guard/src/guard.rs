@@ -198,12 +198,68 @@ pub fn evaluate_write(file_path: &str, content: &str, locked_globs: &[&str]) -> 
             || base_name.starts_with("Challenge")
             || base_name.ends_with("Challenge.lean"))
             && !base_name.ends_with("Defs.lean");
+        let mut in_challenge_def_block = false;
 
         for (idx, raw_line) in stripped.lines().enumerate() {
             let line_no = idx + 1;
             let line = raw_line.trim();
             if line.is_empty() {
                 continue;
+            }
+            if is_challenge_spec {
+                let starts_def = line.starts_with("def ")
+                    || line.starts_with("noncomputable def ")
+                    || line.starts_with("abbrev ")
+                    || line.starts_with("noncomputable abbrev ")
+                    || line.starts_with("instance ")
+                    || line.starts_with("structure ")
+                    || line.starts_with("class ");
+                let starts_nondef = line.starts_with("theorem ")
+                    || line.starts_with("lemma ")
+                    || line.starts_with("example ")
+                    || line.starts_with("namespace ")
+                    || line.starts_with("section ")
+                    || line == "end"
+                    || line.starts_with("end ");
+                if starts_def {
+                    in_challenge_def_block = true;
+                } else if starts_nondef {
+                    in_challenge_def_block = false;
+                }
+
+                let has_chal_metaprog = line.starts_with("elab ")
+                    || line.starts_with("elab_rules")
+                    || line.starts_with("macro ")
+                    || line.starts_with("macro_rules")
+                    || line.starts_with("syntax ")
+                    || line.starts_with("run_cmd")
+                    || line.starts_with("initialize ")
+                    || line.starts_with("builtin_initialize ")
+                    || line.contains("open private ")
+                    || has_word(line, "modifyEnv")
+                    || has_word(line, "setMainModule");
+                if has_chal_metaprog {
+                    violations.push(GuardViolation {
+                        rule_id: "PROOF-001".to_string(),
+                        severity: "BLOCK".to_string(),
+                        file: file_path.to_string(),
+                        line: line_no,
+                        message: "Challenge specification metaprogramming or `Environment` mutation (`elab`/`macro`/`run_cmd`/`open private`/`modifyEnv`) is forbidden (`CHALLENGE_METAPROGRAMMING_MUTATION`).".to_string(),
+                    });
+                }
+                if in_challenge_def_block
+                    && (has_word(line, "sorry")
+                        || has_word(line, "admit")
+                        || has_word(line, "sorryAx"))
+                {
+                    violations.push(GuardViolation {
+                        rule_id: "PROOF-001".to_string(),
+                        severity: "BLOCK".to_string(),
+                        file: file_path.to_string(),
+                        line: line_no,
+                        message: "Challenge specification embeds `sorry` inside a definition/instance body (`CHALLENGE_SORRY_IN_DEFINITION`).".to_string(),
+                    });
+                }
             }
             if has_word(line, "sorry") || has_word(line, "admit") || has_word(line, "sorryAx") {
                 violations.push(GuardViolation {
