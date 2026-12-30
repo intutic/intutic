@@ -747,6 +747,7 @@
           "mcp:RESULT_WITHHELD_INJECTION",
           "proxy:TOOL_DENIED",
           "proxy:SQL_GUARD",
+          "proxy:PQC_GUARD",
           "proxy:RESPONSE_UNPARSEABLE",
           "proxy:OUTPUT_DLP",
           "gate:COMMAND_TOO_LARGE",

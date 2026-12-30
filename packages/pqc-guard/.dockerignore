@@ -1,0 +1,9 @@
+target/
+.git/
+**/.DS_Store
+**/__pycache__/
+demo_fintech_service/before_cbom.json
+demo_fintech_service/before.sarif
+demo_fintech_service/after_cbom.json
+demo_fintech_service/after.sarif
+sandbox/pqc_interop_report.json

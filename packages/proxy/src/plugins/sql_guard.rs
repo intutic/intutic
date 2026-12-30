@@ -1301,6 +1301,7 @@ fn scan_sql(sql: &str) -> SqlScan {
 /// ([`StreamHold::release_decided`]) or refuses it.
 pub struct StreamHold {
     policies: Vec<SqlGuardPolicy>,
+    pqc_policies: Vec<crate::plugins::pqc_guard::PqcGuardPolicy>,
     hook_rules: crate::plugins::hook_rules::HookRuleSet,
     decide_tools: std::collections::BTreeSet<String>,
     /// Refuse a decide-held call whose JSON-shaped arguments cannot be read,
@@ -1342,6 +1343,8 @@ pub struct HoldStep {
     pub refuse: Option<(SqlViolation, u64)>,
     /// Non-enforcing violations (`warn`, shadow) to log.
     pub notes: Vec<SqlViolation>,
+    /// Non-enforcing PQC guard violations (`warn`, shadow) to log.
+    pub pqc_notes: Vec<crate::plugins::pqc_guard::PqcViolation>,
     /// Withhold the block: an enforcing hook rule refuses it (only when no
     /// SQL refusal already does).
     pub refuse_hook: Option<(crate::plugins::hook_rules::HookRuleHit, u64)>,
@@ -1372,6 +1375,7 @@ impl HoldStep {
     pub fn absorb(&mut self, next: HoldStep) {
         self.emit.extend(next.emit);
         self.notes.extend(next.notes);
+        self.pqc_notes.extend(next.pqc_notes);
         self.hook_shadow.extend(next.hook_shadow);
         self.refuse = next.refuse;
         self.refuse_hook = next.refuse_hook;
@@ -1392,6 +1396,7 @@ impl StreamHold {
     pub fn new(policies: Vec<SqlGuardPolicy>) -> Self {
         Self {
             policies,
+            pqc_policies: Vec::new(),
             hook_rules: crate::plugins::hook_rules::HookRuleSet::default(),
             decide_tools: std::collections::BTreeSet::new(),
             decide_fail_closed: false,
@@ -1430,6 +1435,15 @@ impl StreamHold {
             step.absorb(next);
         }
         step
+    }
+
+    /// Also hold, and decide whole, the shell/file-write blocks checked by PQC Guard.
+    pub fn with_pqc_guard(
+        mut self,
+        policies: Vec<crate::plugins::pqc_guard::PqcGuardPolicy>,
+    ) -> Self {
+        self.pqc_policies = policies;
+        self
     }
 
     /// Also hold, and decide whole, the blocks `gates` needs the arguments of.
@@ -1564,6 +1578,8 @@ impl StreamHold {
         let parsed = crate::protocol::tool_use_parser::parse_sse_chunk(&line);
         let holds = |ev: &crate::protocol::tool_use_parser::ToolUseEvent| {
             (!self.policies.is_empty() && tool_is(&ev.tool_name, SHELL_TOOLS))
+                || (!self.pqc_policies.is_empty()
+                    && crate::plugins::pqc_guard::handles_tool(&ev.tool_name))
                 || self.hook_rules.holds(&ev.tool_name)
                 || self.decide_tools.contains(&ev.tool_name)
                 || self.arg_gates.holds(&ev.tool_name)
@@ -1673,6 +1689,30 @@ impl StreamHold {
         {
             step.refuse_gate = unparseable;
             return step;
+        }
+        if !self.pqc_policies.is_empty() && crate::plugins::pqc_guard::handles_tool(&held.tool) {
+            if unreadable
+                && self
+                    .pqc_policies
+                    .iter()
+                    .any(crate::plugins::pqc_guard::PqcGuardPolicy::refuses)
+            {
+                step.refuse_gate = unparseable;
+                return step;
+            }
+            for v in crate::plugins::pqc_guard::evaluate(&self.pqc_policies, &held.tool, &args) {
+                if step.refuse_gate.is_none() && v.refuses() {
+                    step.refuse_gate = Some((
+                        crate::plugins::response_gate::DenialReason::PqcGuard(v),
+                        held.block_index,
+                    ));
+                } else {
+                    step.pqc_notes.push(v);
+                }
+            }
+            if step.refuse_gate.is_some() {
+                return step;
+            }
         }
         if !self.hook_rules.is_empty() {
             // Arguments that are not JSON cannot be shown to be free of a

@@ -39,6 +39,7 @@ export const PROXY_REFUSALS: Readonly<Record<string, { status: number; verdict: 
   TOOL_DENIED: { status: 200, verdict: 'kill' },
   SSO_GROUP: { status: 200, verdict: 'kill' },
   SQL_GUARD: { status: 200, verdict: 'kill' },
+  PQC_GUARD: { status: 200, verdict: 'kill' },
   PREREQUISITE_UNMET: { status: 200, verdict: 'kill' },
   OUT_OF_SCOPE: { status: 200, verdict: 'kill' },
   COMMAND_NOT_ALLOWED: { status: 200, verdict: 'kill' },

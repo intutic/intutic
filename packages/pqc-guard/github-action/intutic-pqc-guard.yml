@@ -1,0 +1,46 @@
+name: Intutic PQC Guard + ProofGuard Gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  pqc-guard-and-cbom-ratchet:
+    name: PQC CBOM, Quantum-Debt Ratchet & Sub-5ms Guard Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install intutic-pqc-guard from GitHub (zero-dependency Rust)
+        run: |
+          cargo install --git https://github.com/intutic/intutic-pqc-guard --tag v0.1.2 --locked
+
+      - name: Scan repository and emit CycloneDX 1.6 CBOM + SARIF 2.1.0
+        run: |
+          intutic-pqc-guard cbom scan . \
+            --out cbom-current.json \
+            --sarif pqc-guard.sarif
+
+      - name: Enforce Quantum-Debt Ratchet (when cbom-baseline.json exists)
+        run: |
+          if [[ -f cbom-baseline.json ]]; then
+            intutic-pqc-guard cbom diff \
+              --baseline cbom-baseline.json \
+              --current cbom-current.json
+          else
+            echo "No cbom-baseline.json committed yet; emit one with: intutic-pqc-guard cbom scan . --out cbom-baseline.json"
+          fi
+
+      - name: Upload PQC SARIF to GitHub Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@2b7a98d0b1a1b43b8d9a39b69f78b314380c0d7f # v3
+        continue-on-error: true
+        with:
+          sarif_file: pqc-guard.sarif
+          category: intutic-pqc-guard

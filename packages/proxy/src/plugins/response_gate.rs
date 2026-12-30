@@ -114,6 +114,7 @@ use crate::commands::WireProvider;
 use crate::config::ResponseGateConfig;
 use crate::plugins::anomaly::AnomalyKind;
 use crate::plugins::hook_rules::{CallInput, HookRuleDecision, HookRuleHit, HookRuleSet};
+use crate::plugins::pqc_guard::{self, PqcGuardPolicy, PqcViolation};
 use crate::plugins::sql_guard::{self, SqlGuardPolicy, SqlViolation};
 use crate::refusal::{tool_rule_id, Code, InterventionMode, Refusal, RefusalScope};
 use crate::sso_groups::{Clearance, SsoGroupDecision, SsoGroupGate};
@@ -132,6 +133,9 @@ pub enum DenialReason {
     /// A shell call that would run destructive SQL against a database the
     /// role's `sql_allow_dsns:` does not admit (`plugins::sql_guard`).
     DestructiveSql(SqlViolation),
+    /// A file-write or shell call violating the deterministic PQC & ProofGuard
+    /// policy (`pqc_guard:` in a SOP, `plugins::pqc_guard`).
+    PqcGuard(PqcViolation),
     /// A call an enforcing hook-rule guardrail refuses (`plugins::hook_rules`)
     /// — or one it could not show is allowed, which it refuses the same way.
     HookRule(HookRuleHit),
@@ -243,6 +247,9 @@ impl Denial {
             DenialReason::DestructiveSql(_) => {
                 Refusal::new(Code::SqlGuard, "sql_guard.sql_allow_dsns")
             }
+            DenialReason::PqcGuard(v) => {
+                Refusal::new(Code::PqcGuard, format!("pqc_guard.{}", v.rule_id))
+            }
             // The deny_tools code: to an SDK this is a tool the policy
             // forbids, and the rule id is the one every other layer names.
             DenialReason::HookRule(hit) => Refusal::new(Code::ToolDenied, hit.rule_id.clone()),
@@ -276,6 +283,9 @@ impl Denial {
                 }
             }
             DenialReason::DestructiveSql(_) => return None,
+            DenialReason::PqcGuard(v) => {
+                RefusalScope::tools([v.tool.as_str()]).with_rule(format!("pqc_guard.{}", v.rule_id))
+            }
             DenialReason::HookRule(hit) => {
                 RefusalScope::tools([hit.tool.as_str()]).with_rule(hit.rule_id.clone())
             }
@@ -357,6 +367,11 @@ impl Denial {
                 decision.refusal_reason()
             ),
             DenialReason::DestructiveSql(v) => format!(
+                "Response blocked by anomaly policy [{}]: {}",
+                AnomalyKind::ToolAbuse.as_str(),
+                v.log_message()
+            ),
+            DenialReason::PqcGuard(v) => format!(
                 "Response blocked by anomaly policy [{}]: {}",
                 AnomalyKind::ToolAbuse.as_str(),
                 v.log_message()
@@ -447,6 +462,7 @@ impl Denial {
                 decision.refusal_reason()
             ),
             DenialReason::DestructiveSql(v) => v.agent_message(),
+            DenialReason::PqcGuard(v) => v.agent_message(),
             DenialReason::HookRule(hit) => format!(
                 "[Intutic] Blocked tool call: {}. {} [{}] \
                  The call was withheld by the proxy and never reached the client, so it did not run. \
@@ -652,6 +668,47 @@ pub fn gate_response_sql(
             if denial.is_none() && v.refuses() {
                 denial = Some(Denial {
                     reason: DenialReason::DestructiveSql(v),
+                    block_index: 0,
+                });
+            } else {
+                notes.push(v);
+            }
+        }
+    }
+    (denial, notes)
+}
+
+/// Evaluate every model-emitted tool call in a non-streaming response against
+/// the deterministic PQC & ProofGuard policy (`pqc_guard:` in SOP front matter).
+///
+/// Inert when the gate is disabled or no SOP declares `pqc_guard:` — following
+/// the exact same two-level fail-closed semantics as [`gate_response_sql`].
+pub fn gate_response_pqc(
+    cfg: &ResponseGateConfig,
+    body: Option<&Value>,
+    policies: &[PqcGuardPolicy],
+) -> (Option<Denial>, Vec<PqcViolation>) {
+    if !cfg.enabled || policies.is_empty() {
+        return (None, Vec::new());
+    }
+    let Some(body) = body else {
+        let refusing = policies.iter().any(PqcGuardPolicy::refuses);
+        let denial = (cfg.fail_closed && refusing).then_some(Denial {
+            reason: DenialReason::Unparseable,
+            block_index: 0,
+        });
+        return (denial, Vec::new());
+    };
+    let mut denial = None;
+    let mut notes = Vec::new();
+    for (name, args, raw) in crate::routing::integrity::response_tool_calls(body) {
+        let args = args
+            .or_else(|| raw.map(Value::String))
+            .unwrap_or(Value::Null);
+        for v in pqc_guard::evaluate(policies, &name, &args) {
+            if denial.is_none() && v.refuses() {
+                denial = Some(Denial {
+                    reason: DenialReason::PqcGuard(v),
                     block_index: 0,
                 });
             } else {

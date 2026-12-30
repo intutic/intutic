@@ -27,6 +27,9 @@ name = "intutic-proxy"
 path = "src/main.rs"
 
 [dependencies]
+# Zero-dependency deterministic PQC migration & Lean proof anti-cheat engine
+intutic-pqc-guard = { path = "../pqc-guard" }
+
 # Web framework
 axum = { version = "0.7", features = ["ws", "macros", "http2"] }
 tokio = { version = "1", features = ["full"] }
