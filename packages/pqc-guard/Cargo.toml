@@ -1,6 +1,6 @@
 [package]
 name = "intutic-pqc-guard"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 authors = ["Intutic <eng@intutic.dev>"]
 description = "Zero-dependency deterministic PQC migration CBOM, Quantum-Debt Ratchet, and <1ms AI coding-agent circuit breaker (by Intutic AI)"

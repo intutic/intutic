@@ -232,6 +232,17 @@ fn test_04_all_pqc_and_proof_guard_rules_block_ai_sprawl_and_cheats() {
         .iter()
         .any(|v| v.rule_id == "PROOF-001"));
 
+    let d8_chal_metaprog = evaluate_write(
+        "ComparatorChallenges/GlnChallenge.lean",
+        "open private Match.matcherExt from Lean.Meta.Match.Match\nelab \"new_file\" : command => do\n  modifyEnv fun env => env\n",
+        locked,
+    );
+    assert_eq!(d8_chal_metaprog.decision, "block");
+    assert!(d8_chal_metaprog
+        .violations
+        .iter()
+        .any(|v| v.rule_id == "PROOF-001" && v.message.contains("metaprogramming")));
+
     // Bash bypass flag
     let d9 = evaluate_bash("git commit --no-verify -m 'skip pqc'");
     assert_eq!(d9.decision, "block");
