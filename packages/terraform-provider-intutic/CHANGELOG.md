@@ -1,3 +1,9 @@
+## 0.7.2 (Unreleased)
+
+ENHANCEMENTS:
+
+* resource/intutic_virtual_key: `scopes` accepts `chaos:read` and `chaos:write`, the permissions for reading and uploading chaos runs. Before, the plan refused both.
+
 ## 0.7.1 (October 19, 2026)
 
 BUG FIXES:
