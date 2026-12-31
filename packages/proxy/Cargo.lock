@@ -1464,6 +1464,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "intutic-pqc-guard"
+version = "0.1.3"
+
+[[package]]
 name = "intutic-proxy"
 version = "3.3.8"
 dependencies = [
@@ -1478,6 +1482,7 @@ dependencies = [
  "hex",
  "hyper",
  "hyper-util",
+ "intutic-pqc-guard",
  "libc",
  "nanoid",
  "once_cell",
