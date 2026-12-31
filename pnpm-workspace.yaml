@@ -53,7 +53,7 @@ minimumReleaseAgeExclude:
 overrides:
   brace-expansion: '^5.0.12' # CVE-2026-13149, CVE-2026-14257, + the 2026-08 bypass of the 14257 mitigation; GHSA-6j4f-fj2g-mc7p, GHSA-qhr7-859c-m2p7, GHSA-q2hr-2g5m-vwhr
   fast-uri: '^3.1.9' # 2026-10-26 advisories (fixed in 3.1.9); earlier: CVE-2026-16221, CVE-2026-13676, + host confusion via backslash authority introducer; CVE-2026-75899/75931/75975/76172 (SSRF via repeated hostname / malformed IPv6, host confusion via IDN + percent-encoded scheme)
-  js-yaml: '^4.3.2' # CVE-2026-59869, CVE-2026-59870 (quadratic !!omap resolution, unfixed in 4.3.0); CVE-2026-84375 (maxTotalMergeKeys did not bound CPU on empty merge sources)
+  js-yaml: '^4.3.3' # GHSA-2xrw-5p2q-h55j (fixed in 4.3.3); earlier: CVE-2026-59869, CVE-2026-59870 (quadratic !!omap resolution, unfixed in 4.3.0); CVE-2026-84375 (maxTotalMergeKeys did not bound CPU on empty merge sources)
   # Scoped, not a blanket `nanoid` override: @intutic/control-plane and
   # @intutic/id depend on nanoid v3 directly (CJS, not vulnerable — the GHSA
   # range is >=4.0.0 <5.1.16) and nanoid v4+ is ESM-only, which breaks their
@@ -79,7 +79,7 @@ overrides:
   '@hono/node-server': '^2.1.6' # GHSA-qv5m-9pm6-hqp3 (unhandled ECONNRESET), GHSA-jpvv-r467-5p4w (backslash parsed as a path separator)
   qs: '^6.16.0' # CVE-2026-82417 (DoS via attacker-controlled isBuffer), CVE-2026-82562 (array-limit bypass via bracket-key comma parsing)
   devalue: '^5.9.2' # CVE-2026-81176 (DoS via malformed input)
-  '@grpc/grpc-js': '^1.14.5' # GHSA-m9gg-hp2v-232j, GHSA-f596-whhp-79r4 — via @opentelemetry/sdk-node's OTLP gRPC exporters and @a2a-js/sdk
+  '@grpc/grpc-js': '^1.14.6' # GHSA-f596-whhp-79r4 (fixed in 1.14.6), GHSA-m9gg-hp2v-232j — via @opentelemetry/sdk-node's OTLP gRPC exporters and @a2a-js/sdk
   # Optional dependency of @openai/agents-core (gate-js devDependency, dev-only).
   '@modelcontextprotocol/client': '^2.2.0' # GHSA-6qxp-vccf-f47h
   ip-address: '^10.7.4' # 2026-10-26 advisory (fixed in 10.7.4); earlier: GHSA-2vr4-cq9g-pvrc, GHSA-rpw4-54j3-4h4q, GHSA-h3mg-xc3c-68pw, GHSA-j6r3-76f7-8jcv — via express-rate-limit (@modelcontextprotocol/sdk)
@@ -111,8 +111,9 @@ overrides:
   cross-spawn: '^7.1.2' # 2026-12-09 advisories (one critical, fixed in 7.1.0 and 7.1.1) — via @modelcontextprotocol/sdk (shipped) and eslint
   axios: '^1.21.0' # 2026-12-22 advisory (fixed in 1.21.0) — via @vueuse/integrations and gate-js's dev-only trees
   'semver@>=7.0.0 <7.8.6': '^7.8.6' # 2026-11 advisory (fixed in 7.8.6)
-  # @daytona/sdk 0.204 (gate-js devDependency, dev-only) asks for ^7.5.22; the fixes are in 8.x.
-  '@daytona/sdk>tar': '^8.0.2' # 2026-12 advisories (fixed in 8.0.0 and 8.0.2)
+  # Via @yao-pkg/pkg (builds the single-file programs) and @daytona/sdk 0.204 (gate-js devDependency,
+  # dev-only), which asks for ^7.5.22; the fixes are in 8.x.
+  tar: '^8.2.1' # 2026-12 advisories (fixed in 8.0.0, 8.0.2 and 8.2.1: GHSA-q375-c72j-q2hj)
   # vitest's and vitepress's vite, to the patched 6.x (see the note above);
   # GHSA-r825-w8mm-5pxw, GHSA-587h-7wmj-h5pm, GHSA-698v-4r3x-3vcv; 6.4.5 for
   # GHSA-8g5g-mxqh-grgj (server.fs.deny bypassed with queries; the dev server only);
