@@ -52,6 +52,7 @@ const SHARED = [
   'packages/intutic-clawde',
   'packages/logger',
   'packages/mcp-proxy',
+  'packages/pqc-guard',
   'packages/proxy/src',
   'packages/proxy/scripts',
   'packages/proxy/tests',
