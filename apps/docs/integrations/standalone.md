@@ -48,7 +48,8 @@ Intutic Proxy supports three deployment topologies, depending on whether you req
     intutic-proxy:
       # The open-core proxy, linux/amd64 and linux/arm64, published on every
       # release. Pin a version tag (3.2.1) or a digest in production. To
-      # build it yourself instead: docker build -t intutic-proxy packages/proxy
+      # build it yourself instead: docker build -t intutic-proxy
+      #   --build-context pqc-guard=packages/pqc-guard packages/proxy
       image: ghcr.io/intutic/intutic-proxy:latest
       ports:
         - "4000:4000"

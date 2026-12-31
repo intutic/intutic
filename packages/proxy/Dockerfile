@@ -12,6 +12,11 @@ RUN apt-get update && apt-get install -y \
 
 WORKDIR /build
 
+# The proxy's path dependency on ../pqc-guard lies outside this build context,
+# so every build passes it: --build-context pqc-guard=packages/pqc-guard
+COPY --from=pqc-guard Cargo.toml /pqc-guard/
+COPY --from=pqc-guard src/ /pqc-guard/src/
+
 # Cache dependency compilation separately from application code
 COPY Cargo.toml Cargo.lock ./
 # Create a dummy main to cache deps

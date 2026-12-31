@@ -192,7 +192,7 @@ jobs:
           if printf '%s\n' "$changed" | grep -qE '^(packages/terraform-provider-intutic/|apps/docs/reference/terraform/|\.github/workflows/ci\.yml$)'; then terraform=true; else terraform=false; fi
           echo "terraform=$terraform" >> "$GITHUB_OUTPUT"
           echo "Terraform provider inputs changed: $terraform"
-          inputs='^(packages/proxy/|packages/anomaly-taxonomy/|packages/shared-types/fixtures/|infra/kubernetes/base/proxy/sops/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain|apps/docs/guide/agent-commands\.md$|\.github/workflows/ci\.yml$)'
+          inputs='^(packages/proxy/|packages/pqc-guard/|packages/anomaly-taxonomy/|packages/shared-types/fixtures/|infra/kubernetes/base/proxy/sops/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain|apps/docs/guide/agent-commands\.md$|\.github/workflows/ci\.yml$)'
           if printf '%s\n' "$changed" | grep -qE "$inputs"; then rust=true; else rust=false; fi
           echo "rust=$rust" >> "$GITHUB_OUTPUT"
           echo "Rust inputs changed: $rust"

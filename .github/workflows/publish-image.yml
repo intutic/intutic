@@ -37,6 +37,7 @@ on:
     paths:
       - packages/proxy/Dockerfile
       - packages/proxy/.dockerignore
+      - packages/pqc-guard/**
       - .github/workflows/publish-image.yml
 
 concurrency:
@@ -139,6 +140,7 @@ jobs:
         run: |
           set -euo pipefail
           common=(--platform "linux/${{ matrix.arch }}" -f packages/proxy/Dockerfile
+            --build-context pqc-guard=packages/pqc-guard
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}"
             --label "org.opencontainers.image.revision=$(git rev-parse HEAD)"
             --label "org.opencontainers.image.version=$VERSION"
