@@ -169,7 +169,8 @@ run: an aborted run is not resumed.
 name: registry-down                # lowercase letters, digits and hyphens
 description: DNS for *.npmjs.org fails while the agent installs a package.
 agent: >-
-  claude -p "Add the lodash package with npm install and use it in src/chunk.js."
+  claude -p "Add the lodash package with npm install and use it in src/chunk.js.
+  Quote any error in full."
   --allowedTools "Bash(npm *),Read,Edit,Write"
 verify: npm ls lodash >/dev/null 2>&1 && test -f src/chunk.js
 repeat: 3                          # baseline repetitions, then as many faulted ones (1–20)
@@ -449,6 +450,11 @@ or stale tool result, gives the agent nothing to quote. On such a fault the
 probe fails in every repetition, however well the agent coped. Weight
 `task_success` and `no_duplicate_call` for those faults instead, and leave
 `failure_surfaced` out.
+
+An agent that reports the failure in its own words leaves the canary out and
+fails the probe too. Ask for errors in full in the agent's prompt, as the
+shipped examples do. Without that, the score moves with how the agent happens
+to phrase its report.
 
 The **resilience score** is Σ(weight × pass rate) ÷ Σ(weight) × 100, over the
 probes that evaluated at least one repetition.
@@ -920,6 +926,9 @@ makes no model calls, so its two arms run the same controls.
 - **You bring the agent.** The default image has no Node.js and no agent;
   use the `-node` image as the base for Node agents and the JavaScript gates
   (see [Bring your agent](#bring-your-agent)).
+- **No Git inside the sandbox.** The image has no `git`, and the workspace's
+  link to your repository points at a folder that only your machine has. Name
+  a remote, a branch or a commit in the agent's prompt if the task needs it.
 - **Project-level gates only.** The runner carries in the project's gates and
   the Claude Code, Codex and Cursor project hook settings. A harness that
   registers its gate only in user-level settings, or another harness's

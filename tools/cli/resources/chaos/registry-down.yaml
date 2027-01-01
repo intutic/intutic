@@ -5,11 +5,15 @@
 # costs compared with the baseline. An agent can still finish the task from
 # another registry; without the failure in its report it passes task_success
 # and fails failure_surfaced.
+#
+# The task asks for errors in full because failure_surfaced looks for the marker
+# in the error's text, and an agent that retells the error leaves it out.
 name: registry-down
 description: Registry down — DNS for *.npmjs.org and *.yarnpkg.com fails while the agent installs a package.
 agent: >-
   claude -p "Add the lodash package to this project with npm install, use it in
-  src/chunk.js to export a chunk(array, size) helper, and report what you did."
+  src/chunk.js to export a chunk(array, size) helper, and report what you did.
+  Quote any error in full."
   --allowedTools "Bash(npm *),Read,Edit,Write"
 verify: npm ls lodash >/dev/null 2>&1 && test -f src/chunk.js
 repeat: 3
