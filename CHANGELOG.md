@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Every event of a streamed OpenAI Responses answer has a `sequence_number`.** The events the proxy writes itself, such as a tool call's checked arguments, had none, so a strict client like Goose ended the run with `missing field sequence_number`. Text and arguments the proxy holds back to check now also go out before their item ends, not at the end of the stream.
 - **A chaos experiment that cuts a Responses stream ends it as OpenAI does**, with an `error` event the client recognizes.
 - **The gate for DeepSeek's dsh covers what dsh 0.3 and 0.4 added.** Each file in a patch is checked against your rules, and a program in dsh's code mode is checked as a command. Checked against dsh 0.4.0-rc.2. Update `@intutic/gate` in each dsh profile to get it.
+- **The sandbox image for agents that run on Node has Node 24, not 20.** In a project whose `package.json` says `"type": "module"`, the gates need a newer Node than the image had: inside the sandbox they stopped with an error, which refuses every tool call. Some current MCP servers did not start there either. The CLI builds the new image on your next sandboxed run. If you built an image of your own on top of it, build yours again.
 
 ## [3.3.8] - 2026-12-29
 
