@@ -63,7 +63,7 @@
  *
  * Read and run again on 2027-01-01 with 0.4.0-rc.2: the contract above is
  * unchanged. New since 0.2 are the `apply_patch` tool and the `run_code` mode,
- * which {@link dshToolInputs} reads (uat/evidence/live-verify/dsh-0.4.md).
+ * which {@link dshCalls} reads (uat/evidence/live-verify/dsh-0.4.md).
  *
  * `ctx.tools.guard()` (a separate, monotonic, explicitly SYNCHRONOUS
  * mechanism dsh also exposes) was considered and rejected: `@intutic/gate`'s
@@ -170,26 +170,31 @@ function renderDshToolInput(args: unknown): ToolInput {
 const PATCH_FILE = /^\*\*\* (?:Add File|Delete File|Update File|Move to): /
 
 /**
- * What to ask the gate about one call: its input or, for the `apply_patch`
- * tool dsh 0.3 added, one input per file the patch names, with the path and
+ * What to ask the gate about one call: the call or, for the `apply_patch`
+ * tool dsh 0.3 added, one call per file the patch names, with the path and
  * text under the keys `write` uses. dsh trims U+0085 as white space; `trim()` does not.
- * A `run_code` program (dsh 0.3) is read as a command, like `node -e` in a shell
- * call; the tools it calls come here on their own as well.
+ * A `run_code` program (dsh 0.3) is asked about twice: by its own name, with its
+ * text as the command, and as the `node -e` in a `bash` call it amounts to, since
+ * command lists and actions are read from shell calls only. The tools it calls
+ * come here on their own as well.
  *
  * shortcut: a chaos run counts a patch once per file, until dsh is a chaos target.
  */
-function dshToolInputs(exec: DshToolExecution): ToolInput[] {
+function dshCalls(exec: DshToolExecution): Array<[name: string, input: ToolInput]> {
   const call = renderDshToolInput(exec.arguments)
-  if (exec.name === 'run_code' && typeof call.code === 'string') return [{ ...call, command: call.code }]
+  if (exec.name === 'run_code' && typeof call.code === 'string') {
+    const quoted = `'${call.code.replace(/'/g, "'\\''")}'`
+    return [[exec.name, { ...call, command: call.code }], ['bash', { command: `node -e ${quoted}` }]]
+  }
   const { input: patch, ...rest } = call
-  if (exec.name !== 'apply_patch' || typeof patch !== 'string') return [call]
+  if (exec.name !== 'apply_patch' || typeof patch !== 'string') return [[exec.name, call]]
   const files = patch
     .replace(/\x85/g, ' ')
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => PATCH_FILE.test(line))
     .map((line) => line.replace(PATCH_FILE, ''))
-  return files.length > 0 ? files.map((file_path) => ({ ...rest, file_path, content: patch })) : [call]
+  return files.length > 0 ? files.map((file_path) => [exec.name, { ...rest, file_path, content: patch }]) : [[exec.name, call]]
 }
 
 /**
@@ -234,7 +239,7 @@ export function createPreExecuteListener(
 ): (exec: DshToolExecution, next: () => Promise<DshPreToolDecision>) => Promise<DshPreToolDecision> {
   return async (exec, next) => {
     try {
-      for (const input of dshToolInputs(exec)) await gate.guard(exec.name, input)
+      for (const [name, input] of dshCalls(exec)) await gate.guard(name, input)
     } catch (err) {
       // A decide rule that could not decide asks the user through dsh's
       // approval, which denies when no approval service is mounted.

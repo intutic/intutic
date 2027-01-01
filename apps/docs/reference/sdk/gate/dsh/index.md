@@ -66,7 +66,7 @@ never ran and the model's next request carried the deny reason as an
 
 Read and run again on 2027-01-01 with 0.4.0-rc.2: the contract above is
 unchanged. New since 0.2 are the `apply_patch` tool and the `run_code` mode,
-which dshToolInputs reads (uat/evidence/live-verify/dsh-0.4.md).
+which dshCalls reads (uat/evidence/live-verify/dsh-0.4.md).
 
 `ctx.tools.guard()` (a separate, monotonic, explicitly SYNCHRONOUS
 mechanism dsh also exposes) was considered and rejected: `@intutic/gate`'s

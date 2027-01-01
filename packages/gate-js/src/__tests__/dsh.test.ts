@@ -16,6 +16,7 @@
  */
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it } from 'vitest'
+import { classify } from '../actions.js'
 import { IntuticGateRefusal } from '../errors.js'
 import { active, Gate, install } from '../gate.js'
 import dshPlugin, {
@@ -26,6 +27,7 @@ import dshPlugin, {
   type DshPreToolDecision,
   type DshToolExecution,
 } from '../dsh.js'
+import { commandsOutsideAllow } from '../shellParse.js'
 
 // dsh declares its `tools/pre-execute` event on Cordis's `Events` interface
 // from its own package (`@deepseek-ai/dsh-tools`), which this package does
@@ -131,7 +133,18 @@ describe('createPreExecuteListener: run_code (dsh 0.3)', () => {
   it("gives the program to the gate as the call's command", async () => {
     const gate = new FakeGate('allow')
     await createPreExecuteListener(gate)({ name: 'run_code', arguments: { code: 'inspect(1)', description: 'x' } }, async () => ({ kind: 'allow' }))
-    expect(gate.calls).toEqual([{ toolName: 'run_code', toolInput: { code: 'inspect(1)', description: 'x', command: 'inspect(1)' } }])
+    expect(gate.calls[0]).toEqual({ toolName: 'run_code', toolInput: { code: 'inspect(1)', description: 'x', command: 'inspect(1)' } })
+  })
+
+  it('asks about the program as a shell call too, which command lists and actions are read from', async () => {
+    const gate = new FakeGate('allow')
+    const code = "const c = await import('node:child_process')\nc.execSync('npm publish')"
+    await createPreExecuteListener(gate)({ name: 'run_code', arguments: { code } }, async () => ({ kind: 'allow' }))
+    expect(gate.calls.map((c) => c.toolName)).toEqual(['run_code', 'bash'])
+    const { toolInput } = gate.calls[1]!
+    expect(commandsOutsideAllow(String(toolInput.command), ['git status', 'ls *'])).not.toEqual([])
+    expect(commandsOutsideAllow(String(toolInput.command), ['node *'])).toEqual([])
+    expect(classify('bash', toolInput)).toContain('action:publish')
   })
 })
 
