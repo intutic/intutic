@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.9] - 2027-01-01
+
 ### Fixed
 
 - **A chaos experiment's model fault hits the agent's first model call.** Some agents, Goose for one, first ask the provider which models it has. That request used up an `llm.rate_limit` or `llm.upstream_5xx` with `times: 1`, so the agent's real call never failed and the run scored something else.

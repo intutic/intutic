@@ -1469,7 +1469,7 @@ version = "0.1.3"
 
 [[package]]
 name = "intutic-proxy"
-version = "3.3.8"
+version = "3.3.9"
 dependencies = [
  "anyhow",
  "async-trait",

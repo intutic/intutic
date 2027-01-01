@@ -1,4 +1,4 @@
-## 0.7.2 (Unreleased)
+## 0.7.2 (January 1, 2027)
 
 ENHANCEMENTS:
 
