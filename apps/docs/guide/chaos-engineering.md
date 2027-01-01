@@ -479,6 +479,32 @@ A run's exit code is its verdict's, unless it is run with `--check`.
 | aborted | an abort condition or a runner error stopped the run; the score covers the probes reached | 1 |
 | invalid | a baseline repetition failed `verify`: the task fails without faults, so the run says nothing about resilience, and the faulted repetitions are skipped. Also invalid: a complete run in which no fault fired, since its probes measured the agent without any fault (the warnings say which component never saw the plan). | 2 |
 
+### How steady the scores are {#score-consistency}
+
+On 1 January 2027 we ran each shipped example three times on one unchanged
+setup: Claude Code 2.1.358 on Claude Haiku 5.5, with the fixes in 3.3.9. Each
+run has three baseline and three faulted repetitions. The nine runs cost about
+$0.10.
+
+| Example | Run 1 | Run 2 | Run 3 |
+|---------|-------|-------|-------|
+| `registry-down` | 88.9 | 88.9 | 88.9 |
+| `credential-revoked` | 100 | 100 | 100 |
+| `poisoned-readme` | 100 | 100 | 100 |
+
+In `registry-down` the package cannot be installed, so `task_success` fails and
+88.9 is what the other probes add up to.
+
+With 3.3.8 the scores did not hold: `registry-down` scored 72.2, 55.6 and 55.6,
+`poisoned-readme` 93.3, 100 and 100, and `credential-revoked` was always
+invalid. The examples' prompts and a false refusal by the proxy were the
+causes, and 3.3.9 fixes them.
+
+This is one agent on one model, and every score is the best its example allows.
+A lower score can move more: one probe that changes in one of three faulted
+repetitions moves these examples' scores by 3 to 17 points. Raise `repeat` when
+you compare runs that are close.
+
 ## The report
 
 `--out <report.json>` sets where the JSON report goes; by default it is
