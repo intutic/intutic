@@ -127,7 +127,7 @@ describe('createPreExecuteListener: apply_patch (dsh 0.3)', () => {
   })
 })
 
-describe('createPreExecuteListener: run_code (dsh 0.4)', () => {
+describe('createPreExecuteListener: run_code (dsh 0.3)', () => {
   it("gives the program to the gate as the call's command", async () => {
     const gate = new FakeGate('allow')
     await createPreExecuteListener(gate)({ name: 'run_code', arguments: { code: 'inspect(1)', description: 'x' } }, async () => ({ kind: 'allow' }))

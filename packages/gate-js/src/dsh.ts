@@ -173,7 +173,7 @@ const PATCH_FILE = /^\*\*\* (?:Add File|Delete File|Update File|Move to): /
  * What to ask the gate about one call: its input or, for the `apply_patch`
  * tool dsh 0.3 added, one input per file the patch names, with the path and
  * text under the keys `write` uses. dsh trims U+0085 as white space; `trim()` does not.
- * A `run_code` program (dsh 0.4) is read as a command, like `node -e` in a shell
+ * A `run_code` program (dsh 0.3) is read as a command, like `node -e` in a shell
  * call; the tools it calls come here on their own as well.
  *
  * shortcut: a chaos run counts a patch once per file, until dsh is a chaos target.
