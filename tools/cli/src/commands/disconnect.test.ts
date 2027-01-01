@@ -718,7 +718,8 @@ describe('removing the CA trust setting on macOS', () => {
   })
 })
 
-describe('intutic disconnect, the command', () => {
+// On Windows each disconnect may wait 15 seconds for PowerShell to list what is running, then goes on.
+describe('intutic disconnect, the command', { timeout: 60_000 }, () => {
   const bin = join(fake.base, 'bin')
   const psOut = join(fake.base, 'ps-output')
   const prevPath = process.env.PATH
