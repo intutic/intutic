@@ -72,8 +72,9 @@
  *     (`https://api.deepseek.com/anthropic`, Messages wire format; requests
  *     go to `<baseURL>/v1/messages`). {@link mergeProfileLlmRoute} therefore
  *     sets `config.baseURL` on that entry's override row in every profile
- *     patch. Observed live (uat/evidence/live-verify/dsh-0.2.md): a headless
- *     0.2.0-rc.2 session sent every model request to the configured base URL.
+ *     patch. Observed live (uat/evidence/live-verify/dsh-0.2.md, dsh-0.4.md):
+ *     headless 0.2.0-rc.2 and 0.4.0-rc.2 sessions sent every model request to
+ *     the configured base URL.
  *     Two routes are deliberately NOT redirected: `llm-pi-ai` (0.2 refuses a
  *     hand-declared route without a non-empty `models` list, so the old
  *     `providers.intutic` route is now invalid config — dropped), and

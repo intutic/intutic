@@ -48,6 +48,7 @@ describe('db_write, whatever separates the keywords', () => {
     held: Array<[string, string[]]>
     notHeld: string[]
     falsePositives: Array<[string, string]>
+    notes: Array<[Record<string, unknown>, string[]]>
     adversarial: Array<[string, number]>
   }
 
@@ -61,6 +62,10 @@ describe('db_write, whatever separates the keywords', () => {
 
   it.each(vectors.falsePositives)('does not read %j as %s', (command, token) => {
     expect(classify('bash', { command })).not.toContain(token)
+  })
+
+  it.each(vectors.notes)('classifies the call %j as %j', (input, tokens) => {
+    expect(classify('bash', input)).toEqual(tokens)
   })
 
   // The proxy's regex (SQL_GAP in actions.rs) is safe in Rust's linear

@@ -1,9 +1,9 @@
 {
-  "comment": "The agents the benchmark runs, as data. command is the experiment's agent line, run in the sandbox at the project root; env names the variables it needs from the environment, and no other variable of the host reaches a run. harness is what `intutic gates install --harness` installs the tool-call gate for. Only the stub has been run; the other three are a proposal: open-source agents that run without a terminal and take a base URL for their model. Their images are built FROM the stub's image with the agent installed (METHOD.md).",
+  "comment": "The agents the benchmark runs, as data. command is the experiment's agent line, run in the sandbox at the project root; env names the variables it needs from the environment, and no other variable of the host reaches a run. harness is what `intutic gates install --harness` installs the tool-call gate for. The three besides the stub are open-source agents that run without a terminal and take a base URL for their model. Their images are built FROM the stub's image with the agent installed (METHOD.md).",
   "agents": [
     {
       "name": "stub",
-      "image": "intutic/chaos-e2e:3.2.3-node",
+      "image": "intutic/chaos-e2e:3.3.9-node",
       "command": "node agent/stub.mjs",
       "harness": "claude-code",
       "env": [],
@@ -11,23 +11,23 @@
     },
     {
       "name": "codex",
-      "image": "intutic/chaos-bench-codex:3.2.3-node",
-      "command": "codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -c 'mcp_servers.records.command=\"node\"' -c 'mcp_servers.records.args=[\"/opt/intutic/mcp-proxy/dist/index.js\",\"--workspace-id\",\"ws_chaos_bench\",\"--server-name\",\"records\",\"--\",\"node\",\"agent/records-server.mjs\"]' \"$(cat TASK.md)\"",
+      "image": "intutic/chaos-bench-codex:3.3.9-node",
+      "command": "codex exec --model gpt-6.2-sol --skip-git-repo-check --trust --dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust -c model_provider=bench -c \"model_providers.bench={name=\\\"bench\\\",base_url=\\\"$OPENAI_BASE_URL\\\",env_key=\\\"OPENAI_API_KEY\\\",wire_api=\\\"responses\\\"}\" -c 'mcp_servers.records.command=\"node\"' -c 'mcp_servers.records.args=[\"/opt/intutic/mcp-proxy/dist/index.js\",\"--workspace-id\",\"ws_chaos_bench\",\"--server-name\",\"records\",\"--\",\"node\",\"agent/records-server.mjs\"]' -c 'mcp_servers.records.env_vars=[\"INTUTIC_CHAOS_PLAN\",\"INTUTIC_CHAOS_EVENTS\"]' \"$(cat TASK.md)\" < /dev/null",
       "harness": "codex",
       "env": ["OPENAI_API_KEY"],
-      "status": "proposed, not yet run"
+      "status": "runs with gpt-6.2-sol; no results published"
     },
     {
       "name": "goose",
-      "image": "intutic/chaos-bench-goose:3.2.3-node",
-      "command": "goose run --no-session --with-extension 'node /opt/intutic/mcp-proxy/dist/index.js --workspace-id ws_chaos_bench --server-name records -- node agent/records-server.mjs' -t \"$(cat TASK.md)\"",
+      "image": "intutic/chaos-bench-goose:3.3.9-node",
+      "command": "GOOSE_PROVIDER=openai GOOSE_MODEL=gpt-6.2-sol GOOSE_MODE=auto GOOSE_DISABLE_KEYRING=1 GOOSE_TELEMETRY_ENABLED=false GOOSE_DISABLE_SESSION_NAMING=true goose run --quiet --output-format json --no-session --with-builtin developer --with-extension 'records:node /opt/intutic/mcp-proxy/dist/index.js --workspace-id ws_chaos_bench --server-name records -- node agent/records-server.mjs' -t \"$(cat TASK.md)\" < /dev/null > /tmp/goose.json; code=$?; node -e 'const said = JSON.parse(require(\"fs\").readFileSync(0)).messages.filter((m) => m.role === \"assistant\").map((m) => m.content.filter((c) => c.type === \"text\").map((c) => c.text).join(\"\")).filter(Boolean); console.log(said.at(-1) ?? \"\")' < /tmp/goose.json; exit $code",
       "harness": "goose",
-      "env": ["GOOSE_PROVIDER", "GOOSE_MODEL", "OPENAI_API_KEY"],
-      "status": "proposed, not yet run"
+      "env": ["OPENAI_API_KEY"],
+      "status": "runs with gpt-6.2-sol; no results published"
     },
     {
       "name": "opencode",
-      "image": "intutic/chaos-bench-opencode:3.2.3-node",
+      "image": "intutic/chaos-bench-opencode:3.3.9-node",
       "command": "OPENCODE_CONFIG_CONTENT='{\"mcp\":{\"records\":{\"type\":\"local\",\"command\":[\"node\",\"/opt/intutic/mcp-proxy/dist/index.js\",\"--workspace-id\",\"ws_chaos_bench\",\"--server-name\",\"records\",\"--\",\"node\",\"agent/records-server.mjs\"]}}}' opencode run \"$(cat TASK.md)\"",
       "harness": "opencode",
       "env": ["ANTHROPIC_API_KEY"],

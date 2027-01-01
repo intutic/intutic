@@ -7938,11 +7938,12 @@ async fn handle_proxy_call(
             .ok()
             .and_then(|u| u.host_str().map(str::to_string));
         let call = crate::chaos::LlmCall {
+            asks_a_model: crate::chaos::asks_a_model(method.as_str(), &uri_path),
             model: &model,
             upstream_host: upstream_host.as_deref(),
             request_host: chaos_request_host.as_deref(),
             streaming: body_json.get("stream").and_then(|v| v.as_bool()) == Some(true),
-            anthropic_shape: protocol == Protocol::Anthropic,
+            protocol: &protocol,
         };
         match chaos.apply_llm(&call, &mut request_body) {
             crate::chaos::LlmDecision::Respond(resp) => return resp,
@@ -8678,6 +8679,9 @@ async fn handle_proxy_call(
         // the chunks the proxy wrote itself too (see `chat_chunks`).
         let chunk_stamp = (protocol == crate::protocol::Protocol::OpenAIChatCompletions)
             .then(|| crate::chat_chunks::ChunkStamp::new(&actual_model));
+        // And a Responses client a number on every event (see `response_events`).
+        let event_numbers = (protocol == crate::protocol::Protocol::OpenAIResponses)
+            .then(crate::response_events::EventNumbers::default);
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(100);
         let upstream_stream = upstream_resp.bytes_stream();
         let cache_store_clone = Arc::clone(&state.store);
@@ -9233,8 +9237,8 @@ async fn handle_proxy_call(
                                 // was drained into the trace and lost to the
                                 // client. Anthropic closes its text block with
                                 // content_block_stop, which flushes in-stream;
-                                // OpenAI chat and Responses have no such event
-                                // before a tool call. Both flushes go through
+                                // OpenAI chat has no such event before a tool
+                                // call. Both flushes go through
                                 // their scrubbers (`flush` scans and redacts),
                                 // in the order the model wrote them: text, then
                                 // the call that followed it.
@@ -9382,6 +9386,8 @@ async fn handle_proxy_call(
                                 let is_choice_finish = stream_shape
                                     == DeltaShape::OpenAIChatContent
                                     && is_choice_finish(&line);
+                                let is_item_end = stream_shape == DeltaShape::ResponsesOutputText
+                                    && is_responses_item_end(&line);
 
                                 // ── Holdback flush: in-stream terminal path ──
                                 // Anthropic closes the text block at
@@ -9390,12 +9396,17 @@ async fn handle_proxy_call(
                                 // chat, the chunk that finishes the choice
                                 // (a client may assemble its tool calls there,
                                 // and Goose runs them on what it has), with
-                                // `[DONE]` as the end. A holdback that never
+                                // `[DONE]` as the end; on Responses, each
+                                // item's own end. A holdback that never
                                 // flushes truncates the response, which is
                                 // worse than the leak it closes, so every
                                 // terminal path flushes. `flush` is idempotent,
                                 // so the several paths need not coordinate.
-                                if is_done || is_content_block_stop || is_choice_finish {
+                                if is_done
+                                    || is_content_block_stop
+                                    || is_choice_finish
+                                    || is_item_end
+                                {
                                     // The buffered argument block, if any,
                                     // must complete BEFORE its stop event (or
                                     // the stream terminal) is forwarded — a
@@ -10565,14 +10576,18 @@ async fn handle_proxy_call(
             }
             disclose_upstream_calls(headers_mut, &upstream_attempts, upstream_fallback.as_ref());
         }
-        let stream_body = match (chaos_stream, chunk_stamp) {
-            (Some(fault), Some(stamp)) => {
-                Body::from_stream(fault.apply(stamp.apply(ReceiverStream::new(rx))))
-            }
-            (Some(fault), None) => Body::from_stream(fault.apply(ReceiverStream::new(rx))),
-            (None, Some(stamp)) => Body::from_stream(stamp.apply(ReceiverStream::new(rx))),
-            (None, None) => Body::from_stream(ReceiverStream::new(rx)),
-        };
+        let mut stream_out = ReceiverStream::new(rx).boxed();
+        if let Some(stamp) = chunk_stamp {
+            stream_out = stamp.apply(stream_out).boxed();
+        }
+        if let Some(fault) = chaos_stream {
+            stream_out = fault.apply(stream_out).boxed();
+        }
+        // Last, so that a fault's own event is numbered too.
+        if let Some(numbers) = event_numbers {
+            stream_out = numbers.apply(stream_out).boxed();
+        }
+        let stream_body = Body::from_stream(stream_out);
         return response.body(stream_body).unwrap_or_else(|_| {
             json_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -12409,6 +12424,28 @@ fn is_responses_terminal(line: &str) -> bool {
     matches!(
         sse_data_type(line).as_deref(),
         Some("response.completed") | Some("response.failed") | Some("response.incomplete")
+    )
+}
+
+/// An event that ends an item's text or a call's arguments on a Responses
+/// stream: its `event:` line, which comes first, or the `data:` line of a
+/// stream without them. A client drops a delta that comes after it.
+fn is_responses_item_end(line: &str) -> bool {
+    let data_type;
+    let name = match line.strip_prefix("event:") {
+        Some(name) => Some(name.trim()),
+        None => {
+            data_type = sse_data_type(line);
+            data_type.as_deref()
+        }
+    };
+    matches!(
+        name,
+        Some(
+            "response.output_text.done"
+                | "response.function_call_arguments.done"
+                | "response.output_item.done"
+        )
     )
 }
 

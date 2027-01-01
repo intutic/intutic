@@ -11,7 +11,7 @@
 # The image is intentionally not a place to run the agent as root: the
 # entrypoint switches to the unprivileged `sandbox` user after applying the
 # firewall.
-FROM alpine:3.20
+FROM alpine:3.24
 
 # nftables: the egress firewall. libcap: capsh, to drop NET_ADMIN. iproute2 +
 # bash: entrypoint plumbing. curl + ca-certificates: so a sandboxed agent (and

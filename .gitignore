@@ -93,6 +93,8 @@ llm-bridge-study/
 
 # Local Intutic runtime files
 .intutic/
+# The policy file pqc-guard ships as an example is source.
+!packages/pqc-guard/.intutic/
 scratch/
 
 # Local temporary harness run outputs

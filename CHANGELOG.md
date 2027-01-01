@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.9] - 2027-01-01
+
+### Fixed
+
+- **A chaos experiment's model fault hits the agent's first model call.** Some agents, Goose for one, first ask the provider which models it has. That request used up an `llm.rate_limit` or `llm.upstream_5xx` with `times: 1`, so the agent's real call never failed and the run scored something else.
+- **Codex's tool calls through the MCP proxy are no longer refused as secrets.** Codex attaches ids of its own to each call, such as the git commit of the project, and the proxy took the long ones for a secret. Everything else it attaches, and the call's arguments, are checked as before.
+- **Every event of a streamed OpenAI Responses answer has a `sequence_number`.** The events the proxy writes itself, such as a tool call's checked arguments, had none, so a strict client like Goose ended the run with `missing field sequence_number`. Text and arguments the proxy holds back to check now also go out before their item ends, not at the end of the stream.
+- **A chaos experiment that cuts a Responses stream ends it as OpenAI does**, with an `error` event the client recognizes.
+- **The gate for DeepSeek's dsh covers what dsh 0.3 added.** Each file in a patch is checked against your rules, and a program in dsh's code mode is checked as a command. Checked against dsh 0.4.0-rc.2. Update `@intutic/gate` in each dsh profile to get it.
+- **The sandbox image for agents that run on Node has Node 24, not 20.** In a project whose `package.json` says `"type": "module"`, the gates need a newer Node than the image had: inside the sandbox they stopped with an error, which refuses every tool call. Some current MCP servers did not start there either. The CLI builds the new image on your next sandboxed run. If you built an image of your own on top of it, build yours again.
+- **The note an agent sends beside a command is no longer read as the command.** Claude Code and Codex explain each shell command to you in a few words, such as "Check npm version". The proxy, `@intutic/gate` and the Python SDK read those words as part of the command, so a harmless one could be refused as an untested release. Only the command counts now.
+- **The `credential-revoked` chaos example can pass its baseline.** It asked about the repository behind your git remote, which the sandbox cannot see, so every run of it was invalid. It now names four public repositories. It and `registry-down` also ask the agent to quote errors in full: the probe looks for a marker in the error's text, so before, the score moved with how the agent worded its report.
+
 ## [3.3.8] - 2026-12-29
 
 ### Fixed

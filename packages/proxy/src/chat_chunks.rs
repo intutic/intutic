@@ -56,28 +56,12 @@ impl ChunkStamp {
     /// upstream's one at a time and its own as whole events; a line cut at the
     /// end of an item passes as it is.
     pub fn stamp(&mut self, bytes: Bytes) -> Bytes {
-        let Ok(text) = std::str::from_utf8(&bytes) else {
-            return bytes;
-        };
-        if !text.contains("chat.completion.chunk") {
-            return bytes;
-        }
-        let mut out = String::with_capacity(text.len() + 96);
-        let mut changed = false;
-        for piece in text.split_inclusive('\n') {
-            match self.line(piece) {
-                Some(stamped) => {
-                    out.push_str(&stamped);
-                    changed = true;
-                }
-                None => out.push_str(piece),
+        rewrite_lines(bytes, |piece| {
+            if !piece.contains("chat.completion.chunk") {
+                return None;
             }
-        }
-        if changed {
-            Bytes::from(out)
-        } else {
-            bytes
-        }
+            self.line(piece)
+        })
     }
 
     /// The line stamped, when it is a whole `data:` line of a chunk the proxy
@@ -116,6 +100,29 @@ impl ChunkStamp {
         fields.insert("created".into(), created);
         fields.insert("model".into(), self.model.clone());
         Some(format!("data: {}\n", serde_json::to_string(&chunk).ok()?))
+    }
+}
+
+/// One body item with each line `line` answers for replaced by the answer.
+pub(crate) fn rewrite_lines(bytes: Bytes, mut line: impl FnMut(&str) -> Option<String>) -> Bytes {
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return bytes;
+    };
+    let mut out = String::with_capacity(text.len() + 96);
+    let mut changed = false;
+    for piece in text.split_inclusive('\n') {
+        match line(piece) {
+            Some(rewritten) => {
+                out.push_str(&rewritten);
+                changed = true;
+            }
+            None => out.push_str(piece),
+        }
+    }
+    if changed {
+        Bytes::from(out)
+    } else {
+        bytes
     }
 }
 

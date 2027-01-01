@@ -380,6 +380,7 @@ jobs:
           cd packages/proxy
           cargo test --test snip_test -- --nocapture 2>&1 | grep -E '(\[(grammar|grammar-status|java)\]|test result|FAILED|running)'
           cargo test
+          cargo test -p intutic-pqc-guard
 
       # Always, so a linker death above still leaves the disk picture behind.
       - name: Report disk after the build

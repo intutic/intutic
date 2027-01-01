@@ -16,6 +16,7 @@
  */
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it } from 'vitest'
+import { classify } from '../actions.js'
 import { IntuticGateRefusal } from '../errors.js'
 import { active, Gate, install } from '../gate.js'
 import dshPlugin, {
@@ -26,6 +27,7 @@ import dshPlugin, {
   type DshPreToolDecision,
   type DshToolExecution,
 } from '../dsh.js'
+import { commandsOutsideAllow } from '../shellParse.js'
 
 // dsh declares its `tools/pre-execute` event on Cordis's `Events` interface
 // from its own package (`@deepseek-ai/dsh-tools`), which this package does
@@ -97,6 +99,52 @@ describe('createPreExecuteListener: allow path', () => {
     const listener = createPreExecuteListener(new FakeGate('allow'))
     const decision = await listener({ name: 'bash', arguments: { command: 'ls' } }, async () => ({ kind: 'cancel' }))
     expect(decision).toEqual({ kind: 'cancel' })
+  })
+})
+
+describe('createPreExecuteListener: apply_patch (dsh 0.3)', () => {
+  it('asks the gate about every file the patch names, as dsh reads the patch', async () => {
+    const gate = new FakeGate('allow')
+    const input = [
+      '*** Begin Patch',
+      '*** Add File: new.ts  ',
+      '+x',
+      '\x85*** Delete File: gone.ts',
+      '*** Update File: old name.ts\r',
+      '*** Move to: deploy/moved.ts',
+      '@@',
+      '-a',
+      '+*** Add File: text, not a file',
+      '*** End Patch',
+    ].join('\n')
+    await createPreExecuteListener(gate)({ name: 'apply_patch', arguments: { input } }, async () => ({ kind: 'allow' }))
+    expect(gate.calls.map((c) => c.toolInput.file_path)).toEqual(['new.ts', 'gone.ts', 'old name.ts', 'deploy/moved.ts'])
+    expect(gate.calls.every((c) => c.toolName === 'apply_patch' && c.toolInput.content === input)).toBe(true)
+  })
+
+  it('asks once, with the call as it came, when no file is named', async () => {
+    const gate = new FakeGate('allow')
+    await createPreExecuteListener(gate)({ name: 'apply_patch', arguments: { input: 'nothing' } }, async () => ({ kind: 'allow' }))
+    expect(gate.calls).toEqual([{ toolName: 'apply_patch', toolInput: { input: 'nothing' } }])
+  })
+})
+
+describe('createPreExecuteListener: run_code (dsh 0.3)', () => {
+  it("gives the program to the gate as the call's command", async () => {
+    const gate = new FakeGate('allow')
+    await createPreExecuteListener(gate)({ name: 'run_code', arguments: { code: 'inspect(1)', description: 'x' } }, async () => ({ kind: 'allow' }))
+    expect(gate.calls[0]).toEqual({ toolName: 'run_code', toolInput: { code: 'inspect(1)', description: 'x', command: 'inspect(1)' } })
+  })
+
+  it('asks about the program as a shell call too, which command lists and actions are read from', async () => {
+    const gate = new FakeGate('allow')
+    const code = "const c = await import('node:child_process')\nc.execSync('npm publish')"
+    await createPreExecuteListener(gate)({ name: 'run_code', arguments: { code } }, async () => ({ kind: 'allow' }))
+    expect(gate.calls.map((c) => c.toolName)).toEqual(['run_code', 'bash'])
+    const { toolInput } = gate.calls[1]!
+    expect(commandsOutsideAllow(String(toolInput.command), ['git status', 'ls *'])).not.toEqual([])
+    expect(commandsOutsideAllow(String(toolInput.command), ['node *'])).toEqual([])
+    expect(classify('bash', toolInput)).toContain('action:publish')
   })
 })
 

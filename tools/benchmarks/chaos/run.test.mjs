@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { experimentFor, loadAgents, loadExperiments, plan } from './run.mjs'
+import { carryHomeGate, experimentFor, loadAgents, loadExperiments, plan } from './run.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const RESULTS = path.join(HERE, 'fixtures/results')
@@ -79,4 +79,19 @@ test("an experiment is run with the agent's command and the repetitions asked fo
   assert.match(text, /^agent: "agent --say \\"hi: there\\""$/m)
   assert.match(text, /^repeat: 2$/m)
   assert.equal(experimentFor(hung.text, { command: 'node agent/stub.mjs' }, undefined), hung.text)
+})
+
+test("a gate in the home is put in the project, with the sandbox's paths", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'chaos-bench-test-'))
+  const home = path.join(tmp, 'home')
+  const project = path.join(tmp, 'project')
+  const gate = '.agents/plugins/gate/check.sh'
+  carryHomeGate(home, project)
+  assert.equal(fs.existsSync(project), false)
+
+  fs.mkdirSync(path.join(home, path.dirname(gate)), { recursive: true })
+  fs.writeFileSync(path.join(home, gate), `log=${home}/a\nreal=${fs.realpathSync(home)}/b\n`, { mode: 0o555 })
+  carryHomeGate(home, project)
+  assert.equal(fs.readFileSync(path.join(project, gate), 'utf8'), 'log=/work/a\nreal=/work/b\n')
+  assert.equal(fs.statSync(path.join(project, gate)).mode & 0o300, 0o300)
 })

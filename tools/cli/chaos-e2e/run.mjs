@@ -309,6 +309,11 @@ const cliEnv = {
 const { ensureSandboxImage, NODE_SANDBOX_IMAGE } = await import(pathToFileURL(path.join(REPO, 'tools/cli/dist/lib/sandbox/image.js')).href)
 console.log(`chaos e2e: ensuring ${NODE_SANDBOX_IMAGE}`)
 await ensureSandboxImage(runtime, NODE_SANDBOX_IMAGE)
+// The gates and the MCP proxy run on the sandbox's Node, so it must be one this CLI supports.
+const minNode = JSON.parse(fs.readFileSync(path.join(REPO, 'tools/cli/package.json'), 'utf8')).engines.node.replace('>=', '')
+await must(runtime, ['run', '--rm', '--entrypoint', 'node', NODE_SANDBOX_IMAGE, '-e', `if (process.versions.node.localeCompare('${minNode}', 'en', { numeric: true }) < 0) { console.error('the sandbox image has Node ' + process.versions.node + ', and the CLI needs ${minNode} or later'); process.exit(1) }`], {
+  logFile: path.join(work, 'image-node.log'),
+})
 const image = `intutic/chaos-e2e:${NODE_SANDBOX_IMAGE.split(':')[1]}`
 console.log(`chaos e2e: building ${image}`)
 await must(runtime, ['build', '-q', '-f', path.join(HERE, 'Dockerfile'), '--build-arg', `INTUTIC_SANDBOX_NODE=${NODE_SANDBOX_IMAGE}`, '-t', image, mcpProxyDir], {

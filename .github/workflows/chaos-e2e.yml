@@ -99,8 +99,8 @@ jobs:
       # Dockerfile uses; the build then finds it locally.
       - name: Pull the sandbox base image
         run: |
-          docker pull -q mirror.gcr.io/library/alpine:3.20
-          docker tag mirror.gcr.io/library/alpine:3.20 alpine:3.20
+          docker pull -q mirror.gcr.io/library/alpine:3.24
+          docker tag mirror.gcr.io/library/alpine:3.24 alpine:3.24
 
       - name: Run the chaos e2e suite
         env:
@@ -176,8 +176,8 @@ jobs:
 
       - name: Pull the sandbox base image
         run: |
-          docker pull -q mirror.gcr.io/library/alpine:3.20
-          docker tag mirror.gcr.io/library/alpine:3.20 alpine:3.20
+          docker pull -q mirror.gcr.io/library/alpine:3.24
+          docker tag mirror.gcr.io/library/alpine:3.24 alpine:3.24
 
       - name: Run the chaos e2e suite
         env:

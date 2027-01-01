@@ -770,11 +770,11 @@ pub fn streaming_body(provider: WireProvider, model: &str, text: &str) -> String
                     "status": "in_progress", "model": model, "output": []
                 }
             });
-            format!(
+            crate::response_events::numbered(format!(
                 "event: response.created\ndata: {created}\n\n{}{}",
                 responses_message_events(text, 0, "msg_intutic_cmd"),
                 responses_terminal_event(model),
-            )
+            ))
         }
         _ => {
             let chunk = serde_json::json!({

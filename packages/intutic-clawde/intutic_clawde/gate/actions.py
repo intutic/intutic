@@ -260,6 +260,19 @@ def flatten_input(value, leaf=lambda s: s) -> str:
     return ""
 
 
+def _without_note(tool_input):
+    """A shell call without the note to the person that Claude Code
+    (`description`) and Codex (`justification`) send beside the command: "Check
+    npm version" is not `npm version`. A call with no command keeps it, since
+    its text may be what runs.
+    """
+    if not isinstance(tool_input, dict):
+        return tool_input
+    if not flatten_input([tool_input.get("command"), tool_input.get("cmd")]).strip():
+        return tool_input
+    return {k: v for k, v in tool_input.items() if k not in ("description", "justification")}
+
+
 def matches_any(haystack: str, patterns: list[str]) -> bool:
     return any(p in haystack for p in patterns)
 
@@ -378,7 +391,7 @@ def classify(tool_name: str, tool_input) -> list[str]:
     # What a command only carries is not what it does: a commit message saying
     # `git push` pushes nothing.
     shell = tool_is(tool_name, SHELL_TOOLS)
-    args = flatten_input(tool_input, drop_carried_text if shell else lambda s: s)
+    args = flatten_input(_without_note(tool_input), drop_carried_text) if shell else flatten_input(tool_input)
     actions: list[str] = []
     # Cut into words once, for every phrase list below.
     words = phrase_text(args)

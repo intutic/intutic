@@ -889,11 +889,11 @@ pub fn construct_mock_stream(
                 "id": completed["id"], "object": "response", "status": "in_progress",
                 "model": requested_model, "output": [] } });
             let done = json!({ "type": "response.completed", "response": completed });
-            format!(
+            crate::response_events::numbered(format!(
                 "event: response.created\ndata: {created}\n\n{}\
                  event: response.completed\ndata: {done}\n\n",
                 crate::commands::responses_message_events(text, 0, item_id),
-            )
+            ))
         }
         // Gemini's `alt=sse` stream is the non-streaming response object as
         // `data:` events; one carries the whole answer. `cache_keys` keeps

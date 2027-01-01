@@ -60,9 +60,7 @@ test('agents.json lists the agents as data, with a stub that needs no key', () =
   }
   assert.equal(new Set(agents.map((a) => a.name)).size, agents.length)
   assert.deepEqual(agents.find((a) => a.name === 'stub')?.env, [])
-  const proposed = agents.filter((a) => a.name !== 'stub')
-  assert.equal(proposed.length, 3)
-  for (const a of proposed) assert.match(a.status, /not yet run/, a.name)
+  assert.match(agents.find((a) => a.name === 'opencode')?.status, /not yet run/)
 })
 
 test('the rule files and the project template are there', () => {

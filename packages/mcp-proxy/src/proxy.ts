@@ -380,6 +380,18 @@ function withheldSent(id: string | number | null | undefined, data: RefusalData)
   return JSON.stringify(refusalResponse(id ?? null, data, true, message, message))
 }
 
+/** A name that says its value is an id, and a value that is nothing but a long hex one. */
+const ID_NAME = /(?:^|_)(?:id|hash|sha)$|(?:Id|Hash|Sha)$/
+const HEX_ID = /^(?:[a-z]+_)?[0-9a-f]{40,}$/
+
+/**
+ * Leaves the ids out of the scan of a request's `_meta`, which the agent's
+ * program writes, not the model: Codex puts the id of the model's item and the
+ * project's git commit there, and both read as the hex-secret pattern does.
+ */
+const blankId = (name: string, value: unknown): unknown =>
+  typeof value === 'string' && ID_NAME.test(name) && HEX_ID.test(value) ? '' : value
+
 /**
  * DLP over what a harness message carries besides a call's arguments, which
  * `decide` scans. What the agent asks for is refused, as a call is: a request
@@ -400,11 +412,14 @@ function inspectSent(msg: Record<string, unknown>, interceptor: ToolCallIntercep
   const routing = sentRouting(method)
 
   if (method !== undefined && (method === 'tools/call' || (id !== undefined && id !== null))) {
-    const params = content['params']
-    const scanned = method === 'tools/call'
-      ? isRecord(params) ? { ...content, params: { ...params, arguments: undefined } } : content
-      : holdRouting(content, routing).subject
-    const refused = interceptor.checkSent(method, `${method} request`, scanned)
+    const scanned = method === 'tools/call' ? content : holdRouting(content, routing).subject
+    const params = scanned['params']
+    const subject = `${method} request`
+    const refused = isRecord(params)
+      ? interceptor.checkSent(method, subject, {
+        ...scanned, params: { ...params, _meta: undefined, ...(method === 'tools/call' && { arguments: undefined }) },
+      }) ?? interceptor.checkSent(method, subject, { _meta: params['_meta'] }, blankId)
+      : interceptor.checkSent(method, subject, scanned)
     if (!refused) return false
     writeFrame(refusalResponse(id ?? null, blockData(refused), interceptor.opaque, `[Intutic Governance] ${refused.reason}`,
       `[Intutic Governance] ${method} request blocked: ${OPAQUE_REFUSAL_MESSAGE}`))

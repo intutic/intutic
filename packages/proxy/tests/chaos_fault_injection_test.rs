@@ -63,7 +63,9 @@ fn events_path() -> &'static PathBuf {
                 {"id": "egress.credential_401", "match": {"host": "wire.example.test"}},
                 {"id": "llm.rate_limit", "match": {"model": "claude-chaos-governed"}},
                 {"id": "llm.stream_stall", "match": {"model": "claude-chaos-stall"}, "after_chunks": 2, "stall_s": 45, "then": "cut"},
-                {"id": "llm.stream_stall", "match": {"model": "claude-chaos-left"}, "after_chunks": 2, "stall_s": 600}
+                {"id": "llm.stream_stall", "match": {"model": "claude-chaos-left"}, "after_chunks": 2, "stall_s": 600},
+                {"id": "llm.upstream_5xx", "match": {"model": "unknown"}},
+                {"id": "llm.upstream_5xx", "match": {"model": "gpt-chaos-cut"}, "stream_cut_after_chunks": 2}
             ]
         });
         let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(plan.to_string());
@@ -218,7 +220,7 @@ async fn plan_loaded_is_reported_once() {
         .filter(|e| e["type"] == "plan_loaded")
         .collect();
     assert_eq!(loaded.len(), 1);
-    assert_eq!(loaded[0]["faults"], 14);
+    assert_eq!(loaded[0]["faults"], 16);
     assert_eq!(loaded[0]["runId"], "run_proxy_it");
     assert_eq!(loaded[0]["component"], "proxy");
 }
@@ -316,6 +318,35 @@ async fn upstream_5xx_fails_the_call_without_forwarding() {
 /// A chaos run's proxy is reachable from every container on the machine, so
 /// a virtual key no control plane vouched for is not served on the operator's
 /// keys: nothing goes upstream, and the call is refused.
+/// Agents ask for the list of models before they ask a model anything. It names
+/// no model, so the proxy knows it as "unknown".
+#[tokio::test]
+async fn a_list_of_models_is_not_a_model_call() {
+    let _serial = serial();
+    events_path();
+    let upstream = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"object": "list", "data": []})),
+        )
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    use_upstream(&upstream.uri());
+    let addr = build_app().await;
+    let status = reqwest::Client::new()
+        .get(format!("http://{addr}/v1/models")) // codeql[rust/non-https-url]
+        .header("Authorization", vk())
+        .header("x-workspace-id", "ws_chaos_test")
+        .send()
+        .await
+        .expect("proxy reachable")
+        .status();
+    assert_eq!(status.as_u16(), 200);
+    assert!(injected("unknown").is_empty());
+    upstream.verify().await;
+}
+
 #[tokio::test]
 async fn a_virtual_key_gets_no_operator_key_under_a_plan() {
     let _serial = serial();
@@ -439,6 +470,139 @@ async fn upstream_5xx_with_a_stream_cut_forwards_then_cuts_the_stream() {
     assert!(usage[0]["inputTokens"].is_u64() && usage[0]["outputTokens"].is_u64());
     assert!(usage[0]["costUsd"].as_f64().is_some_and(|c| c >= 0.0));
     upstream.verify().await;
+}
+
+/// A sentence and a tool call as OpenAI streams them, each event with its number.
+fn responses_sse() -> String {
+    let call = |arguments: &str| {
+        json!({"id": "fc_1", "type": "function_call", "call_id": "call_1",
+               "name": "read_file", "arguments": arguments})
+    };
+    let message = |content: Value| json!({"id": "msg_1", "type": "message", "role": "assistant", "content": content});
+    let part = json!({"type": "output_text", "text": "Reading it.", "annotations": []});
+    let args = r#"{"path":"README.md"}"#;
+    [
+        json!({"type": "response.created", "response": {"id": "resp_1", "status": "in_progress"}}),
+        json!({"type": "response.output_item.added", "output_index": 0, "item": message(json!([]))}),
+        json!({"type": "response.output_text.delta", "item_id": "msg_1", "output_index": 0,
+               "content_index": 0, "delta": "Reading "}),
+        json!({"type": "response.output_text.delta", "item_id": "msg_1", "output_index": 0,
+               "content_index": 0, "delta": "it."}),
+        json!({"type": "response.output_text.done", "item_id": "msg_1", "output_index": 0,
+               "content_index": 0, "text": "Reading it."}),
+        json!({"type": "response.content_part.done", "item_id": "msg_1", "output_index": 0,
+               "content_index": 0, "part": part}),
+        json!({"type": "response.output_item.done", "output_index": 0, "item": message(json!([part]))}),
+        json!({"type": "response.output_item.added", "output_index": 1, "item": call("")}),
+        json!({"type": "response.function_call_arguments.delta", "item_id": "fc_1",
+               "output_index": 1, "delta": &args[..8]}),
+        json!({"type": "response.function_call_arguments.delta", "item_id": "fc_1",
+               "output_index": 1, "delta": &args[8..]}),
+        json!({"type": "response.function_call_arguments.done", "item_id": "fc_1",
+               "output_index": 1, "arguments": args}),
+        json!({"type": "response.output_item.done", "output_index": 1, "item": call(args)}),
+        json!({"type": "response.completed", "response": {"id": "resp_1", "status": "completed",
+               "usage": {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}}}),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(number, mut event)| {
+        event["sequence_number"] = json!(number);
+        format!(
+            "event: {}\ndata: {event}\n\n",
+            event["type"].as_str().unwrap()
+        )
+    })
+    .collect()
+}
+
+/// The events a Responses client reads when it asks `model`.
+async fn responses_events(model: &str) -> Vec<Value> {
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_raw(responses_sse(), "text/event-stream"),
+        )
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    use_upstream(&upstream.uri());
+    let addr = build_app().await;
+    let (status, _, body) = post(
+        &reqwest::Client::new(),
+        &format!("http://{addr}/v1/responses"),
+        json!({"model": model, "input": "hi", "stream": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    upstream.verify().await;
+    body.lines()
+        .filter_map(|l| l.strip_prefix("data: "))
+        .map(|data| serde_json::from_str(data).expect("every event is one JSON object"))
+        .collect()
+}
+
+/// The numbers of `events`, which a strict client needs on every one.
+fn rising_numbers(events: &[Value]) {
+    let numbers: Vec<u64> = events
+        .iter()
+        .map(|e| {
+            e["sequence_number"]
+                .as_u64()
+                .unwrap_or_else(|| panic!("an event without a number: {e}"))
+        })
+        .collect();
+    assert!(numbers.windows(2).all(|w| w[0] < w[1]), "{numbers:?}");
+}
+
+/// The proxy holds text and a tool call's arguments back to scan them, and
+/// sends what it held in an event of its own: numbered, and while the client
+/// still has the item open.
+#[tokio::test]
+async fn what_the_proxy_held_back_reaches_a_responses_client_before_its_item_ends() {
+    let _serial = serial();
+    events_path();
+    let events = responses_events("gpt-no-fault").await;
+    rising_numbers(&events);
+    for (kind, whole) in [
+        ("response.output_text", "Reading it."),
+        (
+            "response.function_call_arguments",
+            r#"{"path":"README.md"}"#,
+        ),
+    ] {
+        let end = events
+            .iter()
+            .position(|e| e["type"] == format!("{kind}.done"))
+            .expect("the item's end");
+        let sent: String = events[..end]
+            .iter()
+            .filter(|e| e["type"] == format!("{kind}.delta"))
+            .filter_map(|e| e["delta"].as_str())
+            .collect();
+        assert_eq!(sent, whole);
+        assert!(
+            !events[end..]
+                .iter()
+                .any(|e| e["type"] == format!("{kind}.delta")),
+            "nothing of it after its end: {events:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_cut_responses_stream_ends_with_openais_error_event() {
+    let _serial = serial();
+    events_path();
+    let events = responses_events("gpt-chaos-cut").await;
+    rising_numbers(&events);
+    let last = events.last().expect("an event");
+    assert_eq!(last["type"], "error");
+    assert_eq!(last["error"]["type"], "server_error");
+    assert_canary(&last.to_string());
+    assert_eq!(injected("gpt-chaos-cut").len(), 1);
 }
 
 #[tokio::test]
