@@ -566,6 +566,24 @@ fn flatten_with(input: &serde_json::Value, leaf: &dyn Fn(&str) -> String) -> Str
     out
 }
 
+/// A shell call without the note to the person that Claude Code
+/// (`description`) and Codex (`justification`) send beside the command: "Check
+/// npm version" is not `npm version`. A call with no command keeps it, since
+/// its text may be what runs.
+fn without_note(input: &serde_json::Value) -> serde_json::Value {
+    let mut input = input.clone();
+    if let Some(map) = input.as_object_mut() {
+        let runs = |key: &str| {
+            map.get(key)
+                .is_some_and(|v| !flatten_input(v).trim().is_empty())
+        };
+        if runs("command") || runs("cmd") {
+            map.retain(|key, _| key != "description" && key != "justification");
+        }
+    }
+    input
+}
+
 /// Does this fetch carry a request body?
 ///
 /// Asks the object for the key, rather than searching a flattened string of
@@ -649,7 +667,7 @@ pub fn classify(tool_name: &str, input: &serde_json::Value) -> Vec<String> {
     if tool_is(tool_name, SHELL_TOOLS) {
         // What a command only carries is not what it does: a commit message
         // saying `git push` pushes nothing.
-        let args = flatten_with(input, &super::shell_parse::drop_carried_text);
+        let args = flatten_with(&without_note(input), &super::shell_parse::drop_carried_text);
         // Tests first: `npm test && git push` is both, and the ordering rule
         // needs the test to be seen as having happened before the deploy.
         if matches_phrase(&args, &TEST_PHRASES, TEST_PATTERNS) {
@@ -840,6 +858,9 @@ mod tests {
                 !classify("Bash", &json!({ "command": cmd })).contains(&token.to_string()),
                 "{cmd:?} is not {token}"
             );
+        }
+        for v in vectors["notes"].as_array().expect("notes") {
+            assert_eq!(json!(classify("Bash", &v[0])), v[1], "{}", v[0]);
         }
     }
 

@@ -275,6 +275,19 @@ export function flattenInput(value: unknown, leaf: (s: string) => string = (s) =
 }
 
 /**
+ * A shell call without the note to the person that Claude Code
+ * (`description`) and Codex (`justification`) send beside the command: "Check
+ * npm version" is not `npm version`. A call with no command keeps it, since
+ * its text may be what runs.
+ */
+function withoutNote(input: unknown): unknown {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return input
+  const call = input as Record<string, unknown>
+  if (flattenInput([call.command, call.cmd]).trim() === '') return input
+  return Object.fromEntries(Object.entries(call).filter(([key]) => key !== 'description' && key !== 'justification'))
+}
+
+/**
  * Does `words` contain any of `patterns`, whatever separates each phrase's
  * words? A one-word pattern is a plain substring (see phrases.ts).
  */
@@ -383,7 +396,7 @@ export function removesOutsideTree(args: string): boolean {
 export function classify(toolName: string, toolInput: unknown): string[] {
   // What a command only carries is not what it does: a commit message saying `git push` pushes nothing.
   const shell = toolIs(toolName, SHELL_TOOLS)
-  const args = shell ? flattenInput(toolInput, dropCarriedText) : flattenInput(toolInput)
+  const args = shell ? flattenInput(withoutNote(toolInput), dropCarriedText) : flattenInput(toolInput)
   const actions: string[] = []
   // Cut into words once, for every phrase list below (see phrases.ts).
   const words = phraseText(args)
