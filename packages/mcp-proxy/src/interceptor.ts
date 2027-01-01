@@ -343,11 +343,12 @@ export class ToolCallInterceptor {
    *
    * @param label - What the event and log name: the method
    * @param subject - What the reason says was blocked
+   * @param replace - Applied to each value first, as JSON.stringify's replacer
    */
-  checkSent(label: string, subject: string, value: unknown): Block | undefined {
+  checkSent(label: string, subject: string, value: unknown, replace?: (name: string, value: unknown) => unknown): Block | undefined {
     let findings: DlpFinding[]
     try {
-      findings = this.redactSent(JSON.stringify(value)).findings
+      findings = this.redactSent(JSON.stringify(value, replace)).findings
     } catch (err) {
       // Too deep to write out is too deep to scan: the tool-call rule applies.
       log.error({ action: 'dlp_error', toolName: label, err: (err as Error).message }, 'DLP scan error')

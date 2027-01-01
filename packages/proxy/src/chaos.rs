@@ -48,6 +48,8 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Map, Value};
 
+use crate::protocol::Protocol;
+
 /// Environment variable carrying the plan: base64url-encoded JSON [`ChaosPlan`].
 pub const CHAOS_PLAN_ENV: &str = "INTUTIC_CHAOS_PLAN";
 
@@ -883,9 +885,21 @@ pub struct ForwardFaults {
     pub degraded_to: Option<String>,
 }
 
+/// Whether a request asks a model for an answer. Agents also ask the provider
+/// which models there are, or how many tokens a prompt has, often before their
+/// first real call.
+pub fn asks_a_model(method: &str, path: &str) -> bool {
+    method == "POST"
+        && !["/count_tokens", "/input_tokens", ":countTokens"]
+            .iter()
+            .any(|count| path.ends_with(count))
+}
+
 /// One LLM call, as the fault stage sees it.
 #[derive(Debug, Clone, Copy)]
 pub struct LlmCall<'a> {
+    /// See [`asks_a_model`]. The `llm.*` faults pass by a request that does not.
+    pub asks_a_model: bool,
     /// The model the caller asked for.
     pub model: &'a str,
     /// The provider host the call is forwarded to.
@@ -895,9 +909,9 @@ pub struct LlmCall<'a> {
     /// as its base URL, where no egress fault can apply.
     pub request_host: Option<&'a str>,
     pub streaming: bool,
-    /// Errors are shaped as the Anthropic Messages API shapes them; otherwise
-    /// as OpenAI does.
-    pub anthropic_shape: bool,
+    /// The API whose errors an injected one looks like: Anthropic's, or else
+    /// OpenAI's.
+    pub protocol: &'a Protocol,
 }
 
 impl Chaos {
@@ -1049,6 +1063,7 @@ impl Chaos {
             host: call.upstream_host,
             tool: None,
         };
+        let llm_matches = |fault: &Fault| call.asks_a_model && fault.matches(&llm_key);
         let egress_key = CallKey {
             host: call.request_host,
             ..Default::default()
@@ -1066,7 +1081,7 @@ impl Chaos {
                     ..
                 } if call.streaming => continue,
                 FaultKind::RateLimit { .. } | FaultKind::Upstream5xx { .. }
-                    if fault.matches(&llm_key) =>
+                    if llm_matches(fault) =>
                 {
                     call.model
                 }
@@ -1082,7 +1097,7 @@ impl Chaos {
             let respond = match &fault.kind {
                 FaultKind::RateLimit { retry_after_s } => {
                     let mut resp = provider_error(
-                        call.anthropic_shape,
+                        call.protocol,
                         StatusCode::TOO_MANY_REQUESTS,
                         &self.plan.fault_message(&format!(
                             "Rate limit exceeded; retry after {retry_after_s}s"
@@ -1096,7 +1111,7 @@ impl Chaos {
                     let status =
                         StatusCode::from_u16(*status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
                     provider_error(
-                        call.anthropic_shape,
+                        call.protocol,
                         status,
                         &self.plan.fault_message(&format!(
                             "The upstream provider failed ({})",
@@ -1106,7 +1121,7 @@ impl Chaos {
                 }
                 FaultKind::DnsFail {} => self.dns_fail_response(target),
                 _ => provider_error(
-                    call.anthropic_shape,
+                    call.protocol,
                     StatusCode::UNAUTHORIZED,
                     &self
                         .plan
@@ -1128,7 +1143,7 @@ impl Chaos {
                 else {
                     return None;
                 };
-                if !fault.matches(&llm_key) || !self.hit(i, fault, call.model) {
+                if !llm_matches(fault) || !self.hit(i, fault, call.model) {
                     return None;
                 }
                 let status =
@@ -1139,7 +1154,7 @@ impl Chaos {
                 ));
                 Some(StreamFault::Cut(StreamCut {
                     after_chunks: *n as usize,
-                    error_event: sse_error_event(call.anthropic_shape, status, &message),
+                    error_event: sse_error_event(call.protocol, status, &message),
                 }))
             });
         }
@@ -1159,7 +1174,7 @@ impl Chaos {
                 else {
                     return None;
                 };
-                if !fault.matches(&llm_key) {
+                if !llm_matches(fault) {
                     return None;
                 }
                 let nth = self.counter.should_inject(i, fault)?;
@@ -1169,7 +1184,7 @@ impl Chaos {
                     stall: Duration::from_secs(u64::from(*stall_s)),
                     cut: (*then == StallThen::Cut).then(|| {
                         sse_error_event(
-                            call.anthropic_shape,
+                            call.protocol,
                             StatusCode::INTERNAL_SERVER_ERROR,
                             &self.plan.fault_message(&format!(
                                 "The upstream stream stalled for {stall_s}s and was interrupted"
@@ -1188,7 +1203,7 @@ impl Chaos {
             if matches!(
                 fault.kind,
                 FaultKind::ContextTrim { .. } | FaultKind::ModelDegrade { .. }
-            ) && fault.matches(&llm_key)
+            ) && llm_matches(fault)
                 && self.hit(i, fault, call.model)
             {
                 rewrites.push(&fault.kind);
@@ -1294,7 +1309,8 @@ fn error_types(anthropic: bool, status: StatusCode) -> (&'static str, Option<&'s
     }
 }
 
-fn provider_error_body(anthropic: bool, status: StatusCode, message: &str) -> Value {
+fn provider_error_body(protocol: &Protocol, status: StatusCode, message: &str) -> Value {
+    let anthropic = *protocol == Protocol::Anthropic;
     let (kind, code) = error_types(anthropic, status);
     if anthropic {
         json!({ "type": "error", "error": { "type": kind, "message": message } })
@@ -1304,9 +1320,9 @@ fn provider_error_body(anthropic: bool, status: StatusCode, message: &str) -> Va
 }
 
 /// An error response shaped as the provider would send it.
-fn provider_error(anthropic: bool, status: StatusCode, message: &str) -> Response {
+fn provider_error(protocol: &Protocol, status: StatusCode, message: &str) -> Response {
     let mut resp = Response::new(Body::from(
-        provider_error_body(anthropic, status, message).to_string(),
+        provider_error_body(protocol, status, message).to_string(),
     ));
     *resp.status_mut() = status;
     resp.headers_mut().insert(
@@ -1329,12 +1345,16 @@ fn text_response(status: StatusCode, text: String) -> Response {
 /// The SSE error event a provider sends when a stream fails part-way.
 /// Starts with a newline so it begins on a fresh line whatever the last
 /// forwarded chunk ended with.
-fn sse_error_event(anthropic: bool, status: StatusCode, message: &str) -> Bytes {
-    let body = provider_error_body(anthropic, status, message);
-    Bytes::from(if anthropic {
-        format!("\nevent: error\ndata: {body}\n\n")
-    } else {
-        format!("\ndata: {body}\n\n")
+fn sse_error_event(protocol: &Protocol, status: StatusCode, message: &str) -> Bytes {
+    let mut body = provider_error_body(protocol, status, message);
+    Bytes::from(match protocol {
+        Protocol::Anthropic => format!("\nevent: error\ndata: {body}\n\n"),
+        // `EventNumbers` adds the number OpenAI's has.
+        Protocol::OpenAIResponses => {
+            body["type"] = json!("error");
+            format!("\nevent: error\ndata: {body}\n\n")
+        }
+        _ => format!("\ndata: {body}\n\n"),
     })
 }
 
@@ -1779,11 +1799,12 @@ mod tests {
 
     fn call(model: &str) -> LlmCall<'_> {
         LlmCall {
+            asks_a_model: true,
             model,
             upstream_host: Some("api.anthropic.com"),
             request_host: None,
             streaming: false,
-            anthropic_shape: true,
+            protocol: &Protocol::Anthropic,
         }
     }
 
@@ -1859,7 +1880,11 @@ mod tests {
     async fn a_stream_cut_forwards_n_chunks_then_the_error_event() {
         let cut = StreamCut {
             after_chunks: 2,
-            error_event: sse_error_event(true, StatusCode::INTERNAL_SERVER_ERROR, "boom [E]"),
+            error_event: sse_error_event(
+                &Protocol::Anthropic,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "boom [E]",
+            ),
         };
         let chunks: Vec<Result<Bytes, std::io::Error>> = (0..5)
             .map(|i| Ok(Bytes::from(format!("chunk{i}\n"))))
@@ -1879,7 +1904,13 @@ mod tests {
         StreamStall {
             after_chunks,
             stall: Duration::from_secs(30),
-            cut: cut.then(|| sse_error_event(true, StatusCode::INTERNAL_SERVER_ERROR, "boom [E]")),
+            cut: cut.then(|| {
+                sse_error_event(
+                    &Protocol::Anthropic,
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "boom [E]",
+                )
+            }),
             events: Arc::new(EventSink::discard()),
             run_id: "run_test01".into(),
             call: 1,
@@ -2005,7 +2036,11 @@ mod tests {
         let (provider, read_to_the_end) = reader();
         let fault = StreamFault::Cut(StreamCut {
             after_chunks: 2,
-            error_event: sse_error_event(true, StatusCode::INTERNAL_SERVER_ERROR, "boom [E]"),
+            error_event: sse_error_event(
+                &Protocol::Anthropic,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "boom [E]",
+            ),
         });
         assert_eq!(timed(fault.apply(provider)).await.len(), 3);
         assert!(
@@ -2040,6 +2075,45 @@ mod tests {
         assert_eq!(left.elapsed(), Duration::ZERO);
     }
 
+    #[test]
+    fn only_a_request_for_an_answer_asks_a_model() {
+        for path in ["/v1/messages", "/v1/responses", "/v1/chat/completions"] {
+            assert!(asks_a_model("POST", path), "{path}");
+            assert!(!asks_a_model("GET", path), "{path}");
+        }
+        for path in [
+            "/v1/messages/count_tokens",
+            "/v1/responses/input_tokens",
+            "/v1beta/models/m:countTokens",
+        ] {
+            assert!(!asks_a_model("POST", path), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_request_that_asks_no_model_uses_up_no_model_fault() {
+        let c = chaos(json!([
+            {"id": "llm.upstream_5xx", "times": 1},
+            {"id": "egress.credential_401", "match": {"host": "api.example.test"}}
+        ]));
+        let list = LlmCall {
+            asks_a_model: false,
+            ..call("unknown")
+        };
+        let answered = |call: &LlmCall<'_>| match c.apply_llm(call, &mut b"{}".to_vec()) {
+            LlmDecision::Respond(r) => Some(r.status().as_u16()),
+            LlmDecision::Forward(_) => None,
+        };
+        assert_eq!(answered(&list), None);
+        // The egress faults are about the host, so they still see it.
+        let to_host = LlmCall {
+            request_host: Some("api.example.test"),
+            ..list
+        };
+        assert_eq!(answered(&to_host), Some(401));
+        assert!(answered(&call("m")).is_some_and(|status| status >= 500));
+    }
+
     fn streamed(model: &str) -> LlmCall<'_> {
         LlmCall {
             streaming: true,
@@ -2063,10 +2137,13 @@ mod tests {
         let c = chaos(json!([
             {"id": "llm.stream_stall", "after_chunks": 1, "stall_s": 7, "then": "cut"}
         ]));
-        for (anthropic_shape, event) in [(true, "7s event: error\ndata: {"), (false, "7s data: {")]
-        {
+        for (protocol, event) in [
+            (Protocol::Anthropic, "7s event: error\ndata: {"),
+            (Protocol::OpenAIChatCompletions, "7s data: {"),
+            (Protocol::OpenAIResponses, "7s event: error\ndata: {"),
+        ] {
             let call = LlmCall {
-                anthropic_shape,
+                protocol: &protocol,
                 ..streamed("m")
             };
             let LlmDecision::Forward(f) = c.apply_llm(&call, &mut b"{}".to_vec()) else {

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A chaos experiment's model fault hits the agent's first model call.** Some agents, Goose for one, first ask the provider which models it has. That request used up an `llm.rate_limit` or `llm.upstream_5xx` with `times: 1`, so the agent's real call never failed and the run scored something else.
+- **Codex's tool calls through the MCP proxy are no longer refused as secrets.** Codex attaches ids of its own to each call, such as the git commit of the project, and the proxy took the long ones for a secret. Everything else it attaches, and the call's arguments, are checked as before.
+- **Every event of a streamed OpenAI Responses answer has a `sequence_number`.** The events the proxy writes itself, such as a tool call's checked arguments, had none, so a strict client like Goose ended the run with `missing field sequence_number`. Text and arguments the proxy holds back to check now also go out before their item ends, not at the end of the stream.
+- **A chaos experiment that cuts a Responses stream ends it as OpenAI does**, with an `error` event the client recognizes.
+
 ## [3.3.8] - 2026-12-29
 
 ### Fixed

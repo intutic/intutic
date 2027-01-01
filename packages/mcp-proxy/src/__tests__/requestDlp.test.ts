@@ -131,6 +131,45 @@ describe('a request that carries a secret is refused, not sent', () => {
   })
 })
 
+/**
+ * An agent program attaches ids of its own to a call: Codex sends the id of
+ * the model's item, and the commit of the git project it runs in. They read as
+ * the hex-secret pattern does, and refusing them refused every call it made.
+ */
+describe("an id the agent's program attaches to a call is not a secret", () => {
+  const call = (_meta: unknown) => ({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'lookup', arguments: { q: 'x' }, _meta } })
+
+  it.each([
+    ['the id of the model\'s item', () => ({ itemId: `ctc_${hex40()}` })],
+    ['the commit of the project', () => ({ 'x-codex-turn-metadata': { workspaces: { '/work': { latest_git_commit_hash: hex40() } } } })],
+  ])('%s', async (_name, meta) => {
+    const { pending, written, events } = await send(call(meta()))
+
+    expect(written).toEqual([])
+    expect(events.filter((e) => e.kind === 'tool_blocked')).toEqual([])
+    expect(pending.has(4)).toBe(true)
+  })
+
+  it.each([
+    ['the same hex under another name', () => ({ note: hex40() })],
+    ['an id with more than the id in it', () => ({ itemId: `key ${hex40()}` })],
+    ['a key under an id\'s name', () => ({ itemId: fangedKey() })],
+    ['a key as the id\'s name', () => ({ [`${fangedKey()}_id`]: hex40() })],
+  ])('%s is still refused', async (_name, meta) => {
+    const { forwarded, written } = await send(call(meta()))
+
+    expect(forwarded).toEqual([])
+    expect(written[0]?.error?.data).toEqual({ code: 'DLP', ruleId: expect.stringMatching(/^dlp\./) })
+  })
+
+  it("the same id outside the program's own part is still refused", async () => {
+    const { forwarded, written } = await send({ jsonrpc: '2.0', id: 4, method: 'prompts/get', params: { name: 'deploy', arguments: { itemId: hex40() } } })
+
+    expect(forwarded).toEqual([])
+    expect(written[0]?.error?.data).toMatchObject({ code: 'DLP' })
+  })
+})
+
 describe('an answer to a server request is redacted, as a result is', () => {
   it.each([
     ['a sampling answer (the model\'s output)', () => ({ role: 'assistant', model: 'm', content: { type: 'text', text: `use ${fangedKey()}` } })],

@@ -263,6 +263,8 @@ through the environment the sandbox passes; see
 
 The proxy's own [upstream retries](/guide/intelligent-routing#retries-and-fallbacks) do not apply to an injected `llm.rate_limit` or `llm.upstream_5xx`: the fault reaches the agent as the failure would once those retries were spent, which is the case the agent has to handle.
 
+A model call is a request for an answer. Listing the provider's models or counting tokens, which some agents do first, is not one: no `llm.*` fault hits it, and it does not count towards `after_calls` or `times`.
+
 | Fault | Injected by | Safety | Effect | Options |
 |-------|-------------|--------|--------|---------|
 | `llm.rate_limit` | proxy | fail-safe | the model call returns 429 | `retry_after_s` (default 5) |
