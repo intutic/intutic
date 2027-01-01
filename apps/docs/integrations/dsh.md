@@ -3,7 +3,7 @@
 Integrate Intutic governance with [DeepSeek's "dsh"](https://github.com/deepseek-ai/deepseek-harness) — a **developer preview** (`@deepseek-ai/dsh`, first published 2026-08-13) plugin-first coding-agent harness built on DeepSeek's own "Cordis" extensibility framework.
 
 ::: warning PREVIEW — breaking changes possible
-dsh is a developer preview with its own stated breaking-changes policy. This integration was last verified — including a live session — against `@deepseek-ai/dsh` **0.2.0-rc.2**, and declares `@intutic/gate` `^3.0.0` in a profile's `package.json` when the profile has no declaration of its own. A preview product can still change its plugin API, its `tools/pre-execute` payload shape, or its configuration layout between releases (0.2 moved live configuration out of `settings.yaml` and into each profile's `cordis.patch.yml`). [Known gaps](#known-gaps) lists what remains open.
+dsh is a developer preview with its own stated breaking-changes policy. This integration was last verified — including a live session — against `@deepseek-ai/dsh` **0.4.0-rc.2**, and declares `@intutic/gate` `^3.0.0` in a profile's `package.json` when the profile has no declaration of its own. A preview product can still change its plugin API, its `tools/pre-execute` payload shape, or its configuration layout between releases (0.2 moved live configuration out of `settings.yaml` and into each profile's `cordis.patch.yml`). [Known gaps](#known-gaps) lists what remains open.
 :::
 
 ## How it works
@@ -114,13 +114,14 @@ To undo what `intutic gates install` writes here, run `intutic disconnect --harn
 
 ## Pre-tool hooks (blocking)
 
-dsh's veto contract is **confirmed**, not assumed — read from `@deepseek-ai/dsh-tools`'s shipped code (re-read for 0.2.0-rc.2) and observed in a live 0.2.0-rc.2 session:
+dsh's veto contract is **confirmed**, not assumed — read from `@deepseek-ai/dsh-tools`'s shipped code (re-read for 0.4.0-rc.2) and observed in live 0.2.0-rc.2 and 0.4.0-rc.2 sessions:
 
 - The event is `tools/pre-execute`, declared by `@deepseek-ai/dsh-tools` — dsh's own tool-execution pipeline's "reorderable allow/deny/ask gate." It fires for **every** tool call unconditionally, not behind an opt-in matcher.
 - It is a genuine Cordis `waterfall`: `(exec, next) => Promise<PreToolDecision>`. `PreToolDecision` is `{kind:'allow'}` | `{kind:'deny', reason}` | `{kind:'ask', reason?}` | `{kind:'cancel'}` (`cancel` is new in 0.2).
 - A deny reaches the model as an error tool result (`Error: <reason>`) and the tool never runs. An `ask` goes to dsh's approval service, and becomes a deny when no approval service is mounted. Guards that run after the waterfall can only deny, so nothing later turns Intutic's deny back into an allow.
 - Intutic's plugin calls `next()` on allow (so later listeners — including dsh's own built-in approval flow — still run) and returns `{kind:'deny', reason}` without calling `next()` to veto, per Cordis's own waterfall semantics ("a listener that does not call `next()` vetoes the rest of the chain").
 - A crash inside the gate (anything other than its own structured refusal) is treated as "cannot evaluate" and denied — fail-closed, the same posture every other harness's gate in this product takes.
+- **Patches** (`apply_patch`, new in dsh 0.3) are checked file by file: one file your rules protect refuses the whole patch. **Programs** (`run_code`, dsh 0.4's code mode, off by default) are checked as a command, and each tool a program calls is checked again on its own. Both need `@intutic/gate` 3.3.9 or later; upgrade a profile with `cd $DSH_HOME/profiles/<name> && pnpm add @intutic/gate@latest`.
 
 Every decision is appended to `.intutic/events/hook-events.jsonl`<!-- ENTERPRISE_ONLY_START --> and, under `intutic connect`, drained to the control plane<!-- ENTERPRISE_ONLY_END -->, same as every other harness.
 
@@ -152,8 +153,8 @@ The proxy's DeepSeek route is tested against a mock DeepSeek upstream (`packages
 | Format | YAML |
 | Write strategy | Structural YAML edit (write-if-changed), atomic rename |
 | Block contract | Cordis waterfall — returns `{kind:'deny', reason}` without calling `next()` — confirmed against `@deepseek-ai/dsh-tools`' shipped code and in a live session |
-| Last verified | `@deepseek-ai/dsh` 0.2.0-rc.2, 2026-10-03 |
+| Last verified | `@deepseek-ai/dsh` 0.4.0-rc.2, 2027-01-01 |
 
-::: tip Live-verified against dsh 0.2.0-rc.2
-On 2026-10-03 a headless `dsh` 0.2.0-rc.2 session ran against a local scripted model, with `@intutic/gate` 2.0.0 installed through `dsh plugin add` and a policy snapshot that blocks one command. The model's request for that command was refused: the command never ran and the model received the block reason as an error tool result, while a command the snapshot does not match ran normally. Every model request went to the `baseURL` Intutic wrote. Not covered: a real DeepSeek endpoint, the Intutic proxy in the path (its DeepSeek route was added afterwards and is tested against a mock upstream), and the web/ACP templates' approval UIs.
+::: tip Live-verified against dsh 0.4.0-rc.2
+On 2027-01-01 headless `dsh` 0.2.0-rc.2, 0.2.1-rc.5, 0.3.0-rc.5 and 0.4.0-rc.2 sessions ran against a local scripted model, with `@intutic/gate` installed through `dsh plugin add` and a policy snapshot that blocks one command. The model's request for that command was refused: the command never ran and the model received the block reason as an error tool result, while a command the snapshot does not match ran normally. Every model request went to the `baseURL` Intutic wrote. On 0.4.0-rc.2 the same held for a patch to a protected path and for a program in code mode. Not covered: a real DeepSeek endpoint, the Intutic proxy in the path (its DeepSeek route is tested against a mock upstream), and the web/ACP templates' approval UIs.
 :::

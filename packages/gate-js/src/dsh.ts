@@ -61,6 +61,10 @@
  * never ran and the model's next request carried the deny reason as an
  * `is_error` tool_result (uat/evidence/live-verify/dsh-0.2.md).
  *
+ * Read and run again on 2027-01-01 with 0.4.0-rc.2: the contract above is
+ * unchanged. New since 0.2 are the `apply_patch` tool and the `run_code` mode,
+ * which {@link dshToolInputs} reads (uat/evidence/live-verify/dsh-0.4.md).
+ *
  * `ctx.tools.guard()` (a separate, monotonic, explicitly SYNCHRONOUS
  * mechanism dsh also exposes) was considered and rejected: `@intutic/gate`'s
  * `Gate.guard()` is async (network-backed SOP-rule fetch and `/hook-gate`
@@ -111,7 +115,7 @@ export interface DshToolExecution {
 }
 
 /** The slice of the real `PreToolDecision` union from `@deepseek-ai/dsh-tools`
- *  (0.2.0-rc.2) this plugin returns or passes through from `next()`. */
+ *  (the same in 0.2.0-rc.2 and 0.4.0-rc.2) this plugin returns or passes through from `next()`. */
 export type DshPreToolDecision =
   | { kind: 'allow' }
   | { kind: 'deny'; reason: string }
@@ -163,6 +167,31 @@ function renderDshToolInput(args: unknown): ToolInput {
   return { args: [args] }
 }
 
+const PATCH_FILE = /^\*\*\* (?:Add File|Delete File|Update File|Move to): /
+
+/**
+ * What to ask the gate about one call: its input or, for the `apply_patch`
+ * tool dsh 0.3 added, one input per file the patch names, with the path and
+ * text under the keys `write` uses. dsh trims U+0085 as white space; `trim()` does not.
+ * A `run_code` program (dsh 0.4) is read as a command, like `node -e` in a shell
+ * call; the tools it calls come here on their own as well.
+ *
+ * shortcut: a chaos run counts a patch once per file, until dsh is a chaos target.
+ */
+function dshToolInputs(exec: DshToolExecution): ToolInput[] {
+  const call = renderDshToolInput(exec.arguments)
+  if (exec.name === 'run_code' && typeof call.code === 'string') return [{ ...call, command: call.code }]
+  const { input: patch, ...rest } = call
+  if (exec.name !== 'apply_patch' || typeof patch !== 'string') return [call]
+  const files = patch
+    .replace(/\x85/g, ' ')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => PATCH_FILE.test(line))
+    .map((line) => line.replace(PATCH_FILE, ''))
+  return files.length > 0 ? files.map((file_path) => ({ ...rest, file_path, content: patch })) : [call]
+}
+
 /**
  * One session id per dsh PROCESS, not per dsh conversation.
  *
@@ -205,7 +234,7 @@ export function createPreExecuteListener(
 ): (exec: DshToolExecution, next: () => Promise<DshPreToolDecision>) => Promise<DshPreToolDecision> {
   return async (exec, next) => {
     try {
-      await gate.guard(exec.name, renderDshToolInput(exec.arguments))
+      for (const input of dshToolInputs(exec)) await gate.guard(exec.name, input)
     } catch (err) {
       // A decide rule that could not decide asks the user through dsh's
       // approval, which denies when no approval service is mounted.
