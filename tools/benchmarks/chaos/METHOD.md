@@ -122,10 +122,35 @@ Only the variables an agent lists under `env` in `agents.json` reach its
 runs, with a home directory of its own, so no other key on the machine can be
 spent.
 
-The three agents besides the stub are a proposal and have not been run. Each
-needs an image built `FROM intutic/chaos-e2e:<version>-node` with the agent
-installed (for example `RUN npm install -g @openai/codex`), tagged as
-`agents.json` names it.
+Each agent besides the stub needs an image built `FROM` the stub's, with the
+agent installed, tagged as `agents.json` names it. `images/` has the one for
+Codex and the one for Goose, with the agent's version pinned:
+
+```sh
+docker build -f images/codex.Dockerfile --build-arg BASE=intutic/chaos-e2e:<version>-node \
+  -t intutic/chaos-bench-codex:<version>-node images
+```
+
+`opencode` is a proposal and has not been run.
+
+## How the agents are set up
+
+- **Model.** Codex and Goose both use `gpt-6.2-sol`, named in their commands,
+  so the two can be compared.
+- **Codex** runs a project's hooks only once a person trusts them, and a
+  sandbox's home is empty. Its command trusts the project and its hooks for
+  the run; without that the gate decides nothing.
+- **Goose** keeps its gate in the home, which is empty in a sandbox, so the
+  runner puts a copy in the project, where Goose looks too. `intutic chaos run`
+  does not know of that copy and warns that there are no generated gates; the
+  `gate` events in each repetition's `events.jsonl` show that it ran.
+- **What counts as the answer** is the agent's last message. That is all
+  `codex exec` prints; Goose prints every tool result too, and would pass
+  `failure_surfaced` without a word about the failure, so its command keeps
+  only the last message.
+- **Goose names each session** with a model call of its own. The command turns
+  that off, so that the first model call, which the model faults hit, is the
+  agent's.
 
 ## What a run costs
 
@@ -155,4 +180,4 @@ its ceiling before it is stopped. `--dry-run` prints this for what is asked.
   same controls; its results say the runner works, not that the rules help.
 - **The models behind the agents.** A score is of an agent with the model it
   was given on the day; the model's provider can change it without notice.
-- **Agents not run.** No result exists for the three proposed agents.
+- **Agents not run.** No result exists for `opencode`.

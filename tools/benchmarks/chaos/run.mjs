@@ -133,6 +133,24 @@ const capture = (cmd, argv) => {
   return r.status === 0 ? r.stdout.trim() : ''
 }
 
+/**
+ * Goose keeps its gate in the home, and a sandbox's home is empty: put it in
+ * the project, where Goose also looks, with the paths it has there.
+ */
+export function carryHomeGate(home, project) {
+  const from = path.join(home, '.agents/plugins')
+  if (!fs.existsSync(from)) return
+  const homes = [...new Set([fs.realpathSync(home), home])]
+  for (const rel of fs.readdirSync(from, { recursive: true })) {
+    const src = path.join(from, rel)
+    if (!fs.statSync(src).isFile()) continue
+    const dest = path.join(project, '.agents/plugins', rel)
+    fs.mkdirSync(path.dirname(dest), { recursive: true })
+    const text = homes.reduce((t, h) => t.replaceAll(h, '/work'), fs.readFileSync(src, 'utf8'))
+    fs.writeFileSync(dest, text, { mode: fs.statSync(src).mode | 0o200 })
+  }
+}
+
 /** One cell: build the project, run the experiment in it, keep what it left. Returns the exit code of `chaos run`, or null when the project could not be built. */
 async function runCell(cell, repeat, versions) {
   const { agent, experiment, arm, dir } = cell
@@ -176,10 +194,13 @@ async function runCell(cell, repeat, versions) {
       (await git('init', '-q')) === 0 &&
       (await cli('init', '--no-gates', '--no-git-hooks')) === 0 &&
       (await cli('gates', 'install', '--harness', agent.harness, '--add')) === 0 &&
+      (carryHomeGate(home, project), true) &&
       (await git('add', '-A')) === 0 &&
       (await git('commit', '-q', '-m', 'chaos benchmark project')) === 0
     if (built) exitCode = await cli('chaos', 'run', file, '--yes', '--out', path.join(dir, 'report.json'), '--sandbox-image', agent.image)
   } finally {
+    // The gate in the home is locked against changes, deletion included.
+    if (process.platform === 'darwin') spawnSync('chflags', ['-R', 'nouchg', home])
     fs.rmSync(tmp, { recursive: true, force: true })
   }
   const record = {
