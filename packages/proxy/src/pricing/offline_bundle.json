@@ -1,7 +1,7 @@
 {
   "_meta": {
-    "source": "https://raw.githubusercontent.com/BerriAI/litellm/ba4103d15fc052c1cfc71bd8433d82de4b627c62/model_prices_and_context_window.json",
-    "generated_at": "2026-12-24",
+    "source": "https://raw.githubusercontent.com/BerriAI/litellm/bf7a83d271e30e63e1fbd8881910ab2f4e8956c6/model_prices_and_context_window.json",
+    "generated_at": "2027-01-02",
     "refresh_script": "tools/scripts/build-offline-pricing-bundle.ts",
     "note": "Baked into the proxy binary via include_str!(), so editing this file does nothing until the image is rebuilt. Regenerate with tools/scripts/build-offline-pricing-bundle.ts; drift against published rates is reported monthly by .github/workflows/pricing-drift.yml. Override with OFFLINE_PRICING_PATH."
   },
@@ -243,9 +243,9 @@
       "cache_read_cost_per_1k": 0
     },
     "gemini/gemini-robotics-er-2-preview": {
-      "input_cost_per_1k": 0.001,
-      "output_cost_per_1k": 0.005,
-      "cache_read_cost_per_1k": 0.0001
+      "input_cost_per_1k": 0.002,
+      "output_cost_per_1k": 0.01,
+      "cache_read_cost_per_1k": 0.0002
     },
     "gemini-2.5-computer-use-preview-10-2025": {
       "input_cost_per_1k": 0.00125,
@@ -279,9 +279,9 @@
       "cache_read_cost_per_1k": 0.00001
     },
     "gemini/gemini-flash-latest": {
-      "input_cost_per_1k": 0.00075,
-      "output_cost_per_1k": 0.00375,
-      "cache_read_cost_per_1k": 0.000075
+      "input_cost_per_1k": 0.0015,
+      "output_cost_per_1k": 0.0075,
+      "cache_read_cost_per_1k": 0.00015
     },
     "gemini/gemini-flash-lite-latest": {
       "input_cost_per_1k": 0.0003,
@@ -318,9 +318,9 @@
       "cache_read_cost_per_1k": 0.00015
     },
     "gemini/gemini-3.6-flash": {
-      "input_cost_per_1k": 0.00075,
-      "output_cost_per_1k": 0.00375,
-      "cache_read_cost_per_1k": 0.000075
+      "input_cost_per_1k": 0.0015,
+      "output_cost_per_1k": 0.0075,
+      "cache_read_cost_per_1k": 0.00015
     },
     "gemini/gemini-3.7-flash": {
       "input_cost_per_1k": 0.00075,
@@ -328,9 +328,9 @@
       "cache_read_cost_per_1k": 0.000075
     },
     "gemini/gemini-3.8-flash": {
-      "input_cost_per_1k": 0.00075,
-      "output_cost_per_1k": 0.00375,
-      "cache_read_cost_per_1k": 0.000075
+      "input_cost_per_1k": 0.0015,
+      "output_cost_per_1k": 0.0075,
+      "cache_read_cost_per_1k": 0.00015
     },
     "gemini/gemini-omni-flash-preview": {
       "input_cost_per_1k": 0.0015,
@@ -361,19 +361,19 @@
       "cache_read_cost_per_1k": 0.00015
     },
     "gemini-3.6-flash": {
-      "input_cost_per_1k": 0.00075,
-      "output_cost_per_1k": 0.00375,
-      "cache_read_cost_per_1k": 0.000075
+      "input_cost_per_1k": 0.0015,
+      "output_cost_per_1k": 0.0075,
+      "cache_read_cost_per_1k": 0.00015
     },
     "gemini-3.7-flash": {
-      "input_cost_per_1k": 0.00075,
-      "output_cost_per_1k": 0.00375,
-      "cache_read_cost_per_1k": 0.000075
+      "input_cost_per_1k": 0.0015,
+      "output_cost_per_1k": 0.0075,
+      "cache_read_cost_per_1k": 0.00015
     },
     "gemini-3.8-flash": {
-      "input_cost_per_1k": 0.00075,
-      "output_cost_per_1k": 0.00375,
-      "cache_read_cost_per_1k": 0.000075
+      "input_cost_per_1k": 0.0015,
+      "output_cost_per_1k": 0.0075,
+      "cache_read_cost_per_1k": 0.00015
     },
     "gemini-3.8-flash-cyber": {
       "input_cost_per_1k": 0.0015,
@@ -886,9 +886,9 @@
       "cache_read_cost_per_1k": 0.000275
     },
     "gemini-flash-latest": {
-      "input_cost_per_1k": 0.00075,
-      "output_cost_per_1k": 0.00375,
-      "cache_read_cost_per_1k": 0.000075
+      "input_cost_per_1k": 0.0015,
+      "output_cost_per_1k": 0.0075,
+      "cache_read_cost_per_1k": 0.00015
     },
     "gemini-flash-lite-latest": {
       "input_cost_per_1k": 0.0003,
@@ -983,8 +983,8 @@
       "cache_write_cost_per_1k": 0.0125
     },
     "gemini/gemini-robotics-er-2-streaming-preview": {
-      "input_cost_per_1k": 0.001,
-      "output_cost_per_1k": 0.005
+      "input_cost_per_1k": 0.002,
+      "output_cost_per_1k": 0.01
     },
     "mistral/mistral-small-2603": {
       "input_cost_per_1k": 0.00015,
@@ -1053,9 +1053,9 @@
       "cache_write_cost_per_1k": 0.000125
     },
     "gemini-robotics-er-2-preview": {
-      "input_cost_per_1k": 0.001,
-      "output_cost_per_1k": 0.005,
-      "cache_read_cost_per_1k": 0.0001
+      "input_cost_per_1k": 0.002,
+      "output_cost_per_1k": 0.01,
+      "cache_read_cost_per_1k": 0.0002
     },
     "gemini/gemini-4-argon": {
       "input_cost_per_1k": 0.004,
